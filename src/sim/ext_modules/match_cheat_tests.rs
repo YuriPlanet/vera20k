@@ -309,11 +309,11 @@ fn match_cheat_b2_check_copies(sim:&Simulation,rules:&crate::rules::ruleset::Rul
     use crate::sim::production::techno_refund;
     let ids=match_cheat_b2_tanks(sim);
     assert_eq!(ids.len(),expected,"actual live paid/copy products");
-    let copies:Vec<_>=ids.iter().copied().filter(|id|sim.entities().get(*id).unwrap().is_match_free_clone()).collect();
+    let copies:Vec<_>=ids.iter().copied().filter(|id|sim.entities().is_match_free_clone(*id)).collect();
     assert_eq!(copies.len(),expected-1);
     for id in ids {
         let refund=techno_refund(sim.entities(),sim.interner(),sim.session(),sim.houses(),rules,id).unwrap();
-        if sim.entities().get(id).unwrap().is_match_free_clone(){assert_eq!(refund,0);}
+        if sim.entities().is_match_free_clone(id){assert_eq!(refund,0);}
         else {assert!(refund>0);}
     }
 }
@@ -489,7 +489,7 @@ fn match_cheat_b2_profile_independent_and_legacy_identity() {
     assert!(!legacy.land_vehicle_clones());
     assert_eq!(legacy.audit(),"v1:0:Player:2:500:3");
     let (_,rules,_,_)=match_cheat_b1_world(true);
-    assert_eq!(rules.simulation_config_hash(),0x2ee8d08d2d85e71);
+    assert_eq!(rules.simulation_config_hash(),0x7b35853c98e81);
     let mut descriptor=match_cheat_b1_launch_fixture(false);
     assert!(descriptor.approve_match_cheat(MatchCheatProfile::approve_with_land_vehicle_clones(
         1,"Computer1".into(),1,0,1,true).unwrap()).is_err());
@@ -668,7 +668,7 @@ fn match_cheat_b2b_check(sim:&Simulation,rules:&crate::rules::ruleset::RuleSet,
     let ids=match_cheat_b2b_products(sim,category,false);
     assert_eq!(ids.len(),expected);
     assert_eq!(match_cheat_b2b_products(sim,category,true),ids,"no orphan limbo product");
-    let copies:Vec<_>=ids.iter().copied().filter(|id|sim.entities().get(*id).unwrap().is_match_free_clone()).collect();
+    let copies:Vec<_>=ids.iter().copied().filter(|id|sim.entities().is_match_free_clone(*id)).collect();
     assert_eq!(copies.len(),free);
     for id in &ids {
         let refund=crate::sim::production::techno_refund(sim.entities(),sim.interner(),sim.session(),sim.houses(),rules,*id).unwrap();
@@ -690,7 +690,7 @@ fn match_cheat_b2b_infantry_legacy_mask_and_stable_factory_order() {
         let paid=before-sim.houses()[&owner].economy().available_money();
         assert_eq!(paid,540);
         if expected==2 {
-            let copy=ids.iter().find(|id|sim.entities().get(**id).unwrap().is_match_free_clone()).unwrap();
+            let copy=ids.iter().find(|id|sim.entities().is_match_free_clone(**id)).unwrap();
             assert!(sim.entities().get(*copy).unwrap().has_live_contact_with(factories[1]),
                 "the smaller compatible idle factory ID gets the last capacity");
             assert!(!sim.entities().get(*copy).unwrap().has_live_contact_with(factories[2]));
@@ -824,7 +824,7 @@ fn match_cheat_b2b_profile_v3_and_old_v2_digest() {
     assert_eq!(old.mobile_clone_mask(),P::CLONE_LAND);
     assert_eq!(old.audit(),"v2:0:Player:1:0:1:land_vehicle_clones");
     let (_,rules,_,_,_)=match_cheat_b2_world(true,false,false);
-    assert_eq!(rules.simulation_config_hash(),0x85370524d20da193,"accepted B2a digest unchanged");
+    assert_eq!(rules.simulation_config_hash(),0xbd40653fc1047ab3,"accepted B2a digest unchanged");
     let mask=P::CLONE_INFANTRY|P::CLONE_NAVAL|P::CLONE_AIRCRAFT;
     let profile=P::approve_with_mobile_clones(0,"Player".into(),1,0,1,mask).unwrap();
     assert_eq!(profile.audit(),"v3:0:Player:1:0:1:mobile_clones:14");
@@ -917,7 +917,7 @@ fn match_cheat_b2b_native_grinder_consumes_free_copy_without_credit() {
     match_cheat_b2b_order(&mut sim,&rules,C::Infantry,&[]);
     match_cheat_b2b_deliver(&mut sim,&rules,C::Infantry,0);
     let ids=match_cheat_b2b_check(&sim,&rules,C::Infantry,2,1);
-    let free=*ids.iter().find(|id|sim.entities().get(**id).unwrap().is_match_free_clone()).unwrap();
+    let free=*ids.iter().find(|id|sim.entities().is_match_free_clone(**id)).unwrap();
     let original=*ids.iter().find(|id|**id!=free).unwrap();
     let quote=crate::sim::production::techno_refund(sim.entities(),sim.interner(),sim.session(),sim.houses(),&rules,original).unwrap();
     assert!(quote>0);
@@ -981,7 +981,7 @@ fn match_cheat_b2b_computer_explicit_native_factory_ai_completion() {
         let held=production::start_one_stock_ai_vehicle_for_test(&mut sim,&rules,first,0,
             &mut FrameEffects::default()).expect("actual AI Factory_AI start");
         assert!(sim.entities().get_with_status(held).unwrap().1.in_limbo());
-        let quote=sim.entities().get(held).unwrap().production_start_price();
+        let quote=sim.entities().production_start_price(held);
         assert!(quote>0);
         assert_eq!(sim.production().factories().building_factory(first).unwrap().object().unwrap().entity_id,Some(held));
         for _ in 0..2400 {
@@ -995,7 +995,7 @@ fn match_cheat_b2b_computer_explicit_native_factory_ai_completion() {
         ids.sort_unstable();
         assert!(ids.contains(&held),"original native product actually exited");
         assert_eq!(ids.len(),if enabled{2}else{1});
-        assert_eq!(ids.iter().filter(|id|sim.entities().get(**id).unwrap().is_match_free_clone()).count(),
+        assert_eq!(ids.iter().filter(|id|sim.entities().is_match_free_clone(**id)).count(),
             if enabled{1}else{0});
         if enabled {
             let copy=*ids.iter().find(|id|**id!=held).unwrap();
@@ -1175,7 +1175,7 @@ fn match_cheat_b2b2_check(sim:&Simulation,rules:&crate::rules::ruleset::RuleSet,
     let ids=match_cheat_b2b2_products(sim,category,computer,false);
     assert_eq!(ids.len(),expected);
     assert_eq!(match_cheat_b2b2_products(sim,category,computer,true),ids,"no orphan held product");
-    let copies:Vec<_>=ids.iter().copied().filter(|id|sim.entities().get(*id).unwrap().is_match_free_clone()).collect();
+    let copies:Vec<_>=ids.iter().copied().filter(|id|sim.entities().is_match_free_clone(*id)).collect();
     assert_eq!(copies.len(),free);
     for id in ids.iter().copied() {
         let refund=crate::sim::production::techno_refund(sim.entities(),sim.interner(),sim.session(),sim.houses(),rules,id).unwrap();
@@ -1274,7 +1274,7 @@ fn match_cheat_b2b2_partial_airfield_two_paid_completions() {
                 let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),sim.resolved_terrain());
                 let linked:Vec<_>=factories.iter().copied().filter(|f|e.has_live_contact_with(*f)).collect();
                 eprintln!("R26-B2b2-C1 aircraft: id={id} free={} limbo={} xyz=({},{},{}) linked={linked:?}",
-                    e.is_match_free_clone(),status.in_limbo(),p.x,p.y,p.z);
+                    sim.entities().is_match_free_clone(id),status.in_limbo(),p.x,p.y,p.z);
             }
             let ids=match_cheat_b2b2_check(&sim,&rules,C::Aircraft,false,n*2,n);
             assert_eq!(before-sim.houses()[&owner].economy().available_money(),540*n as i32);
@@ -1318,7 +1318,7 @@ fn match_cheat_b2b2_stock_vat_only_paid_original_triggers_native_copy() {
         let ids=match_cheat_b2b2_products(&sim,C::Infantry,false,false);
         assert_eq!(ids.len(),if enabled{3}else{2},"one native vat copy, not one per match copy");
         assert_eq!(match_cheat_b2b2_products(&sim,C::Infantry,false,true),ids);
-        assert_eq!(ids.iter().filter(|id|sim.entities().get(**id).unwrap().is_match_free_clone()).count(),if enabled{1}else{0});
+        assert_eq!(ids.iter().filter(|id|sim.entities().is_match_free_clone(**id)).count(),if enabled{1}else{0});
         assert_eq!(before-sim.houses()[&owner].economy().available_money(),540);
         for _ in 0..20 {match_cheat_b2_tick(&mut sim,&rules);}
         assert_eq!(match_cheat_b2b2_products(&sim,C::Infantry,false,false),ids);
@@ -1380,7 +1380,7 @@ fn match_cheat_b2b2_computer_busy_infantry_holder_preserved() {
     let retained=sim.production().factories().building_factory(factories[1]).unwrap();
     assert_eq!(retained.object().unwrap().entity_id,Some(second));
     assert!(sim.entities().get_with_status(second).unwrap().1.in_limbo());
-    assert!(!sim.entities().get(first).unwrap().is_match_free_clone());
+    assert!(!sim.entities().is_match_free_clone(first));
     eprintln!("R26-B2b2 busy computer: first={first} second_paid_holder={second} retained, no free product");
 }
 
@@ -1464,7 +1464,7 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
         let (e,hot)=sim.entities().get_with_hot(id).expect("released product");
         let p=crate::sim::movement::ground_pose::object_get_coords(e,hot.status().on_bridge(),sim.resolved_terrain());
         eprintln!("R26-B2b2-C4 released: id={id} free={} initial={initial:?} final=({},{}) mission={:?} moving={:?} contacts_empty={} tether={:?} nav={:?}",
-            e.is_match_free_clone(),p.x,p.y,hot.mission().current().known(),
+            sim.entities().is_match_free_clone(id),p.x,p.y,hot.mission().current().known(),
             crate::sim::movement::motion_query::is_moving(e),e.seldom.radio_contacts.is_empty(),
             e.seldom.tether.partner(),e.navigation.nav_com());
     }

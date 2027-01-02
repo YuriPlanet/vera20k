@@ -51,7 +51,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -375,7 +375,7 @@ fn teleport_request_refused(
                 .is_some_and(|locomotor| locomotor.is_powered()));
     ares_refuses
         || actor.is_under_emp(entities.unit_death_counter(id).unwrap_or_default())
-        || actor.parasite().is_paralyzed(binary_frame)
+        || entities.parasite(id).is_paralyzed(binary_frame)
         || status.is_warped_out()
         || actor.is_warping_in()
 }
@@ -420,7 +420,7 @@ impl crate::sim::world::Simulation {
             ((requested.x / 256) as u16, (requested.y / 256) as u16),
             crate::sim::movement::locomotor::MovementLayer::Ground,
             None,
-            super::ScatterFlags::new(true, true),
+            super::CellScatter::Insist,
             rules,
         );
         let batch = self.path_batch.take();
@@ -1693,10 +1693,9 @@ mod tests {
         actor.seldom.warp_in_extra_delay.keep_until(2);
         sim.substrate.entities.insert(actor);
         let mut ctx = crate::sim::world::ObjectAiCtx::default();
-        let mut changed = false;
         // `LastWarpInDelay` freezes the frame whose AI runs before its tail
         // takes the count, so two frames hold and the third resumes.
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
         assert_eq!(
             sim.substrate
                 .entities
@@ -1716,10 +1715,10 @@ mod tests {
             .seldom
             .warp_in_extra_delay
             .keep_until(3);
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
-        assert!(!sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
+        assert!(!sim.temporal_ai_prologue(1, &rules, &mut ctx));
         assert_eq!(
             sim.substrate
                 .entities
@@ -1891,12 +1890,10 @@ mod tests {
                 .attack_target_mut_for_test(1)
                 .unwrap()
                 .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
-            let mut bridge_changed = false;
             assert!(!sim.temporal_ai_prologue(
                 1,
                 &rules,
                 &mut crate::sim::world::ObjectAiCtx::default(),
-                &mut bridge_changed,
             ));
             let (actor, actor_status) = sim.substrate.entities.get_with_status(1).unwrap();
             assert_eq!(
@@ -1913,7 +1910,6 @@ mod tests {
                 actor_status.in_limbo(),
                 input["in_limbo"].as_bool().unwrap()
             );
-            assert!(!bridge_changed);
         }
     }
 

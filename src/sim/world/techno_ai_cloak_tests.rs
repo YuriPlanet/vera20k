@@ -52,16 +52,7 @@ fn stock_cloak_producer_healthy_trace_uses_type_speed_and_no_rng() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        1
-    );
+    assert_eq!(sim.substrate.entities.cloak(id).unwrap().state(), 1);
     assert_eq!(sim.scenario_rng.logical_state(), before);
     let entity = sim.substrate.entities.get(id).unwrap();
     assert!(matches!(
@@ -94,16 +85,7 @@ fn stock_cloak_producer_healthy_trace_uses_type_speed_and_no_rng() {
             &mut crate::sim::world::FrameEffects::default(),
         );
     }
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        2
-    );
+    assert_eq!(sim.substrate.entities.cloak(id).unwrap().state(), 2);
     assert_eq!(
         sim.sound_events.len(),
         1,
@@ -131,16 +113,7 @@ fn stock_cloak_producer_weapons_factory_contact_blocks_entry() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        0
-    );
+    assert_eq!(sim.substrate.entities.cloak(id).unwrap().state(), 0);
 
     sim.substrate
         .entities
@@ -156,16 +129,7 @@ fn stock_cloak_producer_weapons_factory_contact_blocks_entry() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        1
-    );
+    assert_eq!(sim.substrate.entities.cloak(id).unwrap().state(), 1);
 }
 
 #[test]
@@ -192,16 +156,7 @@ fn chrono_warp_surfaces_a_fully_cloaked_sub() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
-        3
-    );
+    assert_eq!(sim.substrate.entities.cloak(id).unwrap().state(), 3);
     assert!(matches!(
         sim.sound_events.as_slice(),
         [crate::sim::world::SimSoundEvent::CloakSound { sound_id, .. }]
@@ -213,9 +168,8 @@ fn chrono_warp_surfaces_a_fully_cloaked_sub() {
 fn sensor_deposit_alone_never_force_cloaks_an_eligible_unit() {
     // The DRIFT this slice corrects. `TechnoClass+0x420 @ 0x006F4EB0` gates its
     // cloak arm on `CellClass::IsVisibleToHouse` — the `CloakedByHouses` bit
-    // whose only writers are `BuildingClass::UpdateGapGenerator_Tick @
-    // 0x004551B9 / 0x004553B3`, reached only for a `CloakGenerator=yes`
-    // building. VERA substituted `fog.is_cell_visible(owner, ...)`, which is
+    // written only by a `CloakGenerator=yes` building. VERA substituted
+    // `fog.is_cell_visible(owner, ...)`, which is
     // true for a unit standing on its own revealed cell, so every sensor
     // deposit that touched the cell force-cloaked it and played CloakSound.
     let (mut sim, rules, cloaker) = spawned_sub();
@@ -240,13 +194,7 @@ fn sensor_deposit_alone_never_force_cloaks_an_eligible_unit() {
     sim.apply_call_follow_ups_for_test(&rules);
 
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(cloaker)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
+        sim.substrate.entities.cloak(cloaker).unwrap().state(),
         0,
         "no cloak generator field means the vt+0x420 cloak arm never runs"
     );
@@ -276,13 +224,7 @@ fn the_weapon_rearm_countdown_blocks_the_next_auto_cloak() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .cloak()
-                .unwrap()
-                .state(),
+            sim.substrate.entities.cloak(id).unwrap().state(),
             0,
             "frame {frame} is still inside the ROF window"
         );
@@ -296,13 +238,7 @@ fn the_weapon_rearm_countdown_blocks_the_next_auto_cloak() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .cloak()
-            .unwrap()
-            .state(),
+        sim.substrate.entities.cloak(id).unwrap().state(),
         1,
         "the rearm countdown has expired, so the auto-cloak may begin"
     );
@@ -496,7 +432,7 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        sim.substrate.entities.get(tank).unwrap().cloak().is_some(),
+        sim.substrate.entities.cloak(tank).is_some(),
         "AE Cloakable installs the runtime for a non-Cloakable type"
     );
     let facts = stock_cloak_tick_facts(
@@ -508,6 +444,7 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,
@@ -539,6 +476,7 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,
@@ -549,4 +487,302 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
     .expect("sub facts");
     assert!(!facts.can_auto_cloak, "ForceDecloak vetoes the ready check");
     assert!(facts.should_uncloak, "ForceDecloak requests the decloak");
+}
+
+/// A submarine whose torpedo has `decloak`, and the ship five cells east that
+/// it is ordered to sink.
+fn hunting_sub(phobos: bool, decloak: &str, strength: i32) -> (Simulation, RuleSet, u64, u64) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[General]\nPhobos={phobos}\nCloakingStages=9\nCloakDelay=.02\n\
+         [VehicleTypes]\n0=SUB\n1=SHIP\n\
+         [SUB]\nStrength=600\nSpeed=4\nSight=10\nCloakable=yes\nCloakingSpeed=1\nCost=1000\n\
+         Trainable=yes\nVeteranAbilities=STRONGER\nPrimary=Torpedo\nROT=5\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [SHIP]\nStrength={strength}\nSpeed=4\nSight=5\nCost=1000\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [Torpedo]\nDamage=50\nROF=120\nRange=7\nSpeed=10\nProjectile=Fish\nWarhead=AP\n\
+         DecloakToFire={decloak}\n\
+         [Fish]\nAG=yes\nROT=60\nImage=none\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )))
+    .expect("submarine rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6FCFE0);
+    let sub = sim
+        .spawn_object_at_height("SUB", "Americans", 10, 10, 64, 0, &rules)
+        .expect("submarine");
+    let ship = sim
+        .spawn_object_at_height("SHIP", "Russians", 15, 10, 0, 0, &rules)
+        .expect("ship");
+    crate::sim::arena_fixture::discover(&mut sim, ship);
+    // It has just been surfaced, as a hit does.
+    let frame = sim.session.binary_frame() as i32;
+    sim.substrate
+        .entities
+        .install_cloak_record(sub, crate::sim::cloak_disguise::CloakRuntime::new(frame));
+    assert!(sim.apply_command(
+        "Americans",
+        &crate::sim::command::Command::Attack {
+            attacker_id: sub,
+            target_id: ship,
+        },
+        Some(&rules),
+    ));
+    (sim, rules, sub, ship)
+}
+
+/// The original's submarine stays up as long as it has a target in range.
+/// With Phobos one whose torpedo has `DecloakToFire=no` dives again and goes
+/// on firing.
+#[test]
+fn a_surfaced_sub_dives_again_while_it_attacks_with_phobos() {
+    for (phobos, decloak, dives) in [
+        (false, "no", false),
+        (true, "no", true),
+        (true, "yes", false),
+    ] {
+        let (mut sim, rules, sub, ship) = hunting_sub(phobos, decloak, 30_000);
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        // Keep it up until its first torpedo has gone and it reloads.
+        let (mut submerged_at, mut shots) = (None, Vec::new());
+        for frame in 0..600 {
+            if shots.first().is_none_or(|&first| frame == first + 1) {
+                let now = sim.session.binary_frame() as i32;
+                sim.substrate
+                    .entities
+                    .install_cloak_record(sub, crate::sim::cloak_disguise::CloakRuntime::new(now));
+            }
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            // The list keeps every shot so far.
+            let fired = sim
+                .fire_events
+                .iter()
+                .filter(|event| event.attacker_id == sub);
+            if fired.count() > shots.len() {
+                shots.push(frame);
+            }
+            let state = sim.substrate.entities.cloak(sub).unwrap().state();
+            if state == 2 && submerged_at.is_none() {
+                submerged_at = Some(frame);
+            }
+        }
+        let what = format!("Phobos {phobos}, DecloakToFire={decloak}: {submerged_at:?}, {shots:?}");
+        assert!(shots.len() >= 4, "{what}");
+        assert_eq!(submerged_at.is_some(), dives, "{what}");
+        if let Some(at) = submerged_at {
+            assert!(at < shots[0] + 60, "it dives while it reloads: {what}");
+        }
+        assert!(sim.substrate.entities.health(ship).unwrap().current() < 30_000);
+    }
+}
+
+/// Phobos' reload gate is `TechnoExt::CanCloakDuringRearm`, which the
+/// `RearmDelay` hook (`0x6FCFE0`) overwrites from the weapon that just fired,
+/// not from the weapon selected now. A surfaced sub whose last shot came from
+/// a `DecloakToFire=no` weapon dives while that shot's rearm timer runs even
+/// when the currently selected weapon decloaks; a `DecloakToFire=yes` shot
+/// keeps it up even when the selected weapon would not decloak.
+#[test]
+fn phobos_recloak_while_rearming_reads_the_weapon_last_fired() {
+    for (phobos, primary, last_fired_decloaks, expects) in [
+        (true, "TorpedoHidden", false, true),
+        (true, "TorpedoHidden", true, false),
+        (true, "TorpedoVisible", false, true),
+        (true, "TorpedoVisible", true, false),
+        (false, "TorpedoHidden", false, false),
+        (false, "TorpedoVisible", false, false),
+    ] {
+        let secondary = if primary == "TorpedoHidden" {
+            "TorpedoVisible"
+        } else {
+            "TorpedoHidden"
+        };
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+            "[General]\nPhobos={phobos}\nCloakingStages=9\nCloakDelay=.02\n\
+             [VehicleTypes]\n0=SUB\n\
+             [SUB]\nStrength=600\nSpeed=4\nSight=10\nCloakable=yes\nCloakingSpeed=1\nCost=1000\n\
+             Primary={primary}\nSecondary={secondary}\nROT=5\n\
+             Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+             [TorpedoHidden]\nDamage=50\nROF=120\nRange=7\nSpeed=10\nProjectile=Fish\nWarhead=AP\n\
+             DecloakToFire=no\n\
+             [TorpedoVisible]\nDamage=50\nROF=120\nRange=7\nSpeed=10\nProjectile=Fish\nWarhead=AP\n\
+             DecloakToFire=yes\n\
+             [Fish]\nAG=yes\nROT=60\nImage=none\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        )))
+        .expect("two-weapon submarine rules");
+        let mut sim = Simulation::with_seed(0x6FCF_E0);
+        sim.fog.set_width_for_test(64);
+        sim.fog.set_height_for_test(64);
+        sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
+            64, 2, 2, 56, 52,
+        ));
+        let bounds = sim.playfield_bounds.unwrap();
+        let (rx, ry) = (8u16..56)
+            .flat_map(|ry| (8u16..56).map(move |rx| (rx, ry)))
+            .find(|&(rx, ry)| bounds.contains_height_aware_packed(rx.into(), ry.into(), 0, 0))
+            .expect("interior mode-one cell");
+        let sub = sim
+            .spawn_object_at_height("SUB", "Americans", rx, ry, 64, 0, &rules)
+            .expect("submarine");
+        let frame = sim.session.binary_frame() as i32;
+        sim.substrate
+            .entities
+            .install_cloak_record(sub, crate::sim::cloak_disguise::CloakRuntime::new(frame));
+        {
+            let (entity, rearm) = sim
+                .substrate
+                .entities
+                .get_mut_with_rearm_timer(sub)
+                .expect("submarine rearm timer");
+            entity.rearm_after_fire(rearm, frame, 120, &[], 0, !last_fired_decloaks && phobos);
+        }
+        assert!(
+            !sim.substrate
+                .entities
+                .rearm_timer(sub)
+                .unwrap()
+                .timer()
+                .expired(frame),
+            "the rearm timer must still be running"
+        );
+        let facts = stock_cloak_tick_facts(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            Some(&sim.bombs),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            sub,
+            &rules,
+            None,
+        )
+        .expect("submarine facts");
+        let what = format!(
+            "Phobos {phobos}, selected {primary}, last shot decloaks {last_fired_decloaks}"
+        );
+        assert_eq!(facts.can_auto_cloak, expects, "{what}");
+    }
+}
+
+/// A cloakable Gattling unit whose stage-0 pair fires `DecloakToFire=no`
+/// guns and whose stage-1 pair fires `DecloakToFire=yes` guns, hunting a ship
+/// in range.
+fn hunting_gattling_sub(phobos: bool) -> (Simulation, RuleSet, u64) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[General]\nPhobos={phobos}\nCloakingStages=9\nCloakDelay=.02\n\
+         [VehicleTypes]\n0=GATSUB\n1=SHIP\n\
+         [GATSUB]\nStrength=600\nSpeed=4\nSight=10\nCloakable=yes\nCloakingSpeed=1\nCost=1000\n\
+         TurretCount=1\nIsGattling=yes\nWeaponCount=4\nWeaponStages=2\nStage1=50\nStage2=100\n\
+         RateUp=1\nRateDown=1\nWeapon1=GunHidden\nWeapon2=GunHidden\n\
+         Weapon3=GunVisible\nWeapon4=GunVisible\nPrimary=GunHidden\nSecondary=GunHidden\nROT=5\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [SHIP]\nStrength=30000\nSpeed=4\nSight=5\nCost=1000\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [GunHidden]\nDamage=50\nROF=120\nRange=7\nSpeed=10\nProjectile=Fish\nWarhead=AP\n\
+         DecloakToFire=no\n\
+         [GunVisible]\nDamage=50\nROF=120\nRange=7\nSpeed=10\nProjectile=Fish\nWarhead=AP\n\
+         DecloakToFire=yes\n\
+         [Fish]\nAG=yes\nROT=60\nImage=none\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )))
+    .expect("gattling submarine rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6F77_92);
+    let sub = sim
+        .spawn_object_at_height("GATSUB", "Americans", 10, 10, 64, 0, &rules)
+        .expect("gattling submarine");
+    let ship = sim
+        .spawn_object_at_height("SHIP", "Russians", 15, 10, 0, 0, &rules)
+        .expect("ship");
+    crate::sim::arena_fixture::discover(&mut sim, ship);
+    let frame = sim.session.binary_frame() as i32;
+    sim.substrate
+        .entities
+        .install_cloak_record(sub, crate::sim::cloak_disguise::CloakRuntime::new(frame));
+    assert!(sim.apply_command(
+        "Americans",
+        &crate::sim::command::Command::Attack {
+            attacker_id: sub,
+            target_id: ship,
+        },
+        Some(&rules),
+    ));
+    (sim, rules, sub)
+}
+
+/// `CanFireAtTarget` selects its weapon at the live Gattling stage:
+/// `What_Weapon_Should_I_Use` (H @ `0x6F3422`) returns `stage * 2` for a
+/// surface target. The range gate of `CanAutoCloak` therefore has to read the
+/// `DecloakToFire` of the stage's gun, not of stage 0's pair.
+#[test]
+fn phobos_range_gate_reads_the_gattling_stage_weapon() {
+    for (phobos, stage, expects) in [
+        (true, 0, true),
+        (true, 1, false),
+        (false, 0, false),
+        (false, 1, false),
+    ] {
+        let (mut sim, rules, sub) = hunting_gattling_sub(phobos);
+        sim.substrate.entities.set_gattling(
+            sub,
+            crate::sim::combat::gattling::GattlingState::from_fields(stage, 0, false),
+        );
+        let facts = stock_cloak_tick_facts(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            Some(&sim.bombs),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            sub,
+            &rules,
+            None,
+        )
+        .expect("gattling submarine facts");
+        assert_eq!(
+            facts.can_auto_cloak, expects,
+            "Phobos {phobos}, gattling stage {stage}"
+        );
+    }
+}
+
+#[test]
+fn a_targeter_keeps_a_building_when_its_centre_is_sensed() {
+    let rules = rules();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+    sim.fog.set_width_for_test(32);
+    sim.fog.set_height_for_test(32);
+    let target = sim
+        .spawn_object("GAPOWR", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("RANKED", "Russians", 17, 15, 0, &rules)
+        .unwrap();
+    assert!(crate::sim::combat::install_entity_attack_target_for_test(
+        &mut sim.substrate.entities,
+        tank,
+        target
+    ));
+    let owner = sim.interner.get("Russians").unwrap();
+    sim.fog.increment_sensor_at(owner, 10, 10);
+    assert!(
+        sensor_targeters_in_native_dispatch_order(&sim.substrate.entities, &sim.fog, target)
+            .is_empty()
+    );
+    sim.fog.increment_sensor_at(owner, 11, 11);
+    assert_eq!(
+        sensor_targeters_in_native_dispatch_order(&sim.substrate.entities, &sim.fog, target),
+        vec![tank]
+    );
 }

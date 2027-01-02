@@ -86,6 +86,8 @@ pub(crate) struct Profile {
     /// Damage per 1000 frames against a ground (or naval) object of each
     /// armor.
     pub vs_ground: [i32; ARMORS],
+    /// Longest ground weapon that actually damages each armor class.
+    pub damaging_range: [i32; ARMORS],
     /// The same without its mind control, which takes no building and no
     /// unit immune to it (`ImmuneToPsionics=`).
     pub vs_plain: [i32; ARMORS],
@@ -96,6 +98,8 @@ pub(crate) struct Profile {
     /// For an aircraft that reloads at an airfield: the damage one full
     /// load deals a ground object of each armor.
     pub sortie: [i32; ARMORS],
+    /// Direct load on one target without incidental damage to neighbours.
+    pub direct_load: [i32; ARMORS],
     /// Its weapon latches onto a vehicle and keeps hurting it from inside
     /// (a terror drone, `Parasite=`), out of reach of the victim's friends.
     pub parasite: bool,
@@ -164,15 +168,18 @@ pub(crate) struct Profile {
     pub bridge_blow: i32,
     /// Infantry that deploys to fire another weapon (`Deployer=`,
     /// `DeployFire=`): a GI, a Guardian GI. A Desolator's radiation and a
-    /// psychic wave hurt the house's own infantry too; those deploy as the
-    /// original AI has them deploy.
+    /// psychic wave need separate safety checks before deployment.
     pub deploys: bool,
+    /// Radius of a damaging site created by deploying here.
+    pub field_radius: i32,
     /// For infantry that deploys: its deployed weapon's damage per 1000
     /// frames against a ground object and an aircraft of each armor, and
     /// that weapon's reach in cells; and the same of the weapon it fires on
     /// the move.
     pub deployed_vs: [i32; ARMORS],
     pub deployed_vs_air: [i32; ARMORS],
+    /// The deployed weapon may acquire this armour without an attack order.
+    pub deployed_auto: [bool; ARMORS],
     pub deployed_range: i32,
     pub walking_vs: [i32; ARMORS],
     pub walking_vs_air: [i32; ARMORS],
@@ -343,6 +350,47 @@ fn reach_of(weapon: &crate::rules::weapon_type::WeaponType, rules: &RuleSet) -> 
         .as_deref()
         .and_then(|name| rules.projectile(name))
         .map_or((false, true), |projectile| (projectile.aa, projectile.ag))
+}
+
+/// Keep the projectile, effect and reach from the same mobile weapon.
+/// Some units force slot two on land or have an anti-air primary.
+pub(crate) fn raid_weapon<'a>(
+    unit: &ObjectType,
+    rules: &'a RuleSet,
+) -> Option<&'a crate::rules::weapon_type::WeaponType> {
+    if unit.land_targeting == 1 || unit.is_gattling || unit.uses_multi_weapon(rules.phobos()) {
+        return None;
+    }
+    unit.weapon_list.iter().take(2)
+        .skip(usize::from(unit.land_targeting == 2))
+        .filter_map(|name| rules.weapon(name.as_deref()?))
+        .find(|w| !w.never_use && !w.suicide && !w.spawner && w.range_leptons > 0
+            && w.minimum_range_leptons <= 0 && reach_of(w, rules).1
+            && rules.weapon_warhead(w).is_some_and(|wh|
+                wh.verses_f64.iter().any(|&v| v > 0.0)
+                    && (w.damage > 0 || wh.mind_control || wh.ivan_bomb)))
+}
+
+// The deployed infantry guard handler always fires slot 1 at the current cell.
+pub(super) const FIELD_SLOT: usize = 1;
+
+pub(super) fn field_radius(object: &ObjectType, rules: &RuleSet, gun: &crate::rules::weapon_type::WeaponType) -> i32 {
+    if object.category != ObjectCategory::Infantry || !object.deployer || !object.deploy_fire
+        || object.undeploy_delay >= 0 || !object.immune_to_radiation
+        || (rules.ares() && !object.techno_combat().roles().is_desolator())
+    {
+        return 0;
+    }
+    let rad = crate::rules::phobos_radiation::effective_radiation(rules, gun.rad_type.as_deref());
+    let min_level = if rules.phobos() && rules.ares() { 1 } else { 3 };
+    if gun.rad_level < min_level || rad.level_factor <= 0.0 || rad.level_max <= 0
+        || (rules.phobos() && !rules.radiation.use_global_rad_application_delay && rad.application_delay <= 0)
+        || rules.warhead(rad.site_warhead).is_none_or(|wh| !wh.verses_f64.iter().any(|&v| v > 0.0))
+    {
+        return 0;
+    }
+    gun.warhead.as_deref().and_then(|id| rules.warhead(id))
+        .map_or(0, |wh| wh.cell_spread_f64 as i32).max(0)
 }
 
 impl Profile {
@@ -576,11 +624,13 @@ impl Profile {
             splash: 0,
             air_splash: 0,
             vs_ground: [0; ARMORS],
+            damaging_range: [0; ARMORS],
             vs_plain: [0; ARMORS],
             immune_psionics: object.immune_to_psionics
                 || object.category == ObjectCategory::Building,
             vs_air: [0; ARMORS],
             sortie: [0; ARMORS],
+            direct_load: [0; ARMORS],
             parasite: false,
             crusher: object.category == ObjectCategory::Vehicle
                 && !object.naval
@@ -632,6 +682,10 @@ impl Profile {
             powered: object.category == ObjectCategory::Building && object.powered,
             overpowerable: object.category == ObjectCategory::Building && object.overpowerable,
             charges_buildings: false,
+            field_radius: if only.is_none() && object.deployer {
+                object.weapon_at(FIELD_SLOT).and_then(|id| rules.weapon(id))
+                    .map_or(0, |gun| field_radius(object, rules, gun))
+            } else { 0 },
             deploys: object.category == ObjectCategory::Infantry
                 && object.deployer
                 && object.deploy_fire
@@ -639,6 +693,7 @@ impl Profile {
                 && !object.immune_to_radiation,
             deployed_vs: [0; ARMORS],
             deployed_vs_air: [0; ARMORS],
+            deployed_auto: [false; ARMORS],
             deployed_range: 0,
             walking_vs: [0; ARMORS],
             walking_vs_air: [0; ARMORS],
@@ -780,6 +835,21 @@ impl Profile {
                 Some(spawns) => (spawns.aa, spawns.ag),
                 None => reach_of(weapon, rules),
             };
+            // Disguise selection consumes the shot without dealing its
+            // nominal damage. Do not extend the range of the real weapon.
+            if warhead.makes_disguise {
+                use crate::sim::projectile::{
+                    SpecialDetonationAction, SpecialDetonationFlags, SpecialDetonationTarget,
+                    projectile_special_detonation_action,
+                };
+                if projectile_special_detonation_action(
+                    SpecialDetonationFlags::of(warhead),
+                    SpecialDetonationTarget::default(),
+                ) == SpecialDetonationAction::MakesDisguise
+                {
+                    continue;
+                }
+            }
             let rof = i64::from(weapon.rof.max(1));
             let mut rate = match &spawns {
                 Some(spawns) => spawns.rate,
@@ -892,12 +962,18 @@ impl Profile {
                     i32::try_from(value * splash / 100 * latched / 100).unwrap_or(i32::MAX);
                 let air = i32::try_from(value).unwrap_or(i32::MAX);
                 if ag {
+                    if ground > 0 {
+                        profile.damaging_range[armor] = profile.damaging_range[armor].max(range);
+                    }
                     profile.vs_ground[armor] = profile.vs_ground[armor].max(ground);
                     if !warhead.mind_control {
                         profile.vs_plain[armor] = profile.vs_plain[armor].max(ground);
                     }
                     if profile.airport_bound {
-                        let sortie = (load * percent / 100).max(0) * splash / 100;
+                        let direct = (load * percent / 100).max(0);
+                        profile.direct_load[armor] = profile.direct_load[armor]
+                            .max(i32::try_from(direct).unwrap_or(i32::MAX));
+                        let sortie = direct * splash / 100;
                         profile.sortie[armor] =
                             profile.sortie[armor].max(i32::try_from(sortie).unwrap_or(i32::MAX));
                     }
@@ -906,6 +982,12 @@ impl Profile {
                     profile.vs_air[armor] = profile.vs_air[armor].max(air);
                 }
                 if profile.deploys || profile.simple_deployer {
+                    // The deployed infantry scan uses the warhead interaction
+                    // directly and skips land for LandTargeting=2.
+                    if deployed && object.land_targeting != 2 {
+                        let hit = warhead.interaction(crate::rules::armor::ArmorId::from_index(armor));
+                        profile.deployed_auto[armor] = hit.can_fire() && hit.can_passively_acquire();
+                    }
                     let (vs, vs_air) = if deployed {
                         (&mut profile.deployed_vs, &mut profile.deployed_vs_air)
                     } else {
@@ -953,22 +1035,10 @@ impl Profile {
         let armed = profile.hits_ground() || profile.hits_air();
         let takes_manual_passengers = object.passengers > 0 && !profile.no_manual_enter;
         if profile.capturable_tech && !profile.bridge_hut && !object.wall {
-            let paradrop = || {
-                object.super_weapon.iter()
-                    .chain(&object.super_weapon2)
-                    .chain(object.additional_super_weapons())
-                    .any(|name| rules.super_weapon(name).is_some_and(|weapon| {
-                        matches!(weapon.kind, SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop)
-                    }))
-            };
             if object.unit_repair && profile.hits_land && !profile.only_submerged && profile.hits_ground() {
                 profile.tech_site = Some(TechSite::Outpost);
             } else if object.produce_cash_amount > 0
-                || object.infantry_gain_self_heal > 0
-                || object.units_gain_self_heal > 0
-                || object.hospital
-                || object.unit_repair
-                || paradrop()
+                || crate::sim::commander_bridge::support_benefit(object, rules)
             {
                 profile.tech_site = Some(TechSite::Support);
             }
@@ -1072,6 +1142,7 @@ impl Profile {
         hull.repair = [0; ARMORS];
         hull.deployed_vs = [0; ARMORS];
         hull.deployed_vs_air = [0; ARMORS];
+        hull.deployed_auto = [false; ARMORS];
         hull.walking_vs = [0; ARMORS];
         hull.walking_vs_air = [0; ARMORS];
         hull.range = 0;

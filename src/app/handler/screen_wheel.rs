@@ -50,6 +50,13 @@ impl App {
                 &state.shell_layout,
                 lines,
             ),
+            ScreenPage::MixMods => crate::app::shell_mix_mods::handle_mix_mods_wheel(
+                &state.renderer.gpu,
+                &state.frontend.mods,
+                &mut state.dialogs,
+                &state.shell_layout,
+                lines,
+            ),
             ScreenPage::GetMods => crate::app::shell_get_mods::handle_get_mods_wheel(
                 &state.renderer.gpu,
                 &state.frontend.mods,
@@ -156,6 +163,7 @@ impl App {
                     | ScreenPage::MovieList
                     | ScreenPage::Replays
                     | ScreenPage::Mods
+                    | ScreenPage::MixMods
                     | ScreenPage::GetMods
                     | ScreenPage::PlayProfiles
                     | ScreenPage::Campaign

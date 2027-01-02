@@ -16,6 +16,7 @@ export interface GameRow {
   value: GameValue;
   kind: 'toggle' | 'range' | 'select' | 'live';
   choices?: OptionChoice[];
+  missingSelection?: boolean;
   min?: number;
   max?: number;
   step?: number;

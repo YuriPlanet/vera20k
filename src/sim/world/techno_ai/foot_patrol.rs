@@ -26,8 +26,8 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::pathfinding::zone_map::ZoneQueryCell;
+use crate::sim::pathfinding::zone::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneQueryCell;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -115,6 +115,13 @@ pub(super) fn mission_patrol(
                 rules,
                 id,
                 candidate,
+                Some(
+                    &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                        houses: &sim.houses,
+                        bombs: &sim.bombs,
+                        occupancy: Some(&sim.substrate.occupancy),
+                    },
+                ),
             );
             if let Some(candidate) = candidate
                 && qualifies(
@@ -252,6 +259,13 @@ pub(super) fn mission_patrol(
                 rules,
                 id,
                 object,
+                Some(
+                    &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                        houses: &sim.houses,
+                        bombs: &sim.bombs,
+                        occupancy: Some(&sim.substrate.occupancy),
+                    },
+                ),
             );
             if let Some(object) = object {
                 if healthy_allied_building_for_engineer(
@@ -352,6 +366,13 @@ pub(super) fn mission_patrol(
                     rules,
                     id,
                     candidate,
+                    Some(
+                        &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                            houses: &sim.houses,
+                            bombs: &sim.bombs,
+                            occupancy: Some(&sim.substrate.occupancy),
+                        },
+                    ),
                 );
                 if let Some(candidate) = candidate
                     && qualifies(
@@ -515,6 +536,13 @@ pub(super) fn mission_patrol(
                 rules,
                 id,
                 candidate,
+                Some(
+                    &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                        houses: &sim.houses,
+                        bombs: &sim.bombs,
+                        occupancy: Some(&sim.substrate.occupancy),
+                    },
+                ),
             );
             if let Some(candidate) = candidate
                 && qualifies(

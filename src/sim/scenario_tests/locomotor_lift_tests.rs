@@ -1290,3 +1290,87 @@ fn warhead_jumpjet_overrides_apply_to_the_installed_locomotor() {
     assert_eq!(inherited.deviation(), 40);
     assert!(!inherited.no_wobbles());
 }
+
+/// Phobos `0x737E2A` (`UnitClass_ReceiveDamage_Sinkable_BridgeOrHeight`):
+/// a ship killed while a Magnetron holds it above water explodes under
+/// `Fix Original Gameplay Bugs` (and Phobos); stock still sinks.
+#[test]
+fn a_lifted_ship_killed_in_air_sinks_in_stock_and_explodes_when_fixed() {
+    for (phobos, fixed) in [(false, false), (false, true), (true, false)] {
+        let Some(mut rules) = retail_rules() else {
+            return;
+        };
+        rules.general.fix_original_bugs = fixed;
+        rules.set_phobos_for_test(phobos);
+        let raises = phobos || fixed;
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x1269);
+        crate::sim::arena_fixture::flood(
+            &mut sim,
+            &rules,
+            32,
+            (18..32).flat_map(|x| (0..32).map(move |y| (x, y))),
+        );
+        sim.set_input_delay_ticks(0);
+        intern_rule_type_ids(&mut sim.test_parts_mut().interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let grid = path_grid_snapshot(&sim.test_parts().map.path_grid)
+            .map(|grid| (*grid).clone())
+            .unwrap();
+        let magnetron = spawn(&mut sim, &rules, "TELE", "Americans", 14, 16);
+        // Weight 4: above ShipSinkingWeight under both the stock `>=` gate
+        // and Phobos's strict `>` default.
+        let ship = spawn(&mut sim, &rules, "DRED", "Russians", 23, 16);
+        order(
+            &mut sim,
+            "Americans",
+            Command::Attack {
+                attacker_id: magnetron,
+                target_id: ship,
+            },
+        );
+        let height = |sim: &Simulation| {
+            crate::sim::movement::air_movement::current_fly_height(
+                entity(sim, ship),
+                sim.test_parts().substrate.entities.on_bridge(ship),
+                sim.test_parts().map.resolved_terrain.as_ref(),
+            )
+        };
+        assert!(
+            run_until(&mut sim, &rules, &grid, 200, |sim| {
+                entity(sim, ship).lift().swap_active() && height(sim) > 200
+            }),
+            "phobos {phobos} fixed {fixed}: the ship climbs"
+        );
+        kill(&mut sim, &rules, ship, magnetron);
+        let sinking = sim
+            .test_parts()
+            .substrate
+            .entities
+            .get(ship)
+            .is_some_and(|ship| ship.sinking().is_active());
+        let alive = sim.test_parts().substrate.entities.is_object_alive(ship);
+        if raises {
+            assert!(
+                !sinking,
+                "phobos {phobos} fixed {fixed}: an airborne ship does not sink"
+            );
+            assert!(
+                !alive,
+                "phobos {phobos} fixed {fixed}: the airborne ship dies without a retained hull"
+            );
+        } else {
+            assert!(
+                sinking,
+                "phobos {phobos} fixed {fixed}: stock keeps the sinking hull"
+            );
+            assert!(
+                alive,
+                "phobos {phobos} fixed {fixed}: the hull stays alive at Health 1"
+            );
+            assert_eq!(
+                sim.entities().health(ship).map(|health| health.current()),
+                Some(1)
+            );
+        }
+    }
+}

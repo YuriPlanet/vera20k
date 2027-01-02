@@ -23,15 +23,10 @@ BuildingTypeSelectable=false    ; 布尔值，默认 no
 
 Phobos 在 `0x00465D40` 的 `BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable` 钩子，让它在 ID 匹配运行且 `[General] BuildingTypeSelectable` 已设置时回答 true，于是 CanBeSelectedNow 会接纳每个通过 TechnoClass 检查的建筑。Ares 未加载时（`AresHelper::CanUseAres`），该钩子立即返回，因为两者修补的是同一段区域；所以 VERA 在每个构建中都读取这个键，并且只在 Phobos 与 Ares 都运行时才让它生效。
 
-原版里那个可用的做法——按住第二次 T 再点击建筑——根本不走 ID 匹配，这也是它本来就能选中建筑的原因；而轻点和侧边栏按钮都会执行 `UICommands_TypeSelect`，那才是钩子修补的路径。
+原版里那个可用的做法——按住第二次 T 点击或框选拖拽建筑——根本不走 ID 匹配，这也是它本来就能选中建筑的原因；而轻点和侧边栏按钮都会执行 `UICommands_TypeSelect`，那才是钩子修补的路径。
 
 ## VERA20K 的归属
 
 - `rules/ruleset/general.rs` —— `GeneralRules::building_type_selectable`，即 Phobos 键及其默认值。
-- `rules/ruleset/country_side.rs` —— `RuleSet::structure_type_selectable`，即准入判断：原版的 `UndeploysInto=` 测试，或开关、Ares 与 Phobos 都打开时的所有建筑。
-- `app/input/entity_pick.rs` —— `type_select_candidates` 对建筑改为询问该判断，而不是硬编码的 `UndeploysInto` 测试。轻点的两个调用方（T 键与侧边栏的 TypeSelect 按钮）以及全图阶段都经过它。
-
-## 残留
-
-- 开关打开后，原生 CanBeSelectedNow 仍会对每座建筑施加它的 TechnoClass 检查（`0x006FC030`）；VERA 则接纳该类型的所有建筑。触发条件：开关打开时，某座建筑被那些检查拒绝；影响：它仍会加入类型选择；罕见，且只涉及表现层。
-- 按住 T 点击、以及按住 T 框选拖拽，完全不会询问该判断就能选到建筑，本键也不改变这一点。它们按普通类型分组准入，所以这个开关只影响轻点与侧边栏按钮。
+- `rules/ruleset/country_side.rs` —— `RuleSet::building_type_select_admission`，建筑类型准入：RA2 的纯 ID 匹配或 YR 的 `UndeploysInto=` 独立分支无条件放行；`CanBeSelectedNow` 的类型门（Phobos 开关、Ares `MassSelectable=`、`ConsideredVehicle=` 与 `PerFactoryQueues=yes`）仍要求实例通过它的 TechnoClass 检查。
+- `app/input/entity_pick.rs` —— `type_select_candidates` 对建筑询问该准入，并对 `CanBeSelectedNow` 分支执行 `selection_techno_prefix`（`0x006FC030` 的 TechnoClass 检查）。轻点的两个调用方（T 键与侧边栏的 TypeSelect 按钮）以及全图阶段都经过它。

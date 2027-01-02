@@ -238,8 +238,10 @@ pub(super) fn visible_object_under_point(
 /// Type10 accepts only the picked Building whose owner considers the current
 /// player allied (original4F9A50, called with the target House as ECX).
 /// The native launch body and non-pointer producers do not have this gate.
+/// Ares asks the player's own alliances instead, as its launch does.
 fn super_weapon_pointer_target_is_valid(
     sim: &crate::sim::world::Simulation,
+    ares: bool,
     viewer: InternedId,
     kind: crate::rules::superweapon_type::SuperWeaponKind,
     picked: Option<u64>,
@@ -250,11 +252,16 @@ fn super_weapon_pointer_target_is_valid(
     picked
         .and_then(|id| sim.entities().get(id))
         .is_some_and(|target| {
+            let (asker, asked) = if ares {
+                (viewer, target.owner())
+            } else {
+                (target.owner(), viewer)
+            };
             target.category().is_structure()
                 && crate::map::houses::is_allied_with(
                     sim.house_alliances().as_map(),
-                    sim.interner().resolve(target.owner()),
-                    sim.interner().resolve(viewer),
+                    sim.interner().resolve(asker),
+                    sim.interner().resolve(asked),
                 )
         })
 }
@@ -286,6 +293,7 @@ pub fn super_weapon_pointer_target_at_cursor_is_valid(
     let world = crate::app::input::camera::screen_point_to_world(input, input.cursor_x(), input.cursor_y());
     super_weapon_pointer_target_is_valid(
         &runtime.simulation,
+        runtime.resources.rules.ares(),
         viewer,
         sw.kind,
         visible_object_under_point(pick, rules, world.0, world.1),
@@ -362,7 +370,7 @@ fn own_sellable_building_id(
     if object.is_1x1_with_undeploy() {
         return None;
     }
-    crate::sim::production::can_sell_building(sim, rules, id).then_some(id)
+    sim.can_sell_building(rules, id).then_some(id)
 }
 
 /// The local player's own Unit or Aircraft under the given world point when
@@ -1101,6 +1109,8 @@ pub fn schedule_command_in_sim(
                 | Command::Destruct
                 | Command::RemovePlayer { .. }
                 | Command::Ally { .. }
+                | Command::HandOver { .. }
+                | Command::Presence { .. }
                 | Command::DropshipLoadout { .. }
                 | Command::DropshipDraft { .. }
         )
@@ -1167,6 +1177,17 @@ pub fn schedule_command_in_sim(
         }
         Command::Ally { house_index } => {
             let record = sim.encode_ally_record(owner_id, house_index)?;
+            CommandEnvelope::synchronized(record, execute_tick)
+        }
+        Command::HandOver {
+            house_index,
+            controller,
+        } => {
+            let record = sim.encode_hand_over_record(owner_id, house_index, controller)?;
+            CommandEnvelope::synchronized(record, execute_tick)
+        }
+        Command::Presence { here, reached } => {
+            let record = sim.encode_presence_record(owner_id, here, reached)?;
             CommandEnvelope::synchronized(record, execute_tick)
         }
         Command::SellWallAtCell { x, y } => {
@@ -2065,8 +2086,8 @@ mod tests {
             let n = sim.spawn_object("NORM", "Americans", 15, 10, 0, &rules).unwrap();
             (s, n)
         });
-        assert!(crate::sim::production::can_sell_building(&sim, &rules, strange));
-        assert!(crate::sim::production::can_sell_building(&sim, &rules, normal));
+        assert!(sim.can_sell_building(&rules, strange));
+        assert!(sim.can_sell_building(&rules, normal));
 
         let mut runtime = SimRuntime::from_simulation(sim);
         runtime.resources_mut().rules = rules.clone();

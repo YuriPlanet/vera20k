@@ -138,8 +138,9 @@ pub(crate) fn phobos_dock_direction(
 ///
 /// With Phobos on, this is the stock `Landing_Direction` plus
 /// `AircraftExt::GetLandingDir` at the flight-update hook `0x4CF31C`:
-/// a building link's `AircraftDockingDir(N)` (slot 0 when the linked slot has
-/// no override) wins. With no docking override, a false effective
+/// a spawned aircraft faces as its spawner does. Otherwise a building link's
+/// `AircraftDockingDir(N)` (slot 0 when the linked slot has no override)
+/// wins. With no docking override, a false effective
 /// `AircraftDockingDir.DefaultToPoseDir` uses the building's current
 /// `PrimaryFacing`; true falls through to the aircraft's `LandingDir`. A
 /// negative `LandingDir` on an `AirportBound=false` aircraft returns the
@@ -192,6 +193,18 @@ pub(crate) fn landing_direction(
         return stock();
     };
     let airport_bound = object.airport_bound;
+
+    // `AircraftExt::GetLandingDir` asks for the spawner (`SpawnOwner`,
+    // `+0x2D4`) first: its current PrimaryFacing as a `DirType`, whatever dock
+    // or `LandingDir` says.
+    if let Some(facing) = entity
+        .seldom
+        .spawn_owner_id
+        .owner()
+        .and_then(|owner| entities.body_facing_current(owner, frame))
+    {
+        return facing & 0xFF00;
+    }
 
     if let Some(contact) = contact {
         if contact.category().is_structure() {
@@ -495,6 +508,72 @@ mod tests {
             object(&rules, "PAD").phobos_aircraft_docking_dir(Some(0)),
             None
         );
+    }
+
+    /// The spawner's facing comes before a dock's direction and `LandingDir`,
+    /// follows a turning spawner, and is not read without Phobos.
+    #[test]
+    fn a_spawned_aircraft_lands_facing_as_its_spawner_does() {
+        for phobos in [true, false] {
+            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nPhobos={phobos}\n[AudioVisual]\nPoseDir=1\n\
+                 [AircraftTypes]\n0=PLANE\n[BuildingTypes]\n0=PAD\n\
+                 [PLANE]\nStrength=100\nLandingDir=17\n\
+                 [PAD]\nStrength=100\nNumberOfDocks=2\nAircraftDockingDir=33\n"
+            )))
+            .unwrap();
+            assert_eq!(rules.phobos(), phobos);
+            let mut sim = scene(0);
+            let mut spawner = GameEntity::test_default_of_category(
+                3,
+                "PAD",
+                "Americans",
+                6,
+                6,
+                EntityCategory::Unit,
+            );
+            spawner.set_type_ref_for_test(sim.interner.intern("PAD"));
+            sim.substrate.entities.insert(spawner);
+            let entities = &mut sim.substrate.entities;
+            *entities.body_facing_mut_for_test(3).unwrap() = FacingClass::new(0xC0FF, 4);
+            // PoseDir=1 is north-east as a stock octant.
+            let stock = 0x2000;
+            let unspawned = direction(&sim, &rules, 0);
+            assert_eq!(unspawned, if phobos { 17 << 8 } else { stock });
+
+            let plane = sim.substrate.entities.get_mut(1).unwrap();
+            plane.seldom.spawn_owner_id.set_for_test(Some(3));
+            assert_eq!(
+                direction(&sim, &rules, 0),
+                if phobos { 0xC000 } else { stock },
+                "the direction byte of the spawner's facing"
+            );
+
+            let entities = &mut sim.substrate.entities;
+            for (id, contact) in [(2, 1), (1, 2)] {
+                let entity = entities.get_mut(id).unwrap();
+                entity.seldom.radio_contacts.set_slot(0, contact);
+            }
+            let spawner = entities.body_facing_mut_for_test(3).unwrap();
+            spawner.snap(0x6000, 0);
+            assert_eq!(
+                direction(&sim, &rules, 0),
+                // Stock faces as the contact, whose heading here is 0.
+                if phobos { 0x6000 } else { 0 },
+            );
+
+            // With ROT=4 the carrier takes 16 frames for this quarter turn.
+            // Sample both halves while the aircraft still has a dock contact.
+            let spawner = sim.substrate.entities.body_facing_mut_for_test(3).unwrap();
+            assert!(spawner.set(0xA000, 10));
+            for (frame, heading) in [(14, 0x7000), (22, 0x9000)] {
+                assert_eq!(
+                    direction(&sim, &rules, frame),
+                    if phobos { heading } else { 0 },
+                    "carrier still turning at frame {frame}"
+                );
+            }
+        }
     }
 
     #[test]

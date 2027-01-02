@@ -4,6 +4,7 @@
 
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::command::HouseController;
 use crate::sim::intern::InternedId;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::UninitContext;
@@ -30,6 +31,22 @@ impl Simulation {
         {
             teams.run_without_scripts_for_test();
         }
+    }
+
+    /// `owner`'s player hands their House to `controller`, without a frame.
+    pub fn hand_house_over_for_test(
+        &mut self,
+        owner: InternedId,
+        controller: HouseController,
+        rules: &RuleSet,
+    ) -> bool {
+        self.hand_house_over(
+            owner,
+            owner,
+            controller,
+            rules,
+            &mut super::FrameEffects::default(),
+        )
     }
 
     pub fn trigger_runtime_mut_for_test(&mut self) -> &mut TriggerRuntime {
@@ -345,7 +362,7 @@ impl Simulation {
                 (32, 32),
             );
         let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
-        let zones = crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
+        let zones = crate::sim::pathfinding::zone::ZoneGrid::build_with_native_map_context(
             &path,
             &terrain,
             bridges.endpoint_records(),
@@ -712,7 +729,7 @@ pub struct SubstrateTestPartsMut<'a> {
 }
 
 pub struct WorldMapTestParts<'a> {
-    pub zone_grid: &'a Option<crate::sim::pathfinding::zone_map::ZoneGrid>,
+    pub zone_grid: &'a Option<crate::sim::pathfinding::zone::ZoneGrid>,
     pub path_grid: &'a Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
     pub structure_navigation_cells: &'a super::StructureNavigationCells,
     pub resolved_terrain: &'a Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -727,7 +744,7 @@ pub struct WorldMapTestParts<'a> {
 }
 
 pub struct WorldMapTestPartsMut<'a> {
-    pub zone_grid: &'a mut Option<crate::sim::pathfinding::zone_map::ZoneGrid>,
+    pub zone_grid: &'a mut Option<crate::sim::pathfinding::zone::ZoneGrid>,
     pub path_grid: &'a mut Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
     pub structure_navigation_cells: &'a mut super::StructureNavigationCells,
     pub resolved_terrain: &'a mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,

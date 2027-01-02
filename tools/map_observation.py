@@ -96,7 +96,8 @@ MAX_RECEIPT_BYTES = 128 * 1024 * 1024
 ORDER_VARIANTS = frozenset(('Select', 'Move', 'Stop', 'Attack', 'Guard',
                             'DeployMcv', 'ForceAttackCell', 'CaptureBuilding', 'ToggleRepair',
                             'MegaMission', 'UnloadPassengers', 'SellBuilding', 'SetRally', 'PlantC4',
-                            'LaunchSuperWeapon', 'TogglePrimaryFactory'))
+                            'LaunchSuperWeapon', 'TogglePrimaryFactory',
+                            'HandOver'))
 PRODUCTION_VARIANTS = frozenset(('QueueProduction', 'PlaceReadyBuilding'))
 EXTENSION_FIELDS = frozenset(('commands', 'gestures', 'observe_owners', 'observe_types',
                               'observe_projectiles', 'observe_waves', 'observe_anim_types', 'observe_action_line_inputs',

@@ -14,6 +14,37 @@ impl App {
         _id: WindowId,
         event: WindowEvent,
     ) {
+        // The startup recovery dialog is modal over the hidden game window:
+        // its own events go to its handler, and the hidden window's events are
+        // ignored meanwhile.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if let Some(state) = self.state.as_mut()
+            && state.startup_popup.active()
+        {
+            if state.startup_popup.owns(_id) {
+                crate::app::startup_popup::handle_window_event(state, event_loop, event);
+            }
+            return;
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if let Some(state) = self.state.as_mut()
+            && _id != state.platform.window.id()
+        {
+            state.platform.handle_dashboard_event(
+                _id,
+                event,
+                state.match_state.cheat_panel_mut(),
+                &mut state.audio,
+            );
+            state.match_state.cheat_panel_mut().persist_gift_mode(
+                &mut state.settings,
+                state
+                    .config
+                    .game_config()
+                    .map(|cfg| cfg.paths.settings_dir()),
+            );
+            return;
+        }
         // Android may deliver a queued redraw after suspension. Keep focus and
         // input-release events flowing, but never render on a destroyed surface.
         #[cfg(target_os = "android")]
@@ -1369,6 +1400,29 @@ impl App {
                 _ => return true,
             }
         }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if let WindowEvent::KeyboardInput {
+            event,
+            is_synthetic: false,
+            ..
+        } = event
+            && event.state.is_pressed()
+            && state.platform.modifiers.live().control_key()
+            && state.platform.modifiers.live().alt_key()
+            && crate::app::cheat_panel_runtime::viewer_gifts_available(
+                state.frontend.chrome.screen(),
+                state.match_state.cheat_admission_facts(),
+                &state.match_state.sim_runtime,
+            )
+            && state.match_state.cheat_panel_mut().dashboard_shortcut(
+                state.platform.modifiers.live(),
+                event.physical_key,
+                event.repeat,
+            )
+        {
+            state.platform.window.request_redraw();
+            return true;
+        }
         if Self::handle_status_screen_event(state, event, event_loop) {
             return true;
         }
@@ -1538,6 +1592,12 @@ impl App {
             crate::app::shell_mods::refresh_mods_page(
                 state.config.game_config(),
                 route_page == ScreenPage::Mods,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+            );
+            crate::app::shell_mix_mods::refresh_mix_mods_page(
+                state.config.game_config(),
+                route_page == ScreenPage::MixMods,
                 &mut state.frontend.mods,
                 &mut state.dialogs,
             );

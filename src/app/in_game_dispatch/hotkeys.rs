@@ -38,7 +38,6 @@ use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::sidebar_actions::{
     WheelAction, press_super_weapon, select_sidebar_tab_command, sidebar_scroll_command,
-    unit_tab_cycle_index,
 };
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -212,6 +211,17 @@ pub(crate) fn execute_type_select_tap(
     );
 }
 
+fn delete_selected_beacon(match_state: &mut MatchState) {
+    let mode = match_state.session_mode();
+    let effects = crate::app::input::beacon::delete_selected(
+        match_state.match_presentation.beacons_mut(),
+        &match_state.sim_runtime,
+        &mut match_state.session,
+        mode,
+    );
+    match_state.apply_beacon_minimap_effects(effects);
+}
+
 pub(crate) fn handle_hotkey_pressed(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
@@ -317,6 +327,10 @@ fn handle_hotkey_pressed_inner(
                 command,
             )
         }
+        // Backspace targets the selected beacon even if a waypoint is highlighted.
+        HotkeyResolution::Fallback(HotkeyFallback::DeleteSelectedBeacon) => {
+            delete_selected_beacon(match_state);
+        }
         HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
             let rules_source =
                 crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
@@ -340,13 +354,13 @@ fn handle_hotkey_pressed_inner(
             );
         }
         HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward) => {
-            if settings.effective_six_tabs() {
+            if match_state.match_presentation.sidebar_layout_spec().six_tabs {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     frontend.chrome.shell_route(),
                     frontend.chrome.screen(),
                 );
                 let mut sounds = UiSounds::default();
-                let index = unit_tab_cycle_index(match_state.presentation_view(), settings, true);
+                let index = match_state.match_presentation.sidebar().unit_tab_cycle_index(true);
                 let frontend_view = frontend.presentation_view(match_state.session_mode());
                 select_sidebar_tab_command(
                     platform,
@@ -467,6 +481,12 @@ pub(crate) fn dispatch_retail_hotkey(
     settings: &mut RetailOptionsProfile,
     command: HotkeyCommand,
 ) {
+    if crate::app::input::hotkeys::is_controller_command(command)
+        && !match_state.input.controller_keys()
+        && !match_state.sim_runtime.copilot_active()
+    {
+        return;
+    }
     let mut sounds = UiSounds::default();
     if matches!(
         command,
@@ -679,7 +699,7 @@ pub(crate) fn dispatch_retail_hotkey(
         // Naval (Shift+R backwards via `HotkeyFallback::UnitTabBackward`);
         // with four it is the unit tab.
         HotkeyCommand::UnitTab => {
-            let index = unit_tab_cycle_index(match_state.presentation_view(), settings, false);
+            let index = match_state.match_presentation.sidebar().unit_tab_cycle_index(false);
             select_sidebar_tab_command(
                 platform,
                 renderer,
@@ -975,14 +995,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 &match_state.input,
                 &mut match_state.sim_runtime,
             ) {
-                let mode = match_state.session_mode();
-                let effects = crate::app::input::beacon::delete_selected(
-                    match_state.match_presentation.beacons_mut(),
-                    &match_state.sim_runtime,
-                    &mut match_state.session,
-                    mode,
-                );
-                match_state.apply_beacon_minimap_effects(effects);
+                delete_selected_beacon(match_state);
             }
         }
         HotkeyCommand::ScatterObject => {
@@ -1294,6 +1307,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 match_state.sim_runtime.toggle_copilot(match_state.live_network.as_mut(),
                     || Box::new(WasmCopilot::default()))
             };
+            match_state.refresh_network_controller_keys();
             let message = result.unwrap_or_else(|error| format!("Copilot OFF: {error}"));
             log::info!(target: "copilot", "{message}");
             let mut ctx = match_state.message_ctx(platform, renderer, diag, frontend,
@@ -2030,7 +2044,7 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
             use std::io::Read;
             use crate::sim::ext_modules::player_proxy::{Permissions, PlayerAuthority, Refusal};
             PlayerAuthority::check_offline(sim).map_err(|e| match e {
-                Refusal::AutomationNotAllowed => "Set AutomationAllowed=yes under [VERA] in VERA.INI first".to_owned(),
+                Refusal::AutomationNotAllowed => "Turn on Allow Automation in Options, Extensions first".to_owned(),
                 e => format!("Copilot unavailable: {e:?}"),
             })?;
             // Environment configuration alone never starts a controller.

@@ -863,7 +863,7 @@ fn building_can_load(
 /// the IsOccupied question answered by its receiver ([`foot_is_occupied`]);
 /// a Unit through [`unit_can_enter_radio`] and an Aircraft through
 /// [`aircraft_can_enter_radio`]. No Infantry receiver handles it.
-pub(crate) fn can_load_query(
+pub fn can_load_query(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &StringInterner,
@@ -917,6 +917,27 @@ pub(crate) fn can_load_query(
             _ => RadioResponse::Roger,
         },
     }
+}
+/// Local on-sender admission for bunker / repair-bay entry facts: CAN_LOAD
+/// reaches `AskOccupied` and the foot's current cell has `sender` as its first
+/// ground building (IsOccupied ROGER). Unlike the anywhere-click query this
+/// answers only when the actor already stands on the sender's foundation cell.
+pub fn can_load_here_query(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    ares_tunnels: &AresTunnels,
+    carrier_id: u64,
+    from: u64,
+    rules: &RuleSet,
+) -> bool {
+    matches!(
+        can_load(entities, interner, alliances, ares_tunnels, carrier_id, from,
+            RadioPayload::default(), rules),
+        CanLoad::AskOccupied,
+    ) && foot_is_occupied(occupancy, entities, from, Some(carrier_id))
+        == RadioResponse::Roger
 }
 
 /// IsOccupied (0x23), `FootClass::Receive_Radio @ 0x004D8FB0`: ROGER when
@@ -1946,7 +1967,7 @@ pub(crate) fn unit_can_enter_radio(
         })
         .is_some()
         || passenger.seldom.mind_control.is_mind_controlled()
-        || passenger.parasite().eater().is_some()
+        || entities.parasite(passenger.stable_id()).eater().is_some()
         || passenger
             .capture_manager()
             .is_some_and(|manager| manager.has_any())
@@ -3531,11 +3552,11 @@ fn techno_repair_tick(
     if cost != 0 {
         crate::sim::credit_income::spend_money(&mut *houses, owner, cost);
     }
+    let eater = substrate.entities.parasite(techno).eater();
     let Some((entity, health)) = substrate.entities.get_mut_with_health(techno) else {
         return RadioResponse::None;
     };
     health.heal(heal);
-    let eater = entity.parasite().eater();
     if let Some(est) = substrate.entities.estimated_health_mut(techno) {
         est.add_repair(heal);
     }
@@ -3581,6 +3602,16 @@ struct UnitRepairTerms {
     cost: i32,
     suppressed: bool,
     disabled: bool,
+}
+
+/// First paid tick for a ground vehicle, including a periodic Phobos bay.
+pub(crate) fn vehicle_repair_cost(
+    rules: &RuleSet,
+    building: &crate::rules::object_type::ObjectType,
+    recipient: &crate::rules::object_type::ObjectType,
+) -> Option<i32> {
+    let terms = unit_repair_terms(rules, Some(building), false, recipient, true);
+    (!terms.disabled).then_some(terms.cost)
 }
 
 fn unit_repair_terms(

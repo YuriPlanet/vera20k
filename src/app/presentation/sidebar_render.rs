@@ -272,15 +272,11 @@ pub(crate) fn sidebar_layout_spec(
         settings.sidebar_columns().count()
     };
     spec.apply_player_columns(columns);
-    let horizontal_tabs = spec.place(SidebarPart::Defenses)[0]
-        > spec.place(SidebarPart::Buildings)[0]
-        && (spec.place(SidebarPart::Defenses)[1] - spec.place(SidebarPart::Buildings)[1]).abs()
-            < 1.0;
     spec.six_tabs = !map_picture
         && !platform.capture.running()
         && settings.effective_six_tabs()
         && has_six_tab_art
-        && horizontal_tabs;
+        && spec.has_horizontal_tabs();
     spec
 }
 
@@ -1650,17 +1646,15 @@ pub(crate) fn prepare_smooth_sidebar(
         platform.capture.choices(),
         sidebar_surface::touch_hud_active(),
     );
+    let frame = sidebar_surface::sidebar_frame(
+        platform,
+        settings,
+        renderer,
+        frontend.screen,
+        match_state.match_presentation.sidebar_layout_spec(),
+    );
     let scale = (stock || hd_art)
-        .then(|| {
-            sidebar_surface::sidebar_frame(
-                platform,
-                settings,
-                renderer,
-                frontend.screen,
-                match_state.match_presentation.sidebar_layout_spec(),
-            )
-            .draw_scale()
-        })
+        .then(|| frame.draw_scale())
         .filter(|scale| *scale >= 1.0 && scale.fract() == 0.0)
         .map(|scale| scale as u32);
     let side = current_sidebar_side(
@@ -1678,6 +1672,9 @@ pub(crate) fn prepare_smooth_sidebar(
     }
     if let Some(set) = atlases.sidebar_chrome_mut() {
         set.set_smooth_scale(side, gpu, batch, scale, hd_art);
+        if let Some(shown) = set.resolve_side(side) {
+            shown.atlas.ask_hd_shell_scale(frame.scale());
+        }
     }
 }
 
@@ -2128,17 +2125,18 @@ mod tests {
         };
         let vehicle = cameo("TANK", ProductionCategory::Vehicle, false);
         let aircraft = cameo("PLANE", ProductionCategory::Aircraft, false);
+        let ship = cameo("SHIP", ProductionCategory::Ship, true);
         let owner = Default::default();
         let mut spec = SidebarChromeLayoutSpec::stock();
         spec.six_tabs = true;
         let mut sidebar = SidebarPresentation::new(spec, 0);
-        let seed = [vehicle.id, aircraft.id].map(|id| match id {
+        let seed = [vehicle.id, aircraft.id, ship.id].map(|id| match id {
             CameoId::Object(id) => id,
             CameoId::SuperWeapon(_) => unreachable!(),
         });
         let reconciled = sidebar.projection_mut().model.reconcile_cameos(
             owner,
-            &[vehicle.clone(), aircraft.clone()],
+            &[vehicle.clone(), aircraft.clone(), ship.clone()],
             3,
             &seed,
             false,
@@ -2150,8 +2148,21 @@ mod tests {
                 .model
                 .cameo_strips()
                 .six_tab_unit_counts(),
-            [1, 1, 0]
+            [1, 1, 1]
         );
+        // The unit-tab key steps through the split tabs, Shift backwards.
+        assert_eq!(sidebar.command_tab(4), Some(SidebarTab::Aircraft));
+        assert_eq!(sidebar.command_tab(5), Some(SidebarTab::Naval));
+        for (active, forward, back) in [
+            (SidebarTab::Building, 3, 3),
+            (SidebarTab::Vehicle, 4, 5),
+            (SidebarTab::Aircraft, 5, 3),
+            (SidebarTab::Naval, 3, 4),
+        ] {
+            sidebar.set_active_tab(active);
+            assert_eq!(sidebar.unit_tab_cycle_index(false), forward, "{active:?}");
+            assert_eq!(sidebar.unit_tab_cycle_index(true), back, "{active:?}");
+        }
         sidebar.set_active_tab(SidebarTab::Aircraft);
         assert_eq!(sidebar.active_tab(), SidebarTab::Aircraft);
 
@@ -2169,12 +2180,21 @@ mod tests {
                 .reconcile_cameos(owner, &[vehicle], 3, &[], false);
         sidebar.apply_cameo_transitions(reconciled.transitions());
         assert_eq!(sidebar.active_tab(), SidebarTab::Vehicle);
+        assert_eq!(sidebar.command_tab(4), None, "no aircraft left");
+        assert_eq!(sidebar.unit_tab_cycle_index(false), 3, "nowhere to step");
 
         // Toggling six-tab mode off maps an Aircraft tab back to Vehicle.
         sidebar.set_active_tab(SidebarTab::Aircraft);
         assert_eq!(sidebar.active_tab(), SidebarTab::Aircraft);
         sidebar.set_layout_spec(SidebarChromeLayoutSpec::stock());
         assert_eq!(sidebar.active_tab(), SidebarTab::Vehicle);
+
+        // A layout that keeps four tabs keeps the unit-tab key on their one
+        // unit tab, whatever the player's option says.
+        sidebar.set_active_tab(SidebarTab::Building);
+        assert_eq!(sidebar.unit_tab_cycle_index(false), 3);
+        assert_eq!(sidebar.command_tab(3), Some(SidebarTab::Vehicle));
+        assert_eq!(sidebar.command_tab(4), None);
     }
 
     /// Retail rules and art: whose cameo `TechnoTypeClass::GetCameo`

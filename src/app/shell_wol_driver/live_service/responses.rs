@@ -261,6 +261,7 @@ fn sign_in(
             attempt,
             generated_guest,
             player_id,
+            session_id,
             nickname,
             motd,
             sign_in_token,
@@ -268,8 +269,10 @@ fn sign_in(
             campaign_rooms,
             official_rulesets,
             auto_ready_option,
+            computer_takeover,
             chat_box,
             start_prompt,
+            match_exit,
         } if attempt == service.auth_attempt()
             && frontend
                 .wol
@@ -291,6 +294,10 @@ fn sign_in(
                 remember_online_name(game_config, settings, &nickname);
             }
             service.set_player_id(player_id);
+            service.set_session_id(session_id);
+            if match_exit {
+                service.tell_exits(crate::util::match_exit::left_behind(service.lobby()));
+            }
             frontend.wol_account.set_nickname(nickname);
             // The operator's welcome is the only one: the game has none of its own.
             let motd = motd
@@ -302,6 +309,7 @@ fn sign_in(
                 campaign_rooms,
                 official_rulesets,
                 auto_ready_option,
+                computer_takeover,
                 chat_box,
                 start_prompt,
             })))]
@@ -566,6 +574,11 @@ fn room(
                 "leave" => service.leave_completed(id),
                 "logout" => service.logout_completed(id),
                 "relay_ready" | "latency_ready" => service.report_completed(id),
+                "match_exit" => {
+                    if let Some(match_id) = service.exit_told(id) {
+                        crate::util::match_exit::told(&match_id);
+                    }
+                }
                 _ => {}
             }
             Vec::new()
@@ -610,6 +623,11 @@ fn room(
             }
             "logout" => {
                 service.logout_failed(id, Instant::now());
+                Vec::new()
+            }
+            // The note stays: a later session tells it again.
+            "match_exit" => {
+                service.exit_refused(id);
                 Vec::new()
             }
             // VERA: asked from the match's chat box. A guest cannot be added.
@@ -812,8 +830,8 @@ fn refused_report(
 
 /// A policy refusal cannot be fixed by discarding the host's rules. A
 /// lobby advertising Auto-ready already accepts all six older host switches.
-/// Per-seat credits and Dropships came later and still need their
-/// compatibility retry.
+/// Per-seat credits, Dropships and economy settings came later and still
+/// need their compatibility retry.
 fn refused_publication(
     service: &mut LiveService,
     id: u64,
@@ -842,6 +860,7 @@ fn refused_publication(
     if supports_auto_ready
         && setup.options.seat_credits.is_empty()
         && !setup.options.host_rules.dropship_loadout
+        && !setup.options.host_rules.has_economy_overrides()
     {
         return notice;
     }
@@ -1050,6 +1069,27 @@ mod tests {
             options.launch.options
         );
         assert!(input.try_recv().is_err());
+
+        // A lobby can know Auto-ready but reject even a single economy key.
+        // Only the matching publication can revert it, and only for invalid options.
+        let mut economy = options.clone();
+        economy.launch.options.host_rules.tiberium_growth_percent = Some(0);
+        session.set_network_options(economy.launch.options.clone()).unwrap();
+        for failure in [refusal, InvalidOptions] {
+            service.publish_room_options(economy.clone());
+            let http::Request::Command { id, .. } = input.try_recv().unwrap() else {
+                panic!("missing publication");
+            };
+            let result = refuse(&mut service, id, failure, true, &mut session);
+            if failure == refusal {
+                assert_eq!(session.network_setup().unwrap().options, economy.launch.options);
+            } else {
+                assert!(
+                    matches!(result.as_slice(), [Effect::Notice(text)] if *text == tr("VERA:EconomyNotTaken"))
+                );
+                assert_eq!(session.network_setup().unwrap().options, options.launch.options);
+            }
+        }
 
         // Dropships came after Auto-ready, so a lobby with it may refuse
         // them; the switches it knows stay.

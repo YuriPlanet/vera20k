@@ -46,6 +46,25 @@ fn start_identity_differs_by_build_and_by_rules() {
     }
 }
 
+/// A match refused at the last moment has to leave through its connection.
+#[test]
+fn a_refused_start_keeps_its_connection() {
+    let rate = NonZeroU32::new(5).unwrap();
+    let wire = transport();
+    let agreement = fixture_agreement(&wire, 0, 73, rate);
+    let prepare = |local_house| {
+        let (agreement, mode) = (agreement.clone(), LiveCommandMode::Wol);
+        LiveCommandSession::prepare(agreement, &wire, local_house, 73, rate, mode, None)
+    };
+    assert!(matches!(
+        prepare(-1).map(drop),
+        Err(LiveCommandError::InvalidLocalHouse(-1))
+    ));
+    let begin = prepare(0).expect("the same connection starts a match");
+    let address = wire.primary_addr().unwrap();
+    assert_eq!(begin(wire).primary_addr().unwrap(), address);
+}
+
 /// A byte-preserving two-socket test relay. It only loses one current READY
 /// and replays three retired datagrams; all controls, checksums and ACKs come
 /// from the production transport and reliability owners.
@@ -947,9 +966,12 @@ mod automation_i3 {
         let lease = clients[0].claim_automation_authority(GUEST).unwrap();
         assert!(lease.valid());
         assert_eq!(lease.sender(), 0);
+        assert_eq!(clients[0].local_automation_guest(), Some(GUEST));
         assert!(matches!(clients[0].claim_automation_authority(GUEST), Err(AutomationError::Revoked)));
         assert!(clients[0].remove_peer(1));
         assert!(!lease.valid());
+        assert!(clients[0].local_automation_guest().is_none());
+        assert_eq!(clients[0].install_local_automation_guest(GUEST.to_vec()), Err(AutomationError::Revoked));
         assert!(matches!(clients[0].claim_automation_authority(GUEST), Err(AutomationError::Revoked)));
         eprintln!("automation_i3 LAN: both READY, sender=0, nonauthority refused, disconnect lease retired");
     }

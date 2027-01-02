@@ -16,8 +16,10 @@ use std::collections::BinaryHeap;
 use super::army::{Reach, Repulse};
 use super::model::{Force, Kind, Part, Profile, Profiles};
 use super::view::{Memory, View};
+use crate::rules::locomotor_type::MovementZone;
 use crate::sim::intern::InternedId;
-use crate::sim::pathfinding::zone_map::ZoneMap;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone::ZoneMap;
 use crate::sim::world::Simulation;
 
 /// Cells per side of a tile.
@@ -364,6 +366,7 @@ impl Way {
 /// The ground a unit of `reach` stands on (`None`: a flier, anywhere on the
 /// playable map).
 struct Ground<'a> {
+    heights: Option<&'a PathGrid>,
     reach: Option<Reach>,
     map: Option<&'a ZoneMap>,
     bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
@@ -450,21 +453,11 @@ fn flood_4x4(open: u16, seeds: u16) -> u16 {
     }
 }
 
-/// Individual 8-connected components of `open` touched by `seeds` (at most 4 in
-/// a 4x4 grid, since every 2x2 block holds at most one 8-separated cell).
-fn split_components(open: u16, seeds: u16) -> ([u16; 4], usize) {
-    let mut rem = seeds & open;
-    let mut comps = [0u16; 4];
-    let mut len = 0usize;
-    while rem != 0 && len < comps.len() {
-        let seed = rem & rem.wrapping_neg();
-        let comp = flood_4x4(open, seed);
-        comps[len] = comp;
-        len += 1;
-        rem &= !comp;
-    }
-    (comps, len)
-}
+// A zone says that two cells are connected somewhere on the map. On a
+// plateau that connection may be a ramp many tiles away. Keep the two
+// sides separate both inside a tile and on the edges between tiles.
+mod elevation;
+use elevation::Heights;
 
 /// Cells of neighbor tile `a + step` that are 8-adjacent to a cell in `a_mask`.
 #[inline]
@@ -530,6 +523,7 @@ struct TileSlot {
     head: u32,
     mask: u16,
     mask_ready: bool,
+    heights: Heights,
     /// 0: not looked at, 1: open, 2: closed.
     open: u8,
     lost_ready: bool,
@@ -543,10 +537,22 @@ impl Default for TileSlot {
             head: u32::MAX,
             mask: 0,
             mask_ready: false,
+            heights: Heights::default(),
             open: 0,
             lost_ready: false,
             lost: 0,
         }
+    }
+}
+
+impl TileSlot {
+    fn mask(&mut self, ground: &Ground<'_>, x: i32, y: i32) -> u16 {
+        if !self.mask_ready {
+            self.mask = ground.stands_mask(x, y);
+            self.heights = Heights::read(ground, x, y, self.mask);
+            self.mask_ready = true;
+        }
+        self.mask
     }
 }
 
@@ -609,14 +615,7 @@ impl RouteScratch {
         generation: u32,
         ground: &Ground<'_>,
     ) -> u16 {
-        let slot = self.slot(tile, generation);
-        if slot.mask_ready {
-            return slot.mask;
-        }
-        let mask = ground.stands_mask(x, y);
-        slot.mask = mask;
-        slot.mask_ready = true;
-        mask
+        self.slot(tile, generation).mask(ground, x, y)
     }
 
     #[inline]
@@ -674,11 +673,7 @@ impl RouteScratch {
             let has_ground = if shunned {
                 false
             } else {
-                if !slot.mask_ready {
-                    slot.mask = ground.stands_mask(x, y);
-                    slot.mask_ready = true;
-                }
-                slot.mask != 0
+                slot.mask(ground, x, y) != 0
             };
             slot.open = if has_ground { 1 } else { 2 };
         }
@@ -755,7 +750,66 @@ pub(crate) fn find_paced(
     to: (u16, u16),
     shun: &[((u16, u16), i32)],
 ) -> Option<Way> {
+    search(
+        sim,
+        dangers,
+        fire,
+        hp,
+        reach,
+        tile_frames,
+        from,
+        to,
+        shun,
+        None,
+    )
+}
+
+/// Ground columns follow terrain contours, except those that dig under them.
+/// Aircraft, scouts and other independent orders keep their own route policy.
+pub(super) fn army(
+    sim: &Simulation,
+    dangers: &Dangers,
+    fire: &[i64],
+    hp: i64,
+    reach: Option<Reach>,
+    from: (u16, u16),
+    to: (u16, u16),
+) -> Option<Way> {
+    let heights = reach
+        .filter(|reach| reach.zone() != MovementZone::Subterranean)
+        .and_then(|_| sim.path_grid());
+    search(
+        sim,
+        dangers,
+        fire,
+        hp,
+        reach,
+        TILE_FRAMES,
+        from,
+        to,
+        &[],
+        heights,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the search's inputs, kept explicit"
+)]
+fn search(
+    sim: &Simulation,
+    dangers: &Dangers,
+    fire: &[i64],
+    hp: i64,
+    reach: Option<Reach>,
+    tile_frames: i64,
+    from: (u16, u16),
+    to: (u16, u16),
+    shun: &[((u16, u16), i32)],
+    heights: Option<&PathGrid>,
+) -> Option<Way> {
     let ground = Ground {
+        heights,
         reach,
         map: reach.and_then(|reach| sim.zone_grid()?.map_for(reach.zone())),
         bounds: sim.playfield_bounds(),
@@ -791,7 +845,7 @@ pub(crate) fn find_paced(
                 let ly = i32::from(from.1) - sy * TILE;
                 let exact = 1u16 << (ly * TILE + lx);
                 if (m & exact) != 0 {
-                    flood_4x4(m, exact)
+                    scratch.tiles[start].heights.flood(m, exact)
                 } else {
                     let nearest = (0..TILE * TILE)
                         .filter(|&i| (m & (1u16 << i)) != 0)
@@ -800,7 +854,7 @@ pub(crate) fn find_paced(
                             let dy = (i / TILE) - ly;
                             (dx * dx + dy * dy, i)
                         });
-                    nearest.map_or(0, |i| flood_4x4(m, 1u16 << i))
+                    nearest.map_or(0, |i| scratch.tiles[start].heights.flood(m, 1u16 << i))
                 }
             }
         } else {
@@ -815,7 +869,7 @@ pub(crate) fn find_paced(
                 let ly = i32::from(to.1) - gy * TILE;
                 let exact = 1u16 << (ly * TILE + lx);
                 if (m & exact) != 0 {
-                    flood_4x4(m, exact)
+                    scratch.tiles[goal].heights.flood(m, exact)
                 } else {
                     let near_radius = |r: i32| {
                         let mut near = 0u16;
@@ -824,7 +878,7 @@ pub(crate) fn find_paced(
                                 near |= 1u16 << (ny * TILE + nx);
                             }
                         }
-                        flood_4x4(m, near)
+                        scratch.tiles[goal].heights.flood(m, near)
                     };
                     let r1 = near_radius(1);
                     if r1 != 0 {
@@ -887,11 +941,7 @@ pub(crate) fn find_paced(
                 let slot = scratch.slot(next, gen_id);
                 let b_open = if next == start || next == goal {
                     if track_cells {
-                        if !slot.mask_ready {
-                            slot.mask = ground.stands_mask(nx, ny);
-                            slot.mask_ready = true;
-                        }
-                        slot.mask
+                        slot.mask(&ground, nx, ny)
                     } else {
                         u16::MAX
                     }
@@ -908,11 +958,7 @@ pub(crate) fn find_paced(
                         let has_ground = if shunned {
                             false
                         } else {
-                            if !slot.mask_ready {
-                                slot.mask = ground.stands_mask(nx, ny);
-                                slot.mask_ready = true;
-                            }
-                            slot.mask != 0
+                            slot.mask(&ground, nx, ny) != 0
                         };
                         slot.open = if has_ground { 1 } else { 2 };
                     }
@@ -920,40 +966,26 @@ pub(crate) fn find_paced(
                         continue;
                     }
                     if track_cells {
-                        if !slot.mask_ready {
-                            slot.mask = ground.stands_mask(nx, ny);
-                            slot.mask_ready = true;
-                        }
-                        slot.mask
+                        slot.mask(&ground, nx, ny)
                     } else {
                         u16::MAX
                     }
                 };
-                let (next_masks, next_count) = if track_cells {
-                    if b_open == u16::MAX {
-                        if cur_mask == u16::MAX
-                            || (tile == start && cur_mask == 0)
-                            || step_seeds(cur_mask, (dx, dy)) != 0
-                        {
-                            ([u16::MAX, 0, 0, 0], 1)
-                        } else {
-                            ([0u16; 4], 0)
-                        }
-                    } else if next == goal && b_open == 0 {
-                        // Building footprint covers the entire goal tile: allow
-                        // stepping in from any adjacent open tile.
-                        ([0u16; 4], 1)
-                    } else if tile == start && cur_mask == 0 {
-                        // Unit stands on an impassable start tile: allow stepping
-                        // out into each connected component of adjacent open tiles.
-                        split_components(b_open, b_open)
-                    } else {
-                        split_components(b_open, step_seeds(cur_mask, (dx, dy)))
-                    }
+                // A covered goal can be approached from any side. At an
+                // obstructed start the first open tile supplies the layer.
+                let covered_goal = track_cells && next == goal && b_open == 0;
+                let mut seeds = if !track_cells || (tile == start && cur_mask == 0) || covered_goal
+                {
+                    b_open
                 } else {
-                    ([u16::MAX, 0, 0, 0], 1)
+                    scratch.tiles[tile].heights.enter(
+                        cur_mask,
+                        (dx, dy),
+                        &scratch.tiles[next].heights,
+                        b_open,
+                    )
                 };
-                if next_count == 0 {
+                if seeds == 0 && !covered_goal {
                     continue;
                 }
                 let diagonal = dx != 0 && dy != 0;
@@ -965,7 +997,19 @@ pub(crate) fn find_paced(
                 };
                 let total = here + step + lost_next * step / STRAIGHT * DEATH / 1000;
                 let h_next = guess_xy(nx, ny);
-                for &next_mask in &next_masks[..next_count] {
+                // A height break can split even a completely open tile.
+                // Visit each connected component reached from this edge.
+                let mut visit_covered = covered_goal;
+                while seeds != 0 || visit_covered {
+                    visit_covered = false;
+                    let next_mask = if track_cells {
+                        scratch.tiles[next]
+                            .heights
+                            .flood(b_open, seeds & seeds.wrapping_neg())
+                    } else {
+                        u16::MAX
+                    };
+                    seeds &= !next_mask;
                     let next_node = scratch.get_node(next, nx, ny, next_mask, gen_id);
                     if total >= scratch.node_cost[next_node as usize] {
                         continue;
@@ -1026,7 +1070,8 @@ pub(crate) fn find_paced(
         let mut anchor = 0;
         while anchor + 1 < path.len() {
             let mut best = anchor + 1;
-            let mut worst = scratch.lost_on(path[anchor + 1], gen_id, dangers, fire, tile_frames, hp);
+            let mut worst =
+                scratch.lost_on(path[anchor + 1], gen_id, dangers, fire, tile_frames, hp);
             for k in anchor + 2..path.len().min(anchor + LONGEST_LEG + 1) {
                 worst = worst.max(scratch.lost_on(path[k], gen_id, dangers, fire, tile_frames, hp));
                 let (ax, ay) = path_xy[anchor];
@@ -1042,7 +1087,8 @@ pub(crate) fn find_paced(
                     let tile = (ty * width + tx) as usize;
                     if s < steps
                         && (!scratch.is_open_xy(tile, tx, ty, gen_id, &ground, start, goal, shun)
-                            || scratch.lost_on(tile, gen_id, dangers, fire, tile_frames, hp) > worst)
+                            || scratch.lost_on(tile, gen_id, dangers, fire, tile_frames, hp)
+                                > worst)
                     {
                         clear = false;
                         break;
@@ -1054,8 +1100,15 @@ pub(crate) fn find_paced(
                         } else if s == 1 && path[anchor] == start && cur_mask == 0 {
                             cur_mask = b_open;
                         } else {
-                            let reached =
-                                flood_4x4(b_open, step_seeds(cur_mask, (tx - px, ty - py)));
+                            let prev = (py * width + px) as usize;
+                            let heights = &scratch.tiles[tile].heights;
+                            let seeds = scratch.tiles[prev].heights.enter(
+                                cur_mask,
+                                (tx - px, ty - py),
+                                heights,
+                                b_open,
+                            );
+                            let reached = heights.flood(b_open, seeds);
                             if reached == 0 {
                                 clear = false;
                                 break;
@@ -1185,6 +1238,7 @@ mod fast_path_tests {
         for map in [&plain, &bridged] {
             let reach = Reach::new(crate::rules::locomotor_type::MovementZone::Normal, 7);
             let ground = Ground {
+                heights: None,
                 reach: Some(reach),
                 map: Some(map),
                 bounds: None,

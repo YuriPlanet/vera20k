@@ -45,6 +45,13 @@ impl GameEntity {
             self.attachments_mut().emp.run_for(remaining);
         }
     }
+    /// Kratos `ImmuneEffect::ImmuneLogic`: `Immune.EMP=yes` writes the
+    /// Techno EMP lock counter to zero on every active frame.
+    pub fn clear_kratos_ae_emp_lock(&mut self) {
+        if self.attachments().emp.remaining() != 0 {
+            self.attachments_mut().emp.run_for(0);
+        }
+    }
     pub fn emp_sparkle(&self) -> Option<u64> {
         self.attachments().emp.sparkle()
     }

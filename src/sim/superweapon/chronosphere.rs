@@ -289,11 +289,7 @@ pub(super) fn launch_source(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(cell.0, cell.1, 0).into();
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, world));
 }
 
 /// Case 4 (`0x006CC4B2..0x006CCD3E`), the Chrono Warp from the source cell
@@ -435,11 +431,8 @@ pub(super) fn launch_warp(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(target.0, target.1, 0).into();
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sim.sound_events
+        .emit(sim.super_weapons.launched_event(owner, sw_type, world));
 }
 
 /// What case 4 hands each object of the source block.
@@ -500,9 +493,13 @@ fn warp_object(
     {
         return;
     }
-    if let Some(eater) = entity.parasite().eater()
+    if let Some(eater) = sim.substrate.entities.parasite(id).eater()
         && sim.substrate.entities.get(eater).is_some_and(|eater| {
-            eater.parasite().class().is_some()
+            sim.substrate
+                .entities
+                .parasite(eater.stable_id())
+                .class()
+                .is_some()
                 && sim
                     .object_type(eater.type_ref(), rules)
                     .is_some_and(|object| object.naval)
@@ -554,8 +551,10 @@ fn warp_object(
     let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return;
     };
-    if crate::sim::superweapon::invulnerability::is_invulnerable(entity.invulnerability(), frame)
-        || entity.chrono_warp_latch()
+    if crate::sim::superweapon::invulnerability::is_invulnerable(
+        sim.substrate.entities.invulnerability(id).as_ref(),
+        frame,
+    ) || entity.chrono_warp_latch()
         || status.is_warped_out()
         || entity.is_warping_in()
         || on_factory
@@ -1187,7 +1186,7 @@ fn ares_chronoport(
         || entity.is_warping_in()
         || !warpable && !chrono.affect_unwarpable
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            entity.invulnerability(),
+            sim.substrate.entities.invulnerability(id).as_ref(),
             frame,
         ) && !chrono.affect_iron_curtain
     {
@@ -1231,16 +1230,14 @@ fn ares_chronoport(
         return;
     }
     if naval
-        && let Some(eater) = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.parasite().eater())
-        && sim
-            .substrate
-            .entities
-            .get(eater)
-            .is_some_and(|eater| eater.parasite().class().is_some())
+        && let Some(eater) = sim.substrate.entities.parasite(id).eater()
+        && sim.substrate.entities.get(eater).is_some_and(|eater| {
+            sim.substrate
+                .entities
+                .parasite(eater.stable_id())
+                .class()
+                .is_some()
+        })
     {
         crate::sim::combat::parasite::parasite_force_release(
             &mut sim.substrate.entities,
@@ -2235,7 +2232,7 @@ fn stock_warp_target_in_playfield(
             let on_factory = category.is_unit()
                 && unit_in_contact_war_factory(occupancy, entities, interner, id, rules);
             if crate::sim::superweapon::invulnerability::is_invulnerable(
-                entity.invulnerability(),
+                entities.invulnerability(id).as_ref(),
                 frame,
             ) || entity.chrono_warp_latch()
                 || status.is_warped_out()
@@ -2335,7 +2332,7 @@ fn ares_warp_target_in_playfield(
             || entity.is_warping_in()
             || (!warpable && !chrono.affect_unwarpable)
             || (crate::sim::superweapon::invulnerability::is_invulnerable(
-                entity.invulnerability(),
+                entities.invulnerability(id).as_ref(),
                 frame,
             ) && !chrono.affect_iron_curtain)
         {

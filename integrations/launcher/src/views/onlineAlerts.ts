@@ -8,6 +8,11 @@ export interface OnlineAlertsCallbacks {
   triggerResumeOnlineMatch: () => Promise<void>;
 }
 
+/** The button that takes the player back into a match that is still on. */
+export function reconnectLabel(): string {
+  return L('Reconnect to Match', '重连对局', 'Wiederverbinden', 'เชื่อมต่อกลับเข้าแมตช์', 'Kết nối lại trận');
+}
+
 export function renderOnlineStatusAlertsHtml(): string {
   const parts: string[] = [];
   if (state.online.upgradeRequiredMessage) {
@@ -45,7 +50,7 @@ export function renderOnlineStatusAlertsHtml(): string {
         )}</span>
         <div class="flex items-center gap-1.5 shrink-0">
           <button id="lobby-resume-match-btn" ${state.online.rejoining ? 'disabled aria-busy="true"' : ''} class="btn-amber h-7 px-3 rounded-[2px] font-bold uppercase cursor-pointer">${esc(
-            L('Reconnect to Match', '重连对局', 'Wiederverbinden', 'เชื่อมต่อกลับเข้าแมตช์', 'Kết nối lại trận')
+            reconnectLabel()
           )}</button>
           <button id="lobby-dismiss-resume-btn" class="btn-steel h-7 px-2 rounded-[2px] cursor-pointer">✕</button>
         </div>

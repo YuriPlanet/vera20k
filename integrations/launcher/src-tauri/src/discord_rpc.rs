@@ -1,23 +1,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
-#[cfg(unix)]
-use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use uuid::Uuid;
+use vera20k_util::util::discord_ipc::{IpcSocket, APPLICATION_ID};
 
-const OP_HANDSHAKE: u32 = 0;
-const OP_FRAME: u32 = 1;
-const OP_CLOSE: u32 = 2;
-const OP_PING: u32 = 3;
-const OP_PONG: u32 = 4;
-
-const MAX_IPC_FRAME_BYTES: usize = 64 * 1024;
 const RECONNECT_BACKOFF: Duration = Duration::from_secs(10);
-#[cfg(unix)]
-const IO_TIMEOUT: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -82,7 +70,7 @@ fn resolve_app_id(configured: Option<&str>) -> (Option<String>, &'static str) {
             return (Some(id), "env");
         }
     }
-    (None, "none")
+    (Some(APPLICATION_ID.to_owned()), "default")
 }
 
 fn truncate_str(s: &str, max_chars: usize) -> String {
@@ -94,13 +82,8 @@ fn truncate_str(s: &str, max_chars: usize) -> String {
     cleaned.trim().to_string()
 }
 
-/// Builds the JSON payload for Discord IPC `SET_ACTIVITY` (or clear activity when `None`).
-pub fn build_set_activity_payload(
-    pid: u32,
-    presence: Option<&DiscordPresencePayload>,
-    nonce: &str,
-) -> Value {
-    let activity = match presence {
+fn launcher_activity(presence: Option<&DiscordPresencePayload>) -> Value {
+    match presence {
         None => Value::Null,
         Some(p) => {
             let mut obj = serde_json::Map::new();
@@ -150,171 +133,6 @@ pub fn build_set_activity_payload(
             }
             Value::Object(obj)
         }
-    };
-
-    json!({
-        "cmd": "SET_ACTIVITY",
-        "args": {
-            "pid": pid,
-            "activity": activity
-        },
-        "nonce": nonce
-    })
-}
-
-pub fn encode_ipc_frame(opcode: u32, payload: &Value) -> Result<Vec<u8>, String> {
-    let body = serde_json::to_vec(payload)
-        .map_err(|e| format!("Failed to serialize Discord IPC payload: {e}"))?;
-    let len = u32::try_from(body.len()).map_err(|_| "Discord IPC payload too large".to_string())?;
-    let mut out = Vec::with_capacity(8 + body.len());
-    out.extend_from_slice(&opcode.to_le_bytes());
-    out.extend_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(&body);
-    Ok(out)
-}
-
-pub fn read_ipc_frame<R: Read>(reader: &mut R) -> Result<(u32, Value), String> {
-    let mut header = [0u8; 8];
-    reader
-        .read_exact(&mut header)
-        .map_err(|e| format!("Failed reading Discord IPC header: {e}"))?;
-    let op = u32::from_le_bytes(header[0..4].try_into().unwrap());
-    let len = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
-    if len > MAX_IPC_FRAME_BYTES {
-        return Err(format!("Discord IPC frame exceeds {MAX_IPC_FRAME_BYTES} bytes"));
-    }
-    let mut body = vec![0u8; len];
-    reader
-        .read_exact(&mut body)
-        .map_err(|e| format!("Failed reading Discord IPC body: {e}"))?;
-    let val: Value = serde_json::from_slice(&body)
-        .map_err(|e| format!("Invalid Discord IPC JSON response: {e}"))?;
-    Ok((op, val))
-}
-
-#[cfg(unix)]
-struct IpcSocket(std::os::unix::net::UnixStream);
-
-#[cfg(windows)]
-struct IpcSocket(std::fs::File);
-
-#[cfg(unix)]
-fn candidate_unix_ipc_paths() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    for key in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
-        if let Ok(val) = std::env::var(key) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                let base = PathBuf::from(trimmed);
-                if !dirs.contains(&base) {
-                    dirs.push(base.clone());
-                }
-                // Flatpak & Snap Discord sandbox socket paths on Linux
-                for sub in ["app/com.discordapp.Discord", "snap.discord"] {
-                    let extra = base.join(sub);
-                    if !dirs.contains(&extra) {
-                        dirs.push(extra);
-                    }
-                }
-            }
-        }
-    }
-    let tmp = PathBuf::from("/tmp");
-    if !dirs.contains(&tmp) {
-        dirs.push(tmp);
-    }
-
-    let mut paths = Vec::new();
-    for dir in dirs {
-        for i in 0..10 {
-            paths.push(dir.join(format!("discord-ipc-{i}")));
-        }
-    }
-    paths
-}
-
-impl IpcSocket {
-    #[cfg(unix)]
-    fn connect_any() -> Result<Self, String> {
-        for path in candidate_unix_ipc_paths() {
-            if let Ok(stream) = std::os::unix::net::UnixStream::connect(&path) {
-                let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-                let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-                return Ok(Self(stream));
-            }
-        }
-        Err("Discord client is not running locally.".to_string())
-    }
-
-    #[cfg(windows)]
-    fn connect_any() -> Result<Self, String> {
-        for i in 0..10 {
-            let pipe = format!(r"\\.\pipe\discord-ipc-{i}");
-            if let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&pipe) {
-                return Ok(Self(file));
-            }
-        }
-        Err("Discord client is not running locally.".to_string())
-    }
-
-    fn send_and_read(&mut self, opcode: u32, payload: &Value) -> Result<(u32, Value), String> {
-        let frame = encode_ipc_frame(opcode, payload)?;
-        self.0
-            .write_all(&frame)
-            .map_err(|e| format!("Failed writing to Discord IPC: {e}"))?;
-        let _ = self.0.flush();
-        for _ in 0..4 {
-            let (op, val) = read_ipc_frame(&mut self.0)?;
-            if op == OP_PING {
-                let pong = encode_ipc_frame(OP_PONG, &val)?;
-                let _ = self.0.write_all(&pong);
-                let _ = self.0.flush();
-                continue;
-            }
-            return Ok((op, val));
-        }
-        Err("Too many interleaved Discord IPC ping frames.".to_string())
-    }
-
-    fn handshake(&mut self, app_id: &str) -> Result<(), String> {
-        let payload = json!({ "v": 1, "client_id": app_id });
-        let (op, val) = self.send_and_read(OP_HANDSHAKE, &payload)?;
-        if op == OP_CLOSE {
-            let msg = val
-                .get("message")
-                .and_then(|m| m.as_str())
-                .unwrap_or("Discord rejected handshake (check Application ID).");
-            return Err(msg.to_string());
-        }
-        if op == OP_FRAME && val.get("evt").and_then(|e| e.as_str()) == Some("READY") {
-            return Ok(());
-        }
-        Err("Unexpected Discord IPC handshake response.".to_string())
-    }
-
-    fn set_activity(&mut self, presence: Option<&DiscordPresencePayload>) -> Result<(), String> {
-        let nonce = Uuid::new_v4().to_string();
-        let payload = build_set_activity_payload(std::process::id(), presence, &nonce);
-        let (op, val) = self.send_and_read(OP_FRAME, &payload)?;
-        if op == OP_CLOSE {
-            return Err("Discord closed IPC connection.".to_string());
-        }
-        if val.get("evt").and_then(|e| e.as_str()) == Some("ERROR") {
-            let msg = val
-                .get("data")
-                .and_then(|d| d.get("message"))
-                .and_then(|m| m.as_str())
-                .unwrap_or("Discord returned an activity error.");
-            return Err(msg.to_string());
-        }
-        Ok(())
-    }
-
-    fn close_gracefully(mut self) {
-        let _ = self.set_activity(None);
-        if let Ok(frame) = encode_ipc_frame(OP_CLOSE, &json!({})) {
-            let _ = self.0.write_all(&frame);
-        }
     }
 }
 
@@ -350,7 +168,8 @@ impl DiscordRpcManager {
                                      conn: bool,
                                      has_id: bool,
                                      src: Option<&str>,
-                                     err: Option<String>| -> DiscordRpcStatus {
+                                     err: Option<String>|
+                 -> DiscordRpcStatus {
                     if let Ok(mut guard) = st.lock() {
                         guard.enabled = en;
                         guard.connected = conn;
@@ -370,7 +189,20 @@ impl DiscordRpcManager {
                     }
                 };
 
-                while let Ok(cmd) = rx.recv() {
+                loop {
+                    let cmd = if enabled && desired_presence.is_some() && sock.is_none() {
+                        match rx.recv_timeout(RECONNECT_BACKOFF) {
+                            Ok(cmd) => cmd,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                RpcCommand::SetPresence(desired_presence.clone())
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else if let Ok(cmd) = rx.recv() {
+                        cmd
+                    } else {
+                        break;
+                    };
                     match cmd {
                         RpcCommand::Shutdown(done) => {
                             if let Some(s) = sock.take() {
@@ -398,6 +230,7 @@ impl DiscordRpcManager {
                                 }
                             }
                             let final_status = if !enabled {
+                                desired_presence = None;
                                 update_status(
                                     &worker_status,
                                     false,
@@ -410,7 +243,7 @@ impl DiscordRpcManager {
                                 if let Some(ref mut existing) = sock {
                                     // Reuse already-connected socket when App ID didn't change.
                                     let res = if let Some(ref p) = desired_presence {
-                                        existing.set_activity(Some(p))
+                                        existing.set_activity(launcher_activity(Some(p)))
                                     } else {
                                         Ok(())
                                     };
@@ -440,7 +273,7 @@ impl DiscordRpcManager {
                                     match IpcSocket::connect_any().and_then(|mut s| {
                                         s.handshake(active_id)?;
                                         if let Some(ref p) = desired_presence {
-                                            s.set_activity(Some(p))?;
+                                            s.set_activity(launcher_activity(Some(p)))?;
                                         }
                                         Ok(s)
                                     }) {
@@ -475,7 +308,10 @@ impl DiscordRpcManager {
                                     false,
                                     false,
                                     Some(next_src),
-                                    Some("Configure a Discord Application ID to connect.".to_string()),
+                                    Some(
+                                        "Configure a Discord Application ID to connect."
+                                            .to_string(),
+                                    ),
                                 )
                             };
 
@@ -484,8 +320,11 @@ impl DiscordRpcManager {
                             }
                         }
                         RpcCommand::SetPresence(next_presence) => {
-                            desired_presence = next_presence.clone();
                             if !enabled {
+                                continue;
+                            }
+                            desired_presence = next_presence;
+                            if desired_presence.is_none() && sock.is_none() {
                                 continue;
                             }
                             let Some(ref active_id) = app_id else {
@@ -495,7 +334,10 @@ impl DiscordRpcManager {
                                     false,
                                     false,
                                     None,
-                                    Some("Configure a Discord Application ID to connect.".to_string()),
+                                    Some(
+                                        "Configure a Discord Application ID to connect."
+                                            .to_string(),
+                                    ),
                                 );
                                 continue;
                             };
@@ -530,16 +372,9 @@ impl DiscordRpcManager {
                             }
 
                             if let Some(ref mut s) = sock {
-                                match s.set_activity(desired_presence.as_ref()) {
+                                match s.set_activity(launcher_activity(desired_presence.as_ref())) {
                                     Ok(()) => {
-                                        update_status(
-                                            &worker_status,
-                                            true,
-                                            true,
-                                            true,
-                                            None,
-                                            None,
-                                        );
+                                        update_status(&worker_status, true, true, true, None, None);
                                     }
                                     Err(err) => {
                                         sock = None;
@@ -614,7 +449,21 @@ impl DiscordRpcManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+
+    #[test]
+    fn launcher_uses_the_game_application_unless_overridden() {
+        let (id, source) = resolve_app_id(None);
+        if source == "default" {
+            assert_eq!(id.as_deref(), Some(APPLICATION_ID));
+        } else {
+            assert_eq!(source, "env");
+            assert!(id.is_some());
+        }
+        assert_eq!(
+            resolve_app_id(Some("123456789012345678")),
+            (Some("123456789012345678".into()), "config")
+        );
+    }
 
     #[test]
     fn validate_discord_app_id_enforces_snowflake_digits() {
@@ -625,22 +474,6 @@ mod tests {
         assert_eq!(validate_discord_app_id("12345"), None);
         assert_eq!(validate_discord_app_id("123456789012345678a"), None);
         assert_eq!(validate_discord_app_id(""), None);
-    }
-
-    #[test]
-    fn encode_and_decode_ipc_frame_roundtrips_and_rejects_oversized() {
-        let payload = json!({ "v": 1, "client_id": "123456789012345678" });
-        let bytes = encode_ipc_frame(OP_HANDSHAKE, &payload).unwrap();
-        let mut cursor = Cursor::new(bytes);
-        let (op, decoded) = read_ipc_frame(&mut cursor).unwrap();
-        assert_eq!(op, OP_HANDSHAKE);
-        assert_eq!(decoded, payload);
-
-        // Oversized frame header (> 64 KiB) is rejected
-        let mut huge = Vec::new();
-        huge.extend_from_slice(&OP_FRAME.to_le_bytes());
-        huge.extend_from_slice(&((MAX_IPC_FRAME_BYTES as u32) + 1).to_le_bytes());
-        assert!(read_ipc_frame(&mut Cursor::new(huge)).is_err());
     }
 
     #[test]
@@ -655,63 +488,17 @@ mod tests {
             large_image: Some("vera20k".to_string()),
             large_text: Some("VERA20k".to_string()),
         };
-        let doc = build_set_activity_payload(999, Some(&p), "nonce-1");
-        assert_eq!(doc["cmd"], "SET_ACTIVITY");
-        assert_eq!(doc["args"]["pid"], 999);
-        assert_eq!(doc["args"]["activity"]["details"], "In Lobby — Heck Freezes Over");
-        assert_eq!(doc["args"]["activity"]["party"]["size"], json!([6, 8]));
-        assert_eq!(doc["args"]["activity"]["timestamps"]["start"], 1_700_000_000);
+        let doc = launcher_activity(Some(&p));
+        assert_eq!(doc["details"], "In Lobby — Heck Freezes Over");
+        assert_eq!(doc["party"]["size"], json!([6, 8]));
+        assert_eq!(doc["timestamps"]["start"], 1_700_000_000);
+        assert_eq!(doc["assets"]["large_image"], "vera20k");
 
-        let cleared = build_set_activity_payload(999, None, "nonce-2");
-        assert!(cleared["args"]["activity"].is_null());
-    }
+        let mut long = p;
+        long.details = format!("\n{}", "北".repeat(140));
+        assert_eq!(launcher_activity(Some(&long))["details"], "北".repeat(128));
 
-    #[cfg(unix)]
-    #[test]
-    fn unix_ipc_handshake_and_set_activity_roundtrip_over_mock_socket() {
-        use std::os::unix::net::{UnixListener, UnixStream};
-
-        let sock_path = std::env::temp_dir().join(format!(
-            "vera_discord_ipc_test_{}.sock",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_file(&sock_path);
-        let listener = UnixListener::bind(&sock_path).unwrap();
-
-        let server = std::thread::spawn(move || {
-            let (mut conn, _) = listener.accept().unwrap();
-            let (op0, v0) = read_ipc_frame(&mut conn).unwrap();
-            assert_eq!(op0, OP_HANDSHAKE);
-            assert_eq!(v0["client_id"], "123456789012345678");
-            let ready = encode_ipc_frame(OP_FRAME, &json!({ "evt": "READY", "data": {} })).unwrap();
-            conn.write_all(&ready).unwrap();
-
-            let (op1, v1) = read_ipc_frame(&mut conn).unwrap();
-            assert_eq!(op1, OP_FRAME);
-            assert_eq!(v1["cmd"], "SET_ACTIVITY");
-            assert_eq!(v1["args"]["activity"]["details"], "Queued · 1v1 Quick Match");
-            let ack = encode_ipc_frame(OP_FRAME, &json!({ "cmd": "SET_ACTIVITY", "evt": null })).unwrap();
-            conn.write_all(&ack).unwrap();
-        });
-
-        let stream = UnixStream::connect(&sock_path).unwrap();
-        let mut client = IpcSocket(stream);
-        client.handshake("123456789012345678").unwrap();
-        client
-            .set_activity(Some(&DiscordPresencePayload {
-                details: "Queued · 1v1 Quick Match".to_string(),
-                state: "Searching for opponent".to_string(),
-                start_timestamp: Some(1_700_000_123),
-                party_id: None,
-                party_size: None,
-                party_max: None,
-                large_image: Some("vera20k".to_string()),
-                large_text: Some("VERA20k".to_string()),
-            }))
-            .unwrap();
-
-        server.join().unwrap();
-        let _ = std::fs::remove_file(&sock_path);
+        assert!(launcher_activity(None).is_null());
     }
 
     #[test]
@@ -721,14 +508,17 @@ mod tests {
             .enable_time()
             .build()
             .unwrap();
-        let st = rt.block_on(mgr.configure_async(true, None));
-        assert!(st.enabled);
+        let st = rt.block_on(mgr.configure_async(false, Some("123456789012345678".into())));
+        assert!(!st.enabled);
         assert!(!st.connected);
-        assert!(!st.has_app_id);
-        assert!(st.last_error.is_some());
+        assert!(st.has_app_id);
+        assert_eq!(st.app_id_source, "config");
+        assert!(st.last_error.is_none());
 
         let st_off = rt.block_on(mgr.configure_async(false, None));
         assert!(!st_off.enabled);
+        assert!(st_off.has_app_id);
+        assert!(matches!(st_off.app_id_source.as_str(), "default" | "env"));
         assert!(st_off.last_error.is_none());
 
         mgr.shutdown();

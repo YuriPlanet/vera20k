@@ -88,9 +88,24 @@ const CHECKPOINT_PROFILE_PICKER: &str = "play-profiles-picker";
 /// VERA's Mods page (`ui::mods_shell`), settled, with what the run plays
 /// selected. `--mod <folder>` before `--shell-capture` gives the run a mod.
 const CHECKPOINT_MODS_STEADY: &str = "mods-steady";
-/// The same after a press on a row the run does not play and on Use This
-/// Mod: the restart question over the page.
+/// The same after a press on a row the run does not play and on Play:
+/// the restart question over the page.
 const CHECKPOINT_MODS_RESTART_QUESTION: &str = "mods-restart-question";
+/// Mix Mods, opened from there, with two mods added.
+const CHECKPOINT_MIX_MODS: &str = "mix-mods";
+/// Then Create Mix: the box that asks for its name.
+const CHECKPOINT_MIX_MODS_NAME: &str = "mix-mods-name";
+/// Then OK there: the Mods page with the new mix picked. It saves the mix, so
+/// run it from a settings folder of its own.
+const CHECKPOINT_MIX_MODS_MADE: &str = "mix-mods-made";
+/// The same after a press on that row and on Delete: the question.
+const CHECKPOINT_MODS_DELETE_QUESTION: &str = "mods-delete-question";
+/// Then a press on the button that agrees, which deletes the mod: run it from
+/// a settings folder of its own.
+const CHECKPOINT_MODS_DELETED: &str = "mods-deleted";
+/// Delete for a mod the run plays: what the desktop says instead. Needs a
+/// run with a mod.
+const CHECKPOINT_MODS_DELETE_IN_USE: &str = "mods-delete-in-use";
 /// The same after a press on No mod's row and on Add Mod: its box, with
 /// nothing chosen to add.
 const CHECKPOINT_MODS_ADD_MOD: &str = "mods-add-mod";
@@ -236,9 +251,12 @@ const CHECKPOINT_SKIRMISH_DEFEAT_SCORE: &str = "skirmish-defeat-score";
 const CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE: &str = "skirmish-defeat-continue";
 const CHECKPOINT_SKIRMISH_DEFEAT_REPLAY: &str = "skirmish-defeat-replay";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
+const CHECKPOINT_SKIRMISH_DIPLOMACY_LIST: &str = "skirmish-diplomacy-list";
 /// Skirmish dialogs reached through the running game's keys and buttons.
-const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 10] = [
+const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 12] = [
     ("skirmish-pause-menu", skirmish::InGameMenuTarget::Menu),
+    ("skirmish-pause-cheats-on", skirmish::InGameMenuTarget::CheatMenu(true)),
+    ("skirmish-pause-cheats-off", skirmish::InGameMenuTarget::CheatMenu(false)),
     (
         "skirmish-pause-controls",
         skirmish::InGameMenuTarget::Controls,
@@ -340,8 +358,16 @@ pub enum ShellCaptureCheckpoint {
     },
     /// Main Menu -> Options -> Mods: VERA's Mods page settled.
     ModsSteady,
-    /// The Mods page's restart question, after a row and Use This Mod.
+    /// The Mods page's restart question, after a row and Play.
     ModsRestartQuestion,
+    /// Mix Mods with two mods added, the name asked for, and the mix made.
+    MixMods,
+    MixModsName,
+    MixModsMade,
+    /// Delete's question, its refusal for a mod in use, and its notice.
+    ModsDeleteQuestion,
+    ModsDeleteInUse,
+    ModsDeleted,
     /// Add Mod's box over the Mods page.
     ModsAddMod,
     /// The new mod's box, after Add Mod and Make Your Own.
@@ -485,6 +511,8 @@ pub enum ShellCaptureCheckpoint {
     SkirmishDefeatContinue,
     SkirmishDefeatReplay,
     SkirmishDiplomacy,
+    /// The same, with its list of who plays the player's own base open.
+    SkirmishDiplomacyList,
     /// An in-game menu dialog over a running skirmish
     /// ([`SKIRMISH_IN_GAME_MENU_CHECKPOINTS`]).
     SkirmishInGameMenu(skirmish::InGameMenuTarget),
@@ -760,6 +788,7 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE => Ok(Self::SkirmishDefeatContinue),
             CHECKPOINT_SKIRMISH_DEFEAT_REPLAY => Ok(Self::SkirmishDefeatReplay),
             CHECKPOINT_SKIRMISH_DIPLOMACY => Ok(Self::SkirmishDiplomacy),
+            CHECKPOINT_SKIRMISH_DIPLOMACY_LIST => Ok(Self::SkirmishDiplomacyList),
             CHECKPOINT_SCORE_0X108_STEADY => Ok(Self::Score0x108Steady),
             CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY => Ok(Self::CampaignScore0x103Steady),
             CHECKPOINT_CAMPAIGN_END_0XBC7_STEADY => Ok(Self::CampaignEnd0xBC7Steady),
@@ -781,6 +810,12 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_PROFILE_PICKER => Ok(Self::PlayProfiles { picker: true }),
             CHECKPOINT_MODS_STEADY => Ok(Self::ModsSteady),
             CHECKPOINT_MODS_RESTART_QUESTION => Ok(Self::ModsRestartQuestion),
+            CHECKPOINT_MIX_MODS => Ok(Self::MixMods),
+            CHECKPOINT_MIX_MODS_NAME => Ok(Self::MixModsName),
+            CHECKPOINT_MIX_MODS_MADE => Ok(Self::MixModsMade),
+            CHECKPOINT_MODS_DELETE_QUESTION => Ok(Self::ModsDeleteQuestion),
+            CHECKPOINT_MODS_DELETE_IN_USE => Ok(Self::ModsDeleteInUse),
+            CHECKPOINT_MODS_DELETED => Ok(Self::ModsDeleted),
             CHECKPOINT_MODS_ADD_MOD => Ok(Self::ModsAddMod),
             CHECKPOINT_MODS_NEW_MOD => Ok(Self::ModsNewMod),
             CHECKPOINT_CAMPAIGN_0X94_STEADY => Ok(Self::Campaign0x94Steady),
@@ -990,6 +1025,12 @@ impl ShellCaptureCheckpoint {
             Self::PlayProfiles { picker: true } => CHECKPOINT_PROFILE_PICKER,
             Self::ModsSteady => CHECKPOINT_MODS_STEADY,
             Self::ModsRestartQuestion => CHECKPOINT_MODS_RESTART_QUESTION,
+            Self::MixMods => CHECKPOINT_MIX_MODS,
+            Self::MixModsName => CHECKPOINT_MIX_MODS_NAME,
+            Self::MixModsMade => CHECKPOINT_MIX_MODS_MADE,
+            Self::ModsDeleteQuestion => CHECKPOINT_MODS_DELETE_QUESTION,
+            Self::ModsDeleteInUse => CHECKPOINT_MODS_DELETE_IN_USE,
+            Self::ModsDeleted => CHECKPOINT_MODS_DELETED,
             Self::ModsAddMod => CHECKPOINT_MODS_ADD_MOD,
             Self::ModsNewMod => CHECKPOINT_MODS_NEW_MOD,
             Self::Campaign0x94Steady => CHECKPOINT_CAMPAIGN_0X94_STEADY,
@@ -1227,6 +1268,7 @@ impl ShellCaptureCheckpoint {
             Self::SkirmishDefeatContinue => CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE,
             Self::SkirmishDefeatReplay => CHECKPOINT_SKIRMISH_DEFEAT_REPLAY,
             Self::SkirmishDiplomacy => CHECKPOINT_SKIRMISH_DIPLOMACY,
+            Self::SkirmishDiplomacyList => CHECKPOINT_SKIRMISH_DIPLOMACY_LIST,
             Self::SkirmishInGameMenu(target) => SKIRMISH_IN_GAME_MENU_CHECKPOINTS
                 .into_iter()
                 .find(|(_, listed)| *listed == target)
@@ -1262,6 +1304,24 @@ impl ShellCaptureCheckpoint {
             },
             Self::ModsRestartQuestion => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Use,
+            },
+            Self::MixMods => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::Mix,
+            },
+            Self::MixModsName => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::MixName,
+            },
+            Self::MixModsMade => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::MixMade,
+            },
+            Self::ModsDeleteQuestion => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::Delete,
+            },
+            Self::ModsDeleteInUse => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::DeleteInUse,
+            },
+            Self::ModsDeleted => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::DeleteAgreed,
             },
             Self::ModsAddMod => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Add,
@@ -1916,6 +1976,7 @@ where
             | ShellCaptureCheckpoint::CampaignScore0x103Steady
             | ShellCaptureCheckpoint::CampaignEnd0xBC7Steady
             | ShellCaptureCheckpoint::SkirmishDiplomacy
+            | ShellCaptureCheckpoint::SkirmishDiplomacyList
             | ShellCaptureCheckpoint::SkirmishInGameMenu(_)
             | ShellCaptureCheckpoint::SkirmishLoadingFirstFrame
     )
@@ -2717,6 +2778,9 @@ impl ShellCaptureSession {
             ShellCaptureCheckpoint::SkirmishDiplomacy => Some(skirmish::SkirmishCapture::loading(
                 skirmish::LoadingTarget::Diplomacy,
             )),
+            ShellCaptureCheckpoint::SkirmishDiplomacyList => Some(
+                skirmish::SkirmishCapture::loading(skirmish::LoadingTarget::DiplomacyList),
+            ),
             ShellCaptureCheckpoint::SkirmishInGameMenu(target) => Some(
                 skirmish::SkirmishCapture::loading(skirmish::LoadingTarget::InGameMenu(target)),
             ),
@@ -2870,6 +2934,12 @@ impl ShellCaptureSession {
                 owners
                     .settings
                     .set_active_profile_id(crate::util::play_profiles::ADVANCED_PROFILE_ID);
+            }
+            if matches!(
+                self.request.checkpoint,
+                ShellCaptureCheckpoint::SkirmishInGameMenu(skirmish::InGameMenuTarget::CheatMenu(_))
+            ) {
+                owners.settings.use_launch_cheats(Some(true));
             }
             owners.settings.apply_capture_layout(
                 self.request.wide_main_menu,

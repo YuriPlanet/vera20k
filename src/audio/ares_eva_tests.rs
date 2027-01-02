@@ -22,12 +22,16 @@ fn registry() -> Arc<EvaRegistry> {
 }
 
 fn rules(tag: &str, eva: Arc<EvaRegistry>) -> RuleSet {
-    let root = IniFile::from_str(&format!(
+    let root = format!(
         "[Sides]\nGDI=ONE\nNod=TWO\nThirdSide=THREE\nSyntheticSide=FOUR\n\
          [SyntheticSide]\nEVA.Tag={tag}\n",
-    ));
+    );
+    scenario_rules(&root, "", eva)
+}
+
+fn scenario_rules(root: &str, map: &str, eva: Arc<EvaRegistry>) -> RuleSet {
     let mut process = NativeRulesProcessOwner::from_cold_start_sources(
-        root,
+        IniFile::from_str(root),
         None,
         IniFile::empty(),
         Arc::new(SoundRegistry::from_ini(&IniFile::empty())),
@@ -37,11 +41,35 @@ fn rules(tag: &str, eva: Arc<EvaRegistry>) -> RuleSet {
     process
         .load_scenario(
             NativeScenarioRulesPrefix::NonCampaign(None),
-            &IniFile::empty(),
+            &IniFile::from_str(map),
         )
         .unwrap()
         .into_parts()
         .0
+}
+
+/// One Ares key in a map turns Ares on without `ares.mix`, so no side's
+/// `EVA.Tag` is read: the first three sides keep their own stock voice, and a
+/// later side the Allied one it starts with.
+#[test]
+fn a_map_key_alone_keeps_the_stock_voices() {
+    let rules = scenario_rules(
+        "[Sides]\nGDI=x\nNod=x\nThirdSide=x\nCivilian=x\nMutant=x\n\
+         [VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n",
+        "[GUN]\nProjectileRange=8\n",
+        Arc::default(),
+    );
+    assert!(rules.ares());
+    let mut queue = VoxQueue::new();
+    for (side, voice) in [(2, 2), (1, 1), (0, 0), (2, 2), (4, 0)] {
+        queue.set_side(side, &rules);
+        assert_eq!(queue.selected_voice(), voice, "side {side}");
+        assert_eq!(
+            rules.side_eva_voice_index(side),
+            (side >= 3).then_some(voice),
+            "side {side}"
+        );
+    }
 }
 
 fn probe(registry: &EvaRegistry) -> VoxNode {

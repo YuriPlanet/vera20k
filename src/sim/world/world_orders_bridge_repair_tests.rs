@@ -1046,17 +1046,16 @@ fn c4_on_cabhut_collapses_concrete_and_wooden_strips_even_when_invulnerable() {
         let hut_hp = sim.substrate.entities.health(cabhut).unwrap().current();
         plant_c4(&mut sim, &rules, cabhut, seal);
         if invulnerable {
-            sim.substrate
-                .entities
-                .get_mut(cabhut)
-                .unwrap()
-                .set_invulnerability(Some(InvulnerabilityState::new(
+            sim.substrate.entities.set_invulnerability(
+                cabhut,
+                Some(InvulnerabilityState::new(
                     crate::sim::timer::CdTimer::started(
                         sim.session.tick() as i32,
                         rules.c4_delay_frames() + 20,
                     ),
                     InvulnKind::IronCurtain,
-                )));
+                )),
+            );
         }
 
         let mut changed = false;
@@ -1204,15 +1203,14 @@ fn ordinary_engineer_repair_consumes_mapgen_only_and_preserves_overlay_metadata(
     let mut expected_mapgen = crate::sim::rng::SimRng::new(0);
     assert_eq!(expected_mapgen.next_high_two_bits(), 1);
 
-    assert!(
-        crate::sim::world::bridge_orchestrator::repair_from_engineer(
-            &mut sim,
-            &rules,
-            engineer,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .expect("live repair must complete its Recalc and navigation callbacks")
-    );
+    crate::sim::world::bridge_orchestrator::repair_from_engineer(
+        &mut sim,
+        &rules,
+        engineer,
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .expect("live repair must complete its Recalc and navigation callbacks");
+    assert!(sim.navigation_requests_bridges_for_test());
 
     assert_eq!(sim.scenario_rng.logical_state(), scenario_before);
     assert_eq!(sim.main_rng.logical_state(), main_before);
@@ -1246,15 +1244,14 @@ fn generated_map_bridge_repair_continues_post_rmg_mapgen_stream() {
     let scenario_before = sim.scenario_rng.logical_state();
     let main_before = sim.main_rng.logical_state();
 
-    assert!(
-        crate::sim::world::bridge_orchestrator::repair_from_engineer(
-            &mut sim,
-            &rules,
-            engineer,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .expect("live repair must retain the installed MapGen continuation")
-    );
+    crate::sim::world::bridge_orchestrator::repair_from_engineer(
+        &mut sim,
+        &rules,
+        engineer,
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .expect("live repair must retain the installed MapGen continuation");
+    assert!(sim.navigation_requests_bridges_for_test());
 
     assert_eq!(sim.scenario_rng.logical_state(), scenario_before);
     assert_eq!(sim.main_rng.logical_state(), main_before);
@@ -1270,15 +1267,14 @@ fn two_identical_sims_repair_with_identical_hash_and_streams() {
         (&mut sim_a, &rules_a, &registry_a, engineer_a),
         (&mut sim_b, &rules_b, &registry_b, engineer_b),
     ] {
-        assert!(
-            crate::sim::world::bridge_orchestrator::repair_from_engineer(
-                sim,
-                rules,
-                engineer,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .expect("live repair must complete")
-        );
+        crate::sim::world::bridge_orchestrator::repair_from_engineer(
+            sim,
+            rules,
+            engineer,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("live repair must complete");
+        assert!(sim.navigation_requests_bridges_for_test());
         assert_live_repair_strip(sim, engineer, 0xCE);
     }
     assert_eq!(sim_a.state_hash(), sim_b.state_hash());

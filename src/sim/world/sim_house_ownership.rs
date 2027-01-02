@@ -221,8 +221,9 @@ pub(crate) fn house_added_to_game(
     };
     let owner = entity.owner();
     let category = entity.category();
+    let nominal_survivor = entities.nominal_survivor(stable_id);
     if let Some(house) = houses.get_mut(&owner) {
-        house.add_to_game_tracking(entity);
+        house.add_to_game_tracking(entity, nominal_survivor);
         if category.is_structure() {
             let drain = power_system::building_power_drain(entity, status, rules, interner);
             power_states.house_mut(owner).add_building_drain(drain);
@@ -343,10 +344,10 @@ impl Simulation {
             .entities
             .get_with_core(id)
             .and_then(|(entity, core)| {
-            entity
-                .building_power_health_sample()
-                .filter(|sample| *sample != core.health().current())
-                .map(|_| entity.owner())
+                entity
+                    .building_power_health_sample()
+                    .filter(|sample| *sample != core.health().current())
+                    .map(|_| entity.owner())
             })
         else {
             return;
@@ -430,8 +431,12 @@ impl Simulation {
         let debug_full_power =
             debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).infinite_power;
         let generation_multiplier = if self.session.is_offline_skirmish() {
-            rules.match_cheat_for_owner(self.interner.resolve(owner)).map_or(1, |p| p.power())
-        } else { 1 };
+            rules
+                .match_cheat_for_owner(self.interner.resolve(owner))
+                .map_or(1, |p| p.power())
+        } else {
+            1
+        };
         let state = self.power_states.house_mut(owner);
         state.set_debug_full_power(debug_full_power);
         if unit_power_recheck {
@@ -778,6 +783,113 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
         mind_control: bool,
     ) {
+        self.change_owner_impl_inner(stable_id, new_owner, rules, registry, effects, mind_control);
+    }
+
+    /// The ChangeHouse hook's cargo walk. The transport's own owner is
+    /// already `new_owner`; each living passenger goes through the same
+    /// owner-change chokepoint with the rules registry and effects.
+    fn sync_passengers_owner_after_change(
+        &mut self,
+        transport_id: u64,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if !rules.phobos() {
+            return;
+        }
+        let Some(transport) = self.substrate.entities.get(transport_id) else {
+            return;
+        };
+        let new_owner = transport.owner();
+        let Some(transport_type) = self.interner.object_type(transport.type_ref(), rules) else {
+            return;
+        };
+        let sync_owner = transport_type
+            .passengers_sync_owner()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner);
+        if !sync_owner {
+            return;
+        }
+        let Some(passengers) = transport
+            .passenger_role()
+            .cargo()
+            .map(|cargo| cargo.passengers().to_vec())
+        else {
+            return;
+        };
+        for passenger_id in passengers {
+            if passenger_id == transport_id
+                || !self.substrate.entities.is_object_alive(passenger_id)
+            {
+                continue;
+            }
+            self.change_owner_with_rules(passenger_id, new_owner, rules, registry, effects);
+        }
+    }
+
+    /// Phobos `UnitClass_ReceiveDamage_Cargo_SyncOwner` (`0x737F80`, head of
+    /// UnitClass::ReceiveDamage's dying passenger block): when the transport
+    /// resolves both `SyncOwner` and `RevertOnExit`, each passenger with an
+    /// `OriginalPassengerOwner` returns to it before passengers escape or
+    /// Ares' survivor hook runs.
+    pub(crate) fn revert_sync_owner_passengers(
+        &mut self,
+        transport_id: u64,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if !rules.phobos() {
+            return;
+        }
+        let Some(transport) = self.substrate.entities.get(transport_id) else {
+            return;
+        };
+        let Some(transport_type) = self.interner.object_type(transport.type_ref(), rules) else {
+            return;
+        };
+        let sync_owner = transport_type
+            .passengers_sync_owner()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner);
+        let revert_on_exit = transport_type
+            .passengers_sync_owner_revert_on_exit()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner_revert_on_exit);
+        if !(sync_owner && revert_on_exit) {
+            return;
+        }
+        let Some(passengers) = transport
+            .passenger_role()
+            .cargo()
+            .map(|cargo| cargo.passengers().to_vec())
+        else {
+            return;
+        };
+        for passenger_id in passengers {
+            let Some(original) = self
+                .substrate
+                .entities
+                .get(passenger_id)
+                .and_then(|passenger| passenger.seldom.original_passenger_owner)
+            else {
+                continue;
+            };
+            if self.substrate.entities.is_object_alive(passenger_id) {
+                self.change_owner_with_rules(passenger_id, original, rules, registry, effects);
+            }
+        }
+    }
+
+    fn change_owner_impl_inner(
+        &mut self,
+        stable_id: u64,
+        new_owner: InternedId,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+        mind_control: bool,
+    ) {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return;
         };
@@ -964,6 +1076,11 @@ impl Simulation {
             rules,
             effects,
         );
+        let repair_before = self
+            .substrate
+            .entities
+            .get(stable_id)
+            .is_some_and(|entity| entity.building.repairing.is_on());
         apply_owner_swap_and_house_counters(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -989,6 +1106,18 @@ impl Simulation {
             rules,
             mind_control,
         );
+        // `BuildingClass::ChangeOwner` stops the repair byte silently
+        // (`+0x6E8 = 0`, 0x00448CE8). Raise the exact own/seat event when the
+        // owner swap actually switched it off (new owner at the write).
+        if repair_before {
+            self.raise_repair_toggled(
+                rules,
+                effects,
+                stable_id,
+                true,
+                crate::sim::production::RepairToggleSource::Capture as i64,
+            );
+        }
         self.finish_owner_change_tail(
             stable_id,
             old_owner,
@@ -1081,6 +1210,22 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
         }
         if category.is_structure() {
+            // Clear the old owner's cells before changing the building's house.
+            if crate::sim::world::cloak_generator::step_cloak_field(
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                &self.power_states,
+                stable_id,
+                rules,
+                registry,
+                crate::sim::world::cloak_generator::FieldVisit::Collapse,
+            ) {
+                self.apply_call_follow_ups(rules, effects);
+            }
             //448260: gap removal precedes ordinary sight release and owner
             //swap. This order differs from Techno Limbo's sight-then-gap.
             // `ReReveal(0, 0, 0, 0)` (`0x00448BD9`) releases the old owner's
@@ -1624,6 +1769,12 @@ impl Simulation {
                 UninitContext::new(rules).with_effects(effects),
             );
         }
+        // Phobos `TechnoClass_ChangeHouse_Passenger_SyncOwner` (hook
+        // `0x701881`, `Ext/Techno/Hooks.Transport.cpp:44-64`) runs at the end
+        // of `TechnoClass::ChangeOwner`: after the mission half (`0x701849`)
+        // and `UpdateReveal` (`0x70187B`), before the concrete Building/Foot
+        // tails. Every carried object then follows the transport's owner.
+        self.sync_passengers_owner_after_change(stable_id, rules, registry, effects);
         if category.is_structure() {
             // Ares ChangeOwnership_SensorArrayB10016CD0 (hook448C3E) adds the
             // array for the new owner before448C69's primary factory.
@@ -1656,14 +1807,18 @@ impl Simulation {
             );
             //448CEF: Grand_Opening(1) also runs on an already placed
             //building; its6E4 gate prevents repeating first-opening slots.
-            self.grand_opening(
-                stable_id,
-                true,
-                false,
-                rules,
-                Some(rules.overlay_registry()),
-                effects,
-            );
+            // Phobos wraps that call and leaves out a building still playing
+            // its build-up, which would open it early.
+            if !rules.phobos() || !playing_buildup(&self.substrate.entities, stable_id) {
+                self.grand_opening(
+                    stable_id,
+                    true,
+                    false,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    effects,
+                );
+            }
         }
         // `FootClass::ChangeOwner @ 0x004DBF13..0x004DBF32`: a Foot given to
         // a human house leaves its team.
@@ -1710,6 +1865,14 @@ impl Simulation {
             registry,
         );
         self.apply_call_follow_ups(rules, effects);
+        super::cloak_generator::cloak_field_after_owner_change(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.power_states,
+            self.session.binary_frame(),
+            stable_id,
+            rules,
+        );
         reapply_building_gap_after_owner_change(
             &mut self.substrate,
             &self.interner,
@@ -1792,6 +1955,22 @@ impl Simulation {
         if category.is_structure() {
             self.houses.request_house_tech_tree_recheck(old_owner);
             self.houses.request_house_tech_tree_recheck(new_owner);
+        }
+        if category.is_structure() && rules.phobos() {
+            keep_playing_buildup(&mut self.substrate.entities, stable_id);
+            // Phobos wraps the Building's owner change (vtable `0x007E4290`)
+            // to close with `0x004549B0`. `Grand_Opening` paused the powered
+            // animations (`0x004467D0`), and a building that is operational
+            // before and after has no edge at `0x0043FBEA` to resume them.
+            let powered = self
+                .substrate
+                .entities
+                .get(stable_id)
+                .and_then(|entity| self.object_type(entity.type_ref(), rules))
+                .is_some_and(|object| object.powered || object.powered_special);
+            if powered {
+                self.dispatch_building_operational(stable_id, rules, registry, effects);
+            }
         }
         // Wasm module `HouseTransferred` (RFC 0001 appendix 4.3), after the
         // transfer completed.
@@ -1954,14 +2133,7 @@ fn apply_owner_swap_and_house_counters(
 ) {
     entities.change_owner(stable_id, new_owner);
     phobos_attach_effects_on_owner_change(
-        entities,
-        session,
-        interner,
-        houses,
-        stable_id,
-        old_owner,
-        new_owner,
-        rules,
+        entities, session, interner, houses, stable_id, old_owner, new_owner, rules,
     );
     *ownership_changed_since_output = true;
     spatial_threat_after_owner_change(
@@ -2064,10 +2236,7 @@ fn apply_owner_swap_and_house_counters(
         // NPATCH (#2969): an ordinary capture also drops the +2CC house
         // controller; a mind-control release (mind_control) keeps the
         // native write order for its own links.
-        if !mind_control
-            && category.is_structure()
-            && rules.capture_dissolves_mind_control()
-        {
+        if !mind_control && category.is_structure() && rules.capture_dissolves_mind_control() {
             entity.seldom.mind_control.clear_house_controller();
         }
     }
@@ -2227,7 +2396,8 @@ impl Simulation {
     /// on the spot; otherwise the order ends there. A released object goes
     /// on to its MegaDestination for its old owner; CaptureUnit resets a
     /// captive's orders to Guard afterwards (`0x00471EA5`), which drops the
-    /// resumed NavCom but keeps the MegaMission.
+    /// resumed NavCom but keeps the MegaMission
+    /// ([`RuleSet::captive_keeps_orders`] leaves that out).
     ///
     /// Callers: engineer capture and garrison transfer, and mind control's
     /// CaptureUnit and FreeUnit. No stock miner is ever mind-controlled: HARV,
@@ -2333,6 +2503,31 @@ impl Simulation {
     }
 }
 
+/// A building in its Construction mission and build-up frames, as Phobos asks
+/// at `0x00448CEF` and `0x0044939F`: the current mission, not a queued one.
+fn playing_buildup(entities: &EntityStore, id: u64) -> bool {
+    use crate::sim::mission::MissionType;
+    entities.get_with_hot(id).is_some_and(|(entity, hot)| {
+        hot.mission().known_current() == MissionType::Construction
+            && entity.in_construction_bstate()
+    })
+}
+
+/// Phobos hook `0x0044939F`: a building that changed owner in its build-up
+/// drops the mission and body mode the owner change queued, and its ready
+/// latch, so the build-up plays to its end.
+fn keep_playing_buildup(entities: &mut EntityStore, id: u64) {
+    if !playing_buildup(entities, id) {
+        return;
+    }
+    if let Some((entity, mut hot)) = entities.hot_slot_mut(id) {
+        entity.mission_leaf.set_building_ready_latch(0);
+        entity.cancel_queued_building_body();
+        hot.mission_mut()
+            .write_queue_and_clear_b8(crate::sim::mission::MissionId::NONE);
+    }
+}
+
 /// A `WeaponsFactory=` building whose current mission is Unload: one
 /// still letting its product out of the bay.
 fn weapons_factory_unloading(
@@ -2347,3 +2542,7 @@ fn weapons_factory_unloading(
         .is_some_and(|mission| mission.current().known() == Some(MissionType::Unload))
         && is_weapons_factory(entities, interner, stable_id, rules)
 }
+
+#[cfg(all(test, tests_sim_world_p_s))]
+#[path = "captured_building_tests.rs"]
+mod captured_building_tests;

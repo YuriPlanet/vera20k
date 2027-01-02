@@ -501,3 +501,62 @@ fn the_module_tint_folds_into_the_custom_tint() {
         (0, -250)
     );
 }
+
+/// Phobos `TechnoTypeExt::Tint` is the first owner in
+/// `TechnoExt::UpdateTintValues`: its colour enters the RGB565 word, its
+/// intensity adds thousandths, `Tint.VisibleToHouses` filters the viewer, a
+/// zero colour with zero intensity is disabled, and the switch gates it.
+#[test]
+fn a_techno_type_tint_uses_color_intensity_visibility_and_phobos_switch() {
+    let rules_for = |tint: &str| {
+        crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n{tint}\n"
+        )))
+        .expect("valid test rules")
+    };
+    let team =
+        rules_for("Tint.Color=255,128,64\nTint.Intensity=0.5\nTint.VisibleToHouses=owner,team");
+    assert!(team.phobos());
+    let owner = crate::sim::intern::test_intern("Americans");
+    let ally = crate::sim::intern::test_intern("British");
+    let enemy = crate::sim::intern::test_intern("Russians");
+    let entity = crate::sim::game_entity::GameEntity::test_default_of_category(
+        1,
+        "E1",
+        "Americans",
+        10,
+        10,
+        crate::map::entities::EntityCategory::Infantry,
+    );
+    let record = crate::app::presentation::frame::ObjectRecord::of_test_in(&entity, None, &team);
+    let sample = |rules: &RuleSet, viewer| {
+        let mut sim = Simulation::new();
+        *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(viewer));
+        sim.house_alliances_mut_for_test()
+            .insert("AMERICANS".into(), ["BRITISH".into()].into());
+        custom_tint(&record, &sim, rules)
+    };
+    // rgb565([255, 128, 64]) = 0xFC08; 0.5 intensity = 500 thousandths.
+    assert_eq!(sample(&team, owner), (0xFC08, 500));
+    assert_eq!(sample(&team, ally), (0xFC08, 500));
+    assert_eq!(sample(&team, enemy), (0, 0));
+
+    // An absent Tint.VisibleToHouses uses AffectedHouse::All.
+    let default_visibility = rules_for("Tint.Color=255,128,64\nTint.Intensity=0.5");
+    assert_eq!(sample(&default_visibility, enemy), (0xFC08, 500));
+
+    // Intensity alone adds brightness with no RGB565 colour word.
+    let intensity_only = rules_for("Tint.Intensity=0.25");
+    assert_eq!(sample(&intensity_only, owner), (0, 250));
+
+    // Black colour and zero intensity leave the tint disabled.
+    let disabled = rules_for("Tint.Color=0,0,0\nTint.Intensity=0.0");
+    assert_eq!(sample(&disabled, owner), (0, 0));
+
+    // [General] Phobos=no keeps the parsed tint dormant.
+    let mut off = team.clone();
+    off.set_phobos_for_test(false);
+    assert_eq!(sample(&off, owner), (0, 0));
+}

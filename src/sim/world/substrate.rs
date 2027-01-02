@@ -134,6 +134,11 @@ pub struct ObjectSubstrate {
     /// caller that called into the chain applies them before it goes on.
     #[serde(skip)]
     pub(crate) call_follow_ups: crate::sim::world::CallFollowUps,
+    /// Repair switches waiting to be raised as `RepairToggled` module events.
+    /// Never saved: the world caller drains them right after the call that
+    /// made them.
+    #[serde(skip)]
+    pub(crate) repair_toggles: crate::sim::production::RepairToggles,
     /// `VoxelAnimClass` registry — the flying VXL debris a death throws. Shares
     /// the global object-ID namespace and the LogicVector with entities and
     /// anims, exactly as native's `VoxelAnimClass::Constructor` does through
@@ -262,6 +267,7 @@ impl ObjectSubstrate {
             anims,
             discovery_follow_ups: self.discovery_follow_ups.clone(),
             call_follow_ups: self.call_follow_ups.clone(),
+            repair_toggles: Default::default(),
             voxel_anims,
             spotlights,
             particle_systems,
@@ -293,6 +299,7 @@ impl ObjectSubstrate {
             anims: AnimStore::default(),
             discovery_follow_ups: Default::default(),
             call_follow_ups: Default::default(),
+            repair_toggles: Default::default(),
             voxel_anims: VoxelAnimStore::default(),
             spotlights: Default::default(),
             particle_systems: ParticleSystemStore::default(),

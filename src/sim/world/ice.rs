@@ -9,6 +9,10 @@
 //!
 //! [`ResolvedTerrainGrid::ice_tiles`]: crate::map::resolved_terrain::ResolvedTerrainGrid::ice_tiles
 
+mod charges;
+pub(super) use charges::IceCharges;
+pub(crate) use charges::{plant_ice_charge, supports_ice_charge};
+
 use super::{FrameEffects, SimSoundEvent, Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::DynamicTerrainCells;
@@ -30,7 +34,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellObjectMember, VEHICLE_OCCUPATION_BIT};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -493,6 +497,9 @@ fn open_ice_cell(
     binary_frame: u32,
     rules: &RuleSet,
 ) {
+    // This can run after the charge pass, with regrowth before the next
+    // one. Remove a charge at the moment it loses its support.
+    map.ice_charges.dislodge(coord);
     let ice = &rules.general.ice;
     if ice.variable_strength
         && run

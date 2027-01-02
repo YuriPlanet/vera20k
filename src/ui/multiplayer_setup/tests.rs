@@ -1338,6 +1338,7 @@ fn vera_room_view() -> SetupView {
         session_checks: [false; 5],
         room_checks: [false; ROOM_CHECKBOXES.len()],
         vera_pathfinding: true,
+        offers_takeover: true,
         row_icons: std::array::from_fn(|_| None),
         headers: std::array::from_fn(|_| None),
         lobby_enabled: false,
@@ -1462,6 +1463,24 @@ fn dropships_checkbox_shows_help_and_only_the_host_can_toggle_it() {
     );
 }
 
+/// A lobby refuses options it does not know, so an online room shows Computer
+/// Takeover only where the lobby takes it. The help says what each room does.
+#[test]
+fn computer_takeover_shows_in_local_rooms_and_where_the_lobby_takes_it() {
+    let control = COMPUTER_TAKEOVER;
+    for (room, help) in [
+        (SetupFlavor::Lan, "VERA:ComputerTakeoverHelp"),
+        (SetupFlavor::Wol, "VERA:ComputerTakeoverOnlineHelp"),
+    ] {
+        room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(&[room], control, help);
+    }
+    let mut view = vera_room_view();
+    assert!(on_game_options_page(&view, RoomBox::MoreOptions, control));
+    view.offers_takeover = false;
+    assert!(!view.enabled(control));
+    assert!(!on_game_options_page(&view, RoomBox::MoreOptions, control));
+}
+
 /// No two boxes of the room's Game Options share a control or a place.
 #[test]
 fn room_checkboxes_have_their_own_ids_and_places() {
@@ -1475,11 +1494,20 @@ fn room_checkboxes_have_their_own_ids_and_places() {
 }
 
 fn room_checkbox_shows_help_and_only_the_host_can_toggle_it(control: u16, help: &str) {
+    let rooms = [SetupFlavor::Lan, SetupFlavor::Wol];
+    room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(&rooms, control, help);
+}
+
+fn room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(
+    rooms: &[SetupFlavor],
+    control: u16,
+    help: &str,
+) {
     let index = ROOM_CHECKBOXES
         .iter()
         .position(|&id| id == control)
         .unwrap();
-    for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
+    for &flavor in rooms {
         let mut view = vera_room_view();
         let page = RoomBox::MoreOptions;
         let toggle = |view: &SetupView, on| action(view, page, PageEvent::Toggled(control, on));

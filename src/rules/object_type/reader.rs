@@ -6,7 +6,7 @@
 use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
+use crate::rules::ini_parser::ini_value::{PartialDoublePair, TechnoTypeCategory};
 use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::phobos_switch::phobos_read;
@@ -16,6 +16,7 @@ use crate::util::native_x87::NativeF64Bits;
 
 use super::PhobosOreGathering;
 use super::SelfHealGainType;
+use super::clamp_initial_strength;
 use super::{
     AbilityFlags, AircraftEdgeMode, BarrelVoxelOffsets, BuildCategory,
     BuildingHiddenOccupancyProfile,
@@ -133,6 +134,9 @@ impl ObjectType {
         aircraft_attitude_globals: &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals,
     ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
+        // Phobos `InitialStrength` clamps against the type's `Strength`; read
+        // it before the field so the nullable result can be clamped in place.
+        let strength = section.read_int("Strength", 0);
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
                 section.read_name("Locomotor", 0x80),
@@ -234,7 +238,32 @@ impl ObjectType {
             // Constructor empty; only the ordered Process owner reads it.
             dead_bodies: Vec::new(),
             not_human: category == ObjectCategory::Infantry && section.read_bool("NotHuman", false),
-            strength: section.read_int("Strength", 0),
+            suppress_kill_weapons: phobos_read(|| section.read_bool("SuppressKillWeapons", false)),
+            suppress_kill_weapon_types: phobos_read(|| {
+                section
+                    .read_list("SuppressKillWeapons.Types", 2048)
+                    .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            }),
+            penetrates_transport_level: phobos_read(|| {
+                section.read_phobos_nullable_int("PenetratesTransport.Level", None)
+            }),
+            penetrates_transport_pass_through_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.PassThroughMultiplier", 1.0)
+            }),
+            penetrates_transport_fatal_rate_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.FatalRateMultiplier", 1.0)
+            }),
+            penetrates_transport_damage_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.DamageMultiplier", 1.0)
+            }),
+            strength,
+            // Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`), a
+            // nullable integer clamped to `1..=Strength` when authored.
+            initial_strength: phobos_read(|| {
+                section.read_phobos_nullable_int("InitialStrength", None)
+            })
+            .map(|value| clamp_initial_strength(value, strength)),
             dont_score: section.read_bool("DontScore", false),
             nominal: section.read_bool("Nominal", false),
             special_threat_value: section.read_double("SpecialThreatValue", 0.0),
@@ -417,6 +446,49 @@ impl ObjectType {
                 section
                     .read_phobos_nullable_double("OpenTransport.DamageMultiplier", None)
                     .map(|value| value as f32)
+            }),
+            reload_in_transport: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("ReloadInTransport", None)
+            }),
+            open_topped_range_bonus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("OpenTopped.RangeBonus", None)
+            }),
+            open_topped_warp_distance: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("OpenTopped.WarpDistance", None)
+            }),
+            open_topped_ignore_rangefinding: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.IgnoreRangefinding", None)
+            }),
+            open_topped_allow_firing_if_deactivated: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_bool("OpenTopped.AllowFiringIfDeactivated", None),
+            ),
+            open_topped_allow_firing_if_attacked_by_locomotor:
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_phobos_nullable_bool(
+                        "OpenTopped.AllowFiringIfAttackedByLocomotor",
+                        None,
+                    )
+                }),
+            open_topped_share_transport_target: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.ShareTransportTarget", None)
+            }),
+            open_topped_decloak_to_fire: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.DecloakToFire", None)
+            }),
+            open_transport_range_bonus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("OpenTransport.RangeBonus", None)
+            }),
+            ammo_shared: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("Ammo.Shared", false)
+            }),
+            ammo_shared_group: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("Ammo.Shared.Group", None)
+            }),
+            passengers_sync_owner: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Passengers.SyncOwner", None)
+            }),
+            passengers_sync_owner_revert_on_exit: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Passengers.SyncOwner.RevertOnExit", None)
             }),
             placement_preview: category == ObjectCategory::Building
                 && phobos_read(|| section.read_bool("PlacementPreview", true)),
@@ -695,6 +767,7 @@ impl ObjectType {
             prerequisite_override: Vec::new(),
             // ReadInt over the constructor's 0x7FFFFFFF (`0x00713152`).
             build_limit: section.read_int("BuildLimit", i32::MAX),
+            build_limit_group: crate::rules::build_limit_group::BuildLimitGroupRules::read(section),
             aibuild_limit: crate::rules::npatch_switch::npatch_read(|| {
                 section.read_int("AIBuildLimit", i32::MAX)
             }),
@@ -740,6 +813,24 @@ impl ObjectType {
             // Constructor default; the ordered retained TechnoType reader
             // accumulates these keys over every reached pass.
             phobos_insignia: crate::rules::insignia_type::PhobosInsignia::default(),
+            // Phobos `TechnoTypeExt::Tint` (`TintTypeClass::LoadFromINIFile`):
+            // Valueable reads retain the previous value on absent/invalid
+            // text; the values stay stored while Phobos is off.
+            phobos_tint: phobos_read(|| {
+                let defaults = super::PhobosTechnoTint::default();
+                let color = section.read_phobos_color("Tint.Color", defaults.color);
+                let intensity = section.read_phobos_double("Tint.Intensity", defaults.intensity);
+                let visible_to_houses = crate::rules::phobos_shields::read_affected_house(
+                    section,
+                    "Tint.VisibleToHouses",
+                    defaults.visible_to_houses,
+                );
+                super::PhobosTechnoTint {
+                    color,
+                    intensity,
+                    visible_to_houses,
+                }
+            }),
             ares_insignia: crate::rules::insignia_type::AresInsignia::default(),
             phobos_falling_down_damage: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_double("FallingDownDamage", None)
@@ -798,6 +889,15 @@ impl ObjectType {
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
+            phobos_no_queue_up_to_enter: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("NoQueueUpToEnter", None)
+            }),
+            phobos_no_queue_up_to_unload: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("NoQueueUpToUnload", None)
+            }),
+            phobos_no_queue_up_to_enter_board_distance: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_int("NoQueueUpToEnter.BoardDistance", None),
+            ),
             phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),
@@ -857,11 +957,19 @@ impl ObjectType {
             voice_move: Vec::new(),
             voice_attack: Vec::new(),
             voice_attack_overrides: [const { None }; 4],
+            voice_weapon_attacks: Vec::new(),
+            voice_elite_weapon_attacks: Vec::new(),
+            voice_elite_weapon_attack_suppressed: Vec::new(),
+            warp_in_weapon: None,
+            warp_in_min_range_weapon: None,
+            warp_out_weapon: None,
+            warp_in_weapon_use_distance_as_damage: false,
             voice_harvest: None,
             voice_deploy: None,
             voice_undeploy: None,
             voice_enter: None,
             ares_voice_repair: None,
+            phobos_voice_ifv_repair: None,
             voice_capture: None,
             voice_pickup: None,
             prevent_attack_move: section.read_bool("PreventAttackMove", false),
@@ -1130,6 +1238,9 @@ impl ObjectType {
             }),
             veteran_crit_chance: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_double("VeteranCritChance", None)
+            }),
+            veteran_range: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("VeteranRange", None)
             }),
             phobos_abilities,
             self_healing: section.read_bool("SelfHealing", false),
@@ -1619,24 +1730,44 @@ impl ObjectType {
             // Ctor710FA5=-1; bind_scalar_sound_references owns the fixed
             // Voc lookup, including registered none spellings.
             mind_cleared_sound: None,
-            #[cfg(feature = "phobos")]
-            mind_control_range_limit: section.read_phobos_leptons("MindControlRangeLimit", 0),
-            #[cfg(feature = "phobos")]
-            mind_control_ignore_size: section
-                .read_phobos_nullable_bool("MindControl.IgnoreSize", None),
-            #[cfg(feature = "phobos")]
-            mind_control_size: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("MindControlSize", 1)
+            mind_control_range_limit: phobos_read(|| {
+                section.read_phobos_leptons("MindControlRangeLimit", 0)
             }),
-            #[cfg(feature = "phobos")]
-            mind_control_link_visible_to_house: section.read_phobos_nullable_with(
-                "MindControlLink.VisibleToHouse",
-                None,
-                crate::rules::phobos_shields::AffectedHouse::parse,
-            ),
-            #[cfg(feature = "phobos")]
-            multi_mind_control_release_victim: section
-                .read_phobos_nullable_bool("MultiMindControl.ReleaseVictim", None),
+            mind_control_ignore_size: phobos_read(|| {
+                section.read_phobos_nullable_bool("MindControl.IgnoreSize", None)
+            }),
+            mind_control_size: phobos_read(|| section.read_phobos_int("MindControlSize", 1)),
+            mind_control_link_visible_to_house: phobos_read(|| {
+                section.read_phobos_nullable_with(
+                    "MindControlLink.VisibleToHouse",
+                    None,
+                    crate::rules::phobos_shields::AffectedHouse::parse,
+                )
+            }),
+            multi_mind_control_release_victim: phobos_read(|| {
+                section.read_phobos_nullable_bool("MultiMindControl.ReleaseVictim", None)
+            }),
+            overload_count: phobos_read(|| {
+                section.read_phobos_nullable_int_list("Overload.Count", None)
+            }),
+            overload_damage: phobos_read(|| {
+                section.read_phobos_nullable_int_list("Overload.Damage", None)
+            }),
+            overload_frames: phobos_read(|| {
+                section.read_phobos_nullable_int_list("Overload.Frames", None)
+            }),
+            overload_death_sound: None,
+            overload_particle_sys: phobos_read(|| {
+                section.read_phobos_nullable_with("Overload.ParticleSys", None, |raw| {
+                    Some(raw.to_owned())
+                })
+            }),
+            overload_particle_sys_count: phobos_read(|| {
+                section.read_phobos_nullable_int("Overload.ParticleSysCount", None)
+            }),
+            convert_reset_mind_control: phobos_read(|| {
+                section.read_phobos_nullable_bool("Convert.ResetMindControl", None)
+            }),
             immune_to_psionic_weapons: section.read_bool(
                 "ImmuneToPsionicWeapons",
                 category == ObjectCategory::Building,
@@ -1674,6 +1805,18 @@ impl ObjectType {
             nod_barracks,
             yuri_barracks,
             cloning: section.read_bool("Cloning", false),
+            // Phobos `BuildingTypeExt::InitialStrength_Cloning`
+            // (`Body.cpp:669`), read only for a building section.
+            initial_strength_cloning: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section.read_phobos_partial_double_pair(
+                        "InitialStrength.Cloning",
+                        PartialDoublePair::single(1.0),
+                    )
+                })
+            } else {
+                PartialDoublePair::single(1.0)
+            },
             // Read3Int (`0x00460FCD`).
             exit_coord: section
                 .read_coord3_value("ExitCoord")
@@ -1861,10 +2004,22 @@ impl ObjectType {
             resolved_debris: Default::default(),
             weapon_offsets: Default::default(),
             kratos_freeze: crate::rules::kratos_freeze::FreezeRules::read(section),
+            kratos_attach_effect: crate::rules::kratos_switch::kratos_read(|| {
+                let assign = crate::rules::kratos_attach_effect::KratosAeAssign::read(
+                    section,
+                    &crate::rules::kratos_attach_effect::KratosAeAssign::default(),
+                );
+                crate::rules::kratos_attach_effect::KratosAeAssign::read_groups(section, &assign)
+            }),
             weapon_count: 0,
             multi_weapon: false,
             multi_weapon_select_count: 2,
             multi_weapon_is_secondary: Vec::new(),
+            auto_target_own_position: false,
+            auto_target_own_position_self: false,
+            revenge_weapon: None,
+            revenge_weapon_affects_house: crate::rules::phobos_shields::AffectedHouse::ALL,
+            phobos_weapon_selection: Default::default(),
             naval_targeting: section.read_int("NavalTargeting", 0),
             land_targeting: section.read_int("LandTargeting", 0),
             underwater: section.read_bool("Underwater", false),
@@ -1904,6 +2059,9 @@ impl ObjectType {
             // Retained per-pass flag/table from the ordered Rules owner.
             is_gattling: false,
             gattling_stages: Default::default(),
+            phobos_rate_down: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_rate_down::PhobosRateDown::read(section)
+            }),
             turret_count: 0,
             has_turret_tooltips: section.read_bool("HasTurretTooltips", false),
             drainable: section.read_bool("Drainable", false),

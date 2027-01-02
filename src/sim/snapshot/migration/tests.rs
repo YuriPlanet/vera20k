@@ -83,6 +83,9 @@ const EMPTY_WEED_STORAGE: &[u8] = &[0; 32];
 const PARASITE_DEFAULT_READ: &[u8] = &[0, 0, 8, 0];
 /// Nine unset jumpjet overrides.
 const JUMPJET_DEFAULT_READ: &[u8] = &[0; 9];
+/// An unreached Phobos `InitialStrength` pass: Strength 0, no value and no
+/// section reached.
+const PHOBOS_INITIAL_STRENGTH_DEFAULT_READ: &[u8] = &[0; 6];
 /// The stock timer blink scheme, 5.
 const TIMER_BLINK_COLOR_FIVE: &[u8] = &[5, 0, 0, 0];
 /// The stock missing-cameo name, `XXICON.SHP`, behind its length.

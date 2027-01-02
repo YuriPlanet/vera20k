@@ -28,6 +28,13 @@ fn is_within_managed_dir(target: &Path, vera_bin: Option<&str>) -> bool {
     let Some(resolved_target) = resolve_via_existing_ancestor(target) else {
         return false;
     };
+    // The engine may keep user content in a separate profile. The folder
+    // button may create its Mods directory, never arbitrary siblings.
+    if resolve_via_existing_ancestor(&config::vera_profile_dir(vera_bin))
+        .is_some_and(|profile| resolved_target == profile.join("Mods"))
+    {
+        return true;
+    }
     let allowed_roots = [config::vera_data_dir(vera_bin), config::app_data_dir()];
     allowed_roots.iter().any(|root| {
         resolve_via_existing_ancestor(root)
@@ -44,7 +51,9 @@ fn normalize_windows_explorer_path(path: &Path) -> String {
 
 #[tauri::command]
 pub fn get_config() -> LauncherConfig {
-    config::load_config()
+    let mut cfg = config::load_config();
+    cfg.restore_mod_choice();
+    cfg
 }
 
 #[tauri::command]

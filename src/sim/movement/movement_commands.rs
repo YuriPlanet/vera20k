@@ -95,6 +95,7 @@ pub(crate) fn prepare_walk_destination(
     timing: crate::sim::movement::DestinationTiming,
 ) -> bool {
     let unit_death_counter = entities.unit_death_counter(entity_id).unwrap_or_default();
+    let facts = entities.parasite_facts(entity_id, timing.binary_frame);
     let Some((entity, status)) = entities.get_mut_with_status(entity_id) else {
         return false;
     };
@@ -114,6 +115,7 @@ pub(crate) fn prepare_walk_destination(
         coord,
         resolved_terrain,
         timing.binary_frame,
+        facts,
     );
     accept_destination_timing(timing, entity);
     true

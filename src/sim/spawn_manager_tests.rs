@@ -45,7 +45,7 @@ fn make_spawner_rules_with_hornet_strength(strength: i32) -> RuleSet {
         .expect("spawner rules should parse")
 }
 
-fn spawner_rules_text() -> &'static str {
+pub(super) fn spawner_rules_text() -> &'static str {
     "\
 [General]
 BuildSpeed=0.75
@@ -679,6 +679,52 @@ struct StrafingSortie {
     bombs: BTreeMap<u64, Vec<u32>>,
 }
 
+/// A Carrier at (20, 20) on open ground and a building it can reach at
+/// (34, 20), on a map its aircraft can fly over.
+fn carrier_scene(text: &str) -> (Simulation, RuleSet, u64, u64) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(text))
+        .expect("carrier rules");
+    let mut sim = Simulation::new();
+    // The sortie needs a real Size diamond as well as its LocalSize. The
+    // shared flat fixture's Size width0 admits no cell at native568300 once
+    // a height is supplied; mission-only cruising Hornets can then leave.
+    sim.session.set_map_width_for_test(65);
+    sim.session.set_map_height_for_test(65);
+    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_flat_ground_grid(
+        65,
+    ));
+    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
+        theater: "TEMPERATE".into(),
+        fill: "Clear".into(),
+        level: 0,
+        width: 32,
+        height: 32,
+        local_left: 2,
+        local_top: 2,
+        local_width: 28,
+        local_height: 24,
+    });
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    for cell in [(20, 20), (34, 20)] {
+        assert!(
+            map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell),
+            "sortie start {cell:?}"
+        );
+        assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+            (i32::from(cell.0), i32::from(cell.1)),
+            sim.playfield_bounds(),
+            sim.map.resolved_terrain.as_ref(),
+        ));
+    }
+    let carrier = sim
+        .spawn_object("CARRIER", "Americans", 20, 20, 0, &rules)
+        .expect("spawn CARRIER");
+    let target = sim
+        .spawn_object("TARGET", "Yuri", 34, 20, 0, &rules)
+        .expect("spawn TARGET");
+    (sim, rules, carrier, target)
+}
+
 /// The sortie with strafing Hornets: `HornetBomb` fires a `NormalBomb` (ROT 1,
 /// not Inviso), ROF 3. `hornet_keys` extends the fixture's HORNET section. The
 /// wing's target is handed to the manager as the Carrier's spawner shot does
@@ -722,46 +768,7 @@ AG=yes
 CurleyShuffle=yes
 ",
         );
-    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text))
-        .expect("strafing carrier rules");
-    let mut sim = Simulation::new();
-    // The sortie needs a real Size diamond as well as its LocalSize. The
-    // shared flat fixture's Size width0 admits no cell at native568300 once
-    // a height is supplied; mission-only cruising Hornets can then leave.
-    sim.session.set_map_width_for_test(65);
-    sim.session.set_map_height_for_test(65);
-    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_flat_ground_grid(
-        65,
-    ));
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 0,
-        width: 32,
-        height: 32,
-        local_left: 2,
-        local_top: 2,
-        local_width: 28,
-        local_height: 24,
-    });
-    assert!(sim.rebuild_dynamic_navigation(&rules));
-    for cell in [(20, 20), (34, 20)] {
-        assert!(
-            map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell),
-            "sortie start {cell:?}"
-        );
-        assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-            (i32::from(cell.0), i32::from(cell.1)),
-            sim.playfield_bounds(),
-            sim.map.resolved_terrain.as_ref(),
-        ));
-    }
-    let carrier = sim
-        .spawn_object("CARRIER", "Americans", 20, 20, 0, &rules)
-        .expect("spawn CARRIER");
-    let target = sim
-        .spawn_object("TARGET", "Yuri", 34, 20, 0, &rules)
-        .expect("spawn TARGET");
+    let (mut sim, rules, carrier, target) = carrier_scene(&text);
     let wing: Vec<u64> = sim
         .substrate
         .spawn_manager(carrier)
@@ -1056,6 +1063,120 @@ fn retail_missiles_keep_their_launch_coordinate_from_unlimbo() {
     }
 }
 
+/// Ares AircraftClass_Put_SpawnHigh (hook `0x414338`): a carrier's aircraft
+/// unlimbos at the height of the firing point. Without Ares it takes the
+/// floor, as any other aircraft inside the playfield does with either.
+#[test]
+fn retail_carrier_aircraft_keep_their_launch_height_with_ares() {
+    let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+    else {
+        return;
+    };
+    for ares in [false, true] {
+        rules.set_ares_for_test(ares);
+        for owner in ["CARRIER", "DEST"] {
+            let (mut sim, _, launches) = retail_launches(&rules, owner);
+            assert!(!launches.is_empty());
+            for (_, launch) in &launches {
+                assert_eq!(
+                    launch.missile_height,
+                    if ares { 10 } else { 0 },
+                    "{owner} Ares={ares}"
+                );
+            }
+            let plane = sim
+                .spawn_object_at_height("ORCA", "Russians", 14, 14, 0, 6, &rules)
+                .unwrap();
+            let (plane, status) = sim.substrate.entities.get_with_status(plane).unwrap();
+            let height = crate::sim::movement::air_movement::current_fly_height(
+                plane,
+                status.on_bridge(),
+                sim.map.resolved_terrain.as_ref(),
+            );
+            assert_eq!(height, 0, "an aircraft no carrier launched, Ares={ares}");
+        }
+    }
+}
+
+/// The fixture's rules with the CARRIER's firing point 120 leptons up.
+fn high_muzzle_rules() -> RuleSet {
+    let art = crate::rules::ini_parser::IniFile::from_str(
+        "[CARRIER]\nVoxel=yes\nPrimaryFireFLH=280,0,120\n",
+    );
+    let ini = crate::sim::arena_fixture::clear_ground_ini(spawner_rules_text());
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
+    rules
+}
+
+/// The same with rules of its own: the firing point's height and the spawn
+/// manager's 10 (`0x006B74B2`).
+#[test]
+fn a_spawned_aircraft_keeps_its_launch_height_with_ares() {
+    let mut rules = high_muzzle_rules();
+    for (ares, height) in [(false, 0), (true, 130)] {
+        rules.set_ares_for_test(ares);
+        let (_, _, launches) = retail_launches(&rules, "CARRIER");
+        assert!(!launches.is_empty());
+        for (_, launch) in &launches {
+            assert_eq!(launch.missile_height, height, "Ares={ares}");
+            assert_eq!(launch.missile_exact_z, Some(launch.owner.z + height));
+        }
+    }
+}
+
+/// In a running game that aircraft is first seen in the air with Ares; without,
+/// it starts from the ground.
+#[test]
+fn a_spawned_aircraft_flies_off_from_its_launch_height_with_ares() {
+    let mut rules = high_muzzle_rules();
+    for ares in [false, true] {
+        rules.set_ares_for_test(ares);
+        let mut sim = Simulation::new();
+        // A launch needs a real map size and playfield.
+        sim.session.set_map_width_for_test(65);
+        sim.session.set_map_height_for_test(65);
+        sim.install_resolved_terrain_for_new_map(
+            crate::map::resolved_terrain::test_flat_ground_grid(65),
+        );
+        sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: 32,
+            height: 32,
+            local_left: 2,
+            local_top: 2,
+            local_width: 28,
+            local_height: 24,
+        });
+        assert!(sim.rebuild_dynamic_navigation(&rules));
+        let carrier = sim
+            .spawn_object("CARRIER", "Americans", 20, 20, 0, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("TARGET", "Yuri", 34, 20, 0, &rules)
+            .unwrap();
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_target(Some(TargetKind::Entity(target)));
+        });
+        let first = (0..200).find_map(|_| {
+            sim.advance_tick(&[], Some(&rules), None, None, 67);
+            let child = sim.substrate.spawn_manager(carrier).unwrap().slots()[0].spawn()?;
+            let (plane, status) = sim.substrate.entities.get_with_status(child)?;
+            (!status.in_limbo()).then(|| {
+                crate::sim::movement::air_movement::current_fly_height(
+                    plane,
+                    status.on_bridge(),
+                    sim.map.resolved_terrain.as_ref(),
+                )
+            })
+        });
+        let first = first.expect("the carrier launches an aircraft");
+        assert_eq!(first >= 90, ares, "Ares={ares}: first seen at {first}");
+    }
+}
+
 /// Ares 3.0 TechnoClass_PointerGotInvalid_SpawnCloakOwner (1004A910, hook
 /// 0x707B19): a live V3's own Detach_All no longer reaches its manager, so
 /// the docked missile stays.
@@ -1073,6 +1194,94 @@ fn ares_own_detach_all_keeps_the_docked_missile() {
     sim.detach_all_pointer_expired(v3, &rules, &mut crate::sim::world::FrameEffects::default());
     assert_eq!(docked(&sim), Some(missile));
     assert!(sim.substrate.entities.is_object_alive(missile));
+}
+
+/// With Phobos on, a Hornet comes down on the deck facing the way its Carrier
+/// does (`AircraftExt::GetLandingDir`); without it, facing `PoseDir=`.
+#[test]
+fn a_returning_hornet_lands_facing_as_its_carrier_does_with_phobos() {
+    const CARRIER_FACING: u16 = 0xA000;
+    for (phobos, landing_dir) in [(false, ""), (true, ""), (true, "LandingDir=32\n")] {
+        let text = spawner_rules_text()
+            .replace(
+                "[General]\n",
+                &format!("[AudioVisual]\nPoseDir=2\n\n[General]\nPhobos={phobos}\n"),
+            )
+            .replace(
+                "Name=Hornet\n",
+                &format!("Name=Hornet\nLandable=yes\nROT=3\n{landing_dir}"),
+            );
+        let (mut sim, rules, carrier, target) = carrier_scene(&text);
+        assert_eq!(rules.phobos(), phobos);
+        sim.substrate
+            .entities
+            .body_facing_mut_for_test(carrier)
+            .unwrap()
+            .snap(CARRIER_FACING, 0);
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_target(Some(TargetKind::Entity(target)));
+        });
+        // The nose (Secondary) of the first Hornet home, the frame before the
+        // deck takes it.
+        let mut nose = None;
+        let landed = (0..1500).find_map(|_| {
+            sim.advance_tick(&[], Some(&rules), None, None, 67);
+            let slot = sim.substrate.spawn_manager(carrier).unwrap().slots()[0];
+            if slot.state() == SpawnSlotState::ComingHome {
+                let frame = sim.session.binary_frame();
+                let hornet = sim.substrate.entities.get(slot.spawn().unwrap()).unwrap();
+                nose = hornet
+                    .barrel_facing
+                    .as_ref()
+                    .map(|facing| facing.current(frame));
+            }
+            (slot.state() == SpawnSlotState::Reloading).then_some(nose)
+        });
+        assert_eq!(
+            landed.expect("a Hornet lands back on its Carrier"),
+            Some(if phobos { CARRIER_FACING } else { 0x4000 }),
+            "Phobos={phobos} {landing_dir}"
+        );
+    }
+}
+
+#[test]
+fn an_airborne_carrier_recovers_and_relaunches_its_single_aircraft() {
+    let text = spawner_rules_text()
+        .replace("SpawnsNumber=3", "SpawnsNumber=1")
+        .replace("SpawnReloadRate=150", "SpawnReloadRate=50")
+        .replace(
+            "Name=Hornet\n",
+            "Name=Hornet\nLandable=yes\nFlightLevel=825\nROT=15\n",
+        );
+    let (mut sim, mut rules, carrier, target) = carrier_scene(&text);
+    rules.set_ares_for_test(true);
+    let mut launched = false;
+    let mut returned = false;
+    let mut rearmed = false;
+    for _ in 0..1500 {
+        // Hold the parent above a flat cell without relying on a particular
+        // flight controller, attack command or set of carrier art.
+        sim.substrate
+            .entities
+            .get_mut(carrier)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(750));
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_target(Some(TargetKind::Entity(target)));
+        });
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+        let slot = sim.substrate.spawn_manager(carrier).unwrap().slots()[0];
+        match slot.state() {
+            SpawnSlotState::Attacking if rearmed => return,
+            SpawnSlotState::Attacking => launched = true,
+            SpawnSlotState::Reloading if launched => returned = true,
+            SpawnSlotState::ReadyDocked if returned => rearmed = true,
+            _ => {}
+        }
+    }
+    panic!("no second attack: launched={launched} returned={returned} rearmed={rearmed}");
 }
 
 /// A carrier's aircraft deleted with Health left frees its slot when it leaves
@@ -1375,6 +1584,40 @@ fn powered_kill_spawns_is_inert_without_power_off_key_or_phobos() {
     }
 }
 
+/// The first Hornet up waits for the rest of the wing: the original sends it
+/// to the cell south of its carrier (`0x006B76BE`), Phobos back to the one
+/// north of it, where the launch sent it.
+#[test]
+fn a_waiting_aircraft_holds_north_of_its_carrier_with_phobos() {
+    for (rules, held) in [(make_spawner_rules(), 11), (phobos_spawner_rules(), 9)] {
+        let mut sim = flat_sim();
+        let carrier = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .expect("spawn CARRIER");
+        let target = sim
+            .spawn_object("TARGET", "Yuri", 20, 10, 0, &rules)
+            .expect("spawn TARGET");
+        let mut destinations = Vec::new();
+        for _ in 0..5 {
+            sim.substrate.update_spawn_manager(carrier, |manager| {
+                manager.set_target(Some(TargetKind::Entity(target)));
+                manager.set_update_timer_for_test(CdTimer::default());
+            });
+            spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+            let manager = sim.substrate.spawn_manager(carrier).unwrap();
+            let hornet = manager.slots()[0].spawn().unwrap();
+            if manager.slots()[0].state() == SpawnSlotState::InFlight {
+                let hornet = sim.substrate.entities.get(hornet).unwrap();
+                destinations.push(hornet.navigation.nav_com());
+            }
+        }
+        let cell = |ry| Some(NavTargetRef::Cell { rx: 10, ry });
+        assert_eq!(destinations.first(), Some(&cell(9)), "the launch");
+        assert!(destinations.len() > 1);
+        assert_eq!(destinations.last(), Some(&cell(held)), "the wait");
+    }
+}
+
 /// Phobos `SpawnManagerClass_AI_SetDestinationForMissiles` (hook
 /// `0x006B75AC`): a launched missile aims at its target's centre cell instead
 /// of the object, so its impact follows the cell. A Building target keeps the
@@ -1535,6 +1778,244 @@ fn moving_spawn_targets_must_stay_in_the_carriers_range() {
             sim.substrate.spawn_manager(ship).unwrap().current_target(),
             retained.then_some(target)
         );
+    }
+}
+
+/// The spawner fixture with Phobos on or off.
+fn spawner_rules_text_with(phobos: bool) -> String {
+    if phobos {
+        phobos_spawner_rules_text()
+    } else {
+        spawner_rules_text().to_string()
+    }
+}
+
+/// Lays high bridge deck over the cells of `columns` and `rows`.
+fn lay_deck(
+    sim: &mut Simulation,
+    columns: std::ops::RangeInclusive<u16>,
+    rows: std::ops::RangeInclusive<u16>,
+) {
+    let mut terrain = sim.map.resolved_terrain.take().unwrap();
+    for (x, y) in columns.flat_map(|x| rows.clone().map(move |y| (x, y))) {
+        if let Some(cell) = terrain.cell_mut_for_test(x, y) {
+            cell.bridge_facts.raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
+                | crate::map::bridge_facts::BRIDGE_FLAG_DIRECTION_ZERO;
+        }
+    }
+    sim.install_resolved_terrain_for_new_map(terrain);
+}
+
+/// Phobos puts any target of a carrier beside a bridge out of its range. That
+/// does not call back a wing that is already out: only the distance does, and
+/// only with the original's bugs fixed.
+#[test]
+fn a_carrier_that_stops_beside_a_bridge_keeps_its_wing_out() {
+    for (phobos, fixed) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            &spawner_rules_text_with(phobos),
+        ))
+        .unwrap();
+        rules.general.fix_original_bugs = fixed;
+        for (distance, in_range) in [(6401, true), (6656, false)] {
+            let mut sim = flat_sim();
+            let ship = sim
+                .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+                .unwrap();
+            let tank = sim
+                .spawn_object("MOBILE", "Yuri", 20, 10, 0, &rules)
+                .unwrap();
+            let target = TargetKind::Entity(tank);
+            sim.substrate.update_spawn_manager(ship, |manager| {
+                manager.set_target(Some(target));
+            });
+            // Clear of the bridge when the wing is sent out, beside it later.
+            for beside in [false, true] {
+                if beside {
+                    lay_deck(&mut sim, 8..=12, 9..=9);
+                    move_target_to_x_distance(&mut sim, tank, distance);
+                }
+                sim.substrate.update_spawn_manager(ship, |manager| {
+                    manager.set_update_timer_for_test(CdTimer::default());
+                });
+                spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+                let manager = sim.substrate.spawn_manager(ship).unwrap();
+                assert!(beside || manager.mode() != SpawnManagerMode::Idle);
+                assert_eq!(
+                    manager.current_target(),
+                    (!beside || in_range || !fixed).then_some(target),
+                    "Phobos {phobos}, fixed {fixed}, beside {beside}, {distance}"
+                );
+            }
+        }
+    }
+}
+
+/// The same range check decides whether a carrier's aircraft set out at all:
+/// with Phobos not from beside a bridge.
+#[test]
+fn a_carrier_beside_a_bridge_does_not_send_its_wing_out_with_phobos() {
+    for phobos in [false, true] {
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            &spawner_rules_text_with(phobos),
+        ))
+        .unwrap();
+        let mut sim = flat_sim();
+        lay_deck(&mut sim, 8..=12, 9..=9);
+        let ship = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let tank = sim
+            .spawn_object("MOBILE", "Yuri", 20, 10, 0, &rules)
+            .unwrap();
+        sim.substrate.update_spawn_manager(ship, |manager| {
+            manager.set_target(Some(TargetKind::Entity(tank)));
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+        let manager = sim.substrate.spawn_manager(ship).unwrap();
+        assert_eq!(manager.mode() == SpawnManagerMode::Idle, phobos);
+    }
+}
+
+/// A V3 at (6, 10) with a high bridge's deck along row 9 and its target
+/// fourteen cells east. The retail V3 has `Range=18`.
+fn v3_beside_a_bridge(phobos: bool, range: &str) -> (Simulation, RuleSet, u64, u64) {
+    let text = spawner_rules_text_with(phobos).replace(
+        "[V3Launcher]\nDamage=1\nROF=150\nRange=18\n",
+        &format!("[V3Launcher]\nDamage=1\nROF=150\nRange={range}\n"),
+    );
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text)).unwrap();
+    assert_eq!(rules.phobos(), phobos);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6F7647);
+    lay_deck(&mut sim, 4..=8, 9..=9);
+    let v3 = sim
+        .spawn_object_at_height("V3", "Americans", 6, 10, 64, 0, &rules)
+        .expect("V3");
+    let target = sim
+        .spawn_object_at_height("TARGET", "Russians", 20, 10, 0, 0, &rules)
+        .expect("target");
+    crate::sim::arena_fixture::discover(&mut sim, target);
+    (sim, rules, v3, target)
+}
+
+/// Ordered to attack from beside a high bridge, the original's V3 stays there
+/// and never fires. With Phobos it leaves the bridge and launches.
+#[test]
+fn a_v3_beside_a_bridge_moves_away_and_launches_with_phobos() {
+    for (phobos, range, moves) in [
+        (false, "18", false),
+        (true, "18", true),
+        // A Destroyer's anti-submarine aircraft: always in range, so nothing
+        // moves the ship, and still refused beside the bridge.
+        (false, "-2", false),
+        (true, "-2", false),
+    ] {
+        let (mut sim, rules, v3, target) = v3_beside_a_bridge(phobos, range);
+        let missile = sim.substrate.spawn_manager(v3).unwrap().slots()[0]
+            .spawn()
+            .expect("a missile on the rack");
+        assert!(sim.apply_command(
+            "Americans",
+            &crate::sim::command::Command::Attack {
+                attacker_id: v3,
+                target_id: target,
+            },
+            Some(&rules),
+        ));
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        let mut launched = None;
+        for _ in 0..600 {
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            if !sim.substrate.entities.in_limbo(missile) {
+                let position = &sim.substrate.entities.get(v3).unwrap().position;
+                launched = Some((position.rx(), position.ry()));
+                break;
+            }
+        }
+        let position = &sim.substrate.entities.get(v3).unwrap().position;
+        let at = (position.rx(), position.ry());
+        if moves {
+            let (x, y) = launched.expect("the V3 launches");
+            assert!(
+                !((4..=8).contains(&x) && (8..=10).contains(&y)),
+                "from a cell away from the bridge: {x}, {y}"
+            );
+        } else {
+            assert_eq!((launched, at), (None, (6, 10)));
+        }
+    }
+}
+
+/// With no cell in range that is clear of a bridge, the V3 gives up its order
+/// and stays. It does not drive back and forth.
+#[test]
+fn a_v3_with_bridges_all_around_gives_up_its_order_with_phobos() {
+    let (mut sim, rules, v3, target) = v3_beside_a_bridge(true, "18");
+    lay_deck(&mut sim, 0..=39, 0..=39);
+    assert!(sim.apply_command(
+        "Americans",
+        &crate::sim::command::Command::Attack {
+            attacker_id: v3,
+            target_id: target,
+        },
+        Some(&rules),
+    ));
+    let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+    for _ in 0..300 {
+        let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+        let unit = sim.substrate.entities.get(v3).unwrap();
+        assert_eq!((unit.position.rx(), unit.position.ry()), (6, 10));
+    }
+    assert_eq!(sim.substrate.entities.attack_target_of(v3), None);
+}
+
+/// `0x006F7647` asks about the firing point, not the unit's own cell, and only
+/// for a ground unit that carries aircraft or missiles.
+#[test]
+fn only_a_grounded_spawners_firing_point_must_be_clear_of_bridges() {
+    use crate::sim::combat::in_range::compute_in_range;
+    use crate::sim::combat::line_of_fire::LineOfFireInputs;
+
+    for phobos in [false, true] {
+        let (mut sim, rules, v3, target) = v3_beside_a_bridge(phobos, "18");
+        let other = sim
+            .spawn_object_at_height("MOBILE", "Americans", 7, 12, 0, 0, &rules)
+            .expect("a unit without missiles");
+        let in_range = |sim: &Simulation, firer: u64, at: (i64, i64)| {
+            compute_in_range(
+                sim.substrate.entities.get(firer).unwrap(),
+                (at.0 * 256 + 128, at.1 * 256 + 128, 0),
+                &TargetKind::Entity(target),
+                rules.weapon("V3Launcher").unwrap(),
+                &rules,
+                &sim.interner,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref().unwrap(),
+                &LineOfFireInputs::default(),
+            )
+        };
+        // Beside the deck, under it, and two cells off.
+        assert_eq!(in_range(&sim, v3, (6, 10)), !phobos);
+        assert_eq!(in_range(&sim, v3, (6, 9)), !phobos);
+        assert!(in_range(&sim, v3, (6, 11)));
+        assert!(in_range(&sim, other, (6, 10)));
+
+        sim.substrate
+            .entities
+            .status_mut_for_test(v3)
+            .unwrap()
+            .set_on_bridge_for_test(true);
+        assert!(in_range(&sim, v3, (6, 10)), "standing on the deck");
+        sim.substrate
+            .entities
+            .status_mut_for_test(v3)
+            .unwrap()
+            .set_on_bridge_for_test(false);
+        let position = &mut sim.substrate.entities.get_mut(v3).unwrap().position;
+        position.set_exact_z_leptons_for_test(Some(1000));
+        assert!(in_range(&sim, v3, (6, 10)), "in the air");
     }
 }
 

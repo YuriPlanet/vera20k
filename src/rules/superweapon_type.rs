@@ -2683,16 +2683,38 @@ impl SuperWeaponBuildingRequirements {
 /// `SW.NegTechnos` (`src/Ext/SWType/SWHelpers.cpp::IsAvailable`). The ordered
 /// Process owner reads them and `RuleSet` projects one entry per registered
 /// definition, so a type whose effect body is unimplemented still answers
-/// availability. Constructor defaults: level 0, both lists empty.
-#[cfg(feature = "phobos")]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PhobosSuperWeaponAvailability {
+/// availability. Constructor defaults: level 0, both lists empty,
+/// AllowPlayer/AllowAI yes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct PhobosSuperWeaponAvailability {
+    #[serde(default)]
     tech_level: i32,
+    #[serde(default)]
     aux_technos: Vec<String>,
+    #[serde(default)]
     neg_technos: Vec<String>,
+    #[serde(default = "phobos_allow_default")]
+    allow_player: bool,
+    #[serde(default = "phobos_allow_default")]
+    allow_ai: bool,
 }
 
-#[cfg(feature = "phobos")]
+fn phobos_allow_default() -> bool {
+    true
+}
+
+impl Default for PhobosSuperWeaponAvailability {
+    fn default() -> Self {
+        Self {
+            tech_level: 0,
+            aux_technos: Vec::new(),
+            neg_technos: Vec::new(),
+            allow_player: true,
+            allow_ai: true,
+        }
+    }
+}
+
 impl PhobosSuperWeaponAvailability {
     pub fn tech_level(&self) -> i32 {
         self.tech_level
@@ -2702,12 +2724,43 @@ impl PhobosSuperWeaponAvailability {
         self.tech_level = level;
     }
 
+    pub fn aux_technos(&self) -> &[String] {
+        &self.aux_technos
+    }
+
+    pub fn neg_technos(&self) -> &[String] {
+        &self.neg_technos
+    }
+
     pub fn set_aux_technos(&mut self, technos: Vec<String>) {
         self.aux_technos = technos;
     }
 
     pub fn set_neg_technos(&mut self, technos: Vec<String>) {
         self.neg_technos = technos;
+    }
+
+    pub fn allow_player(&self) -> bool {
+        self.allow_player
+    }
+
+    pub fn allow_ai(&self) -> bool {
+        self.allow_ai
+    }
+
+    /// Apply the `SW.AllowPlayer`/`SW.AllowAI` gate pair from a rules read.
+    pub fn apply_sw_allow_switches(&mut self, allow_player: bool, allow_ai: bool) {
+        self.allow_player = allow_player;
+        self.allow_ai = allow_ai;
+    }
+
+    /// `SW.AllowPlayer`/`SW.AllowAI` for a human or computer owner.
+    pub fn allows_controller(&self, player: bool) -> bool {
+        if player {
+            self.allow_player
+        } else {
+            self.allow_ai
+        }
     }
 
     /// `pHouse->TechLevel < SW_TechLevel` refuses the weapon; the level is a

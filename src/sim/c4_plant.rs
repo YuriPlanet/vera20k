@@ -15,10 +15,11 @@
 //! which also collapses a bridge repair hut's bridge).
 //!
 //! The arm draws once from the Scenario stream for the planter's `GetROF(1)`
-//! (`RandomRanged(3, 5)` for a retail Sapper, none for an empty slot). Its
-//! Scatter draws (`RandomRanged(0, 4)`) only when Scatter admits it. A Walk
-//! arrival runs the arm before the Walk lets its destination go
-//! (`0x0075BE3C`, then `0x0075BEF0..0x0075BF38`), so the Walk is still
+//! (`RandomRanged(3, 5)` for a retail Sapper, none for an empty slot or, with
+//! Phobos, for a burst that has not started). Its Scatter draws
+//! (`RandomRanged(0, 4)`) only when Scatter admits it. A Walk arrival runs
+//! the arm before the Walk lets its destination go (`0x0075BE3C`, then
+//! `0x0075BEF0..0x0075BF38`), so the Walk is still
 //! moving: the Scatter loses `forced` (`0x0051D172`) and refuses a planter
 //! that is not `Fraidycat=`. A second planter's null destination stops the
 //! Walk first, so its Scatter goes through. The arm writes the building's
@@ -87,6 +88,7 @@ use crate::rules::terrain_rules::LandType;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ErrandEffectMeta;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
@@ -119,15 +121,10 @@ pub(crate) struct C4Arrival {
     /// or once the cell arm leaves the infantryman dead (`0x0051A7E0` to
     /// `0x0051AA01`). Otherwise it goes on at `0x0051A7F8`.
     pub(crate) returns: bool,
-    /// The cell arm's area damage changed a bridge.
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// The building arm's answer: Per_Cell_Process returns.
-const PLANTED: C4Arrival = C4Arrival {
-    returns: true,
-    bridge_state_changed: false,
-};
+const PLANTED: C4Arrival = C4Arrival { returns: true };
 
 impl Simulation {
     /// `InfantryClass::Per_Cell_Process`'s C4 arm (`0x0051A4BF..0x0051A664`),
@@ -205,7 +202,7 @@ impl Simulation {
         };
         let refused = target_hot.mission().effective().known() == Some(MissionType::Selling)
             || crate::sim::superweapon::invulnerability::is_invulnerable(
-                target.invulnerability(),
+                self.substrate.entities.invulnerability(building).as_ref(),
                 frame,
             )
             // NPatch (NPExt item 30, #2973): a building captured by an ally
@@ -238,12 +235,34 @@ impl Simulation {
             }
             let (flash, fuse) = (rules.c4_flash_frames(), rules.c4_delay_frames());
             self.substrate.flash_building(building, flash, frame);
+            let planted_meta = ErrandEffectMeta::capture(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.house_alliances,
+                &self.fog,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+                id,
+                building,
+            );
             if let Some(target) = self.substrate.entities.get_mut(building) {
                 let note = target.note_names();
                 target
                     .building
                     .pending_c4_detonation
                     .plant(frame as i32, fuse, id, note);
+            }
+            if let Some(meta) = planted_meta {
+                self.raise_errand_effect_event(
+                    rules,
+                    effects,
+                    vera20k_wasm_ext_abi::triggers::EVENT_C4_PLANTED,
+                    id,
+                    building,
+                    meta,
+                );
             }
         }
         if let Some(infantry) = self.substrate.entities.get_mut(id) {
@@ -308,7 +327,7 @@ pub(crate) fn infantry_per_cell_sabotage(
         return false;
     };
     let refused = crate::sim::superweapon::invulnerability::is_invulnerable(
-        target.invulnerability(),
+        substrate.entities.invulnerability(building).as_ref(),
         frame,
     ) || target_hot.status().is_warped_out()
         || target_hot.mission().effective().known() == Some(MissionType::Selling);
@@ -444,16 +463,15 @@ impl Simulation {
             y: location.y.wrapping_add(dy),
             z: location.z,
         };
-        let bridge_state_changed = self
-            .scatter(
-                id,
-                Some(away_from),
-                ScatterFlags::new(true, true),
-                rules,
-                registry,
-                effects,
-            )
-            .map_err(|cause| frame_error(self, cause))?;
+        self.scatter(
+            id,
+            Some(away_from),
+            ScatterFlags::new(true, true),
+            rules,
+            registry,
+            effects,
+        )
+        .map_err(|cause| frame_error(self, cause))?;
         let now = self.session.binary_frame();
         let _ = mission_queue_exact(
             &self.substrate.occupancy,
@@ -503,10 +521,7 @@ impl Simulation {
         if alive {
             self.foot_mark_put(id, rules, registry);
         }
-        Ok(C4Arrival {
-            returns: !alive,
-            bridge_state_changed,
-        })
+        Ok(C4Arrival { returns: !alive })
     }
 }
 
@@ -528,7 +543,9 @@ fn c4_cell_blast(
     call_follow_ups.damage(DamageNote::Area {
         impact: ProjectileCoord::new(at.x, at.y, at.z),
         damage: rules.bridge_rules.strength,
-        affects_tiberium: true,
+        kind: crate::sim::combat::world_receiver::AreaDamageKind::Direct {
+            affects_tiberium: true,
+        },
         origin: (
             source.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
             None,
@@ -574,8 +591,8 @@ impl Simulation {
     /// `0x0051A55E..0x0051A587`, `0x0051A61E..0x0051A647`): its slot-1
     /// weapon at its own burst index (`+0x3B8`). Outside FireAt that index is
     /// below the retail Sapper's `Burst=`, so GetROF takes its mid-burst arm
-    /// and draws `RandomRanged(3, 5)`; PTROOP's empty slot answers 1 without
-    /// a draw.
+    /// and draws `RandomRanged(3, 5)`; with Phobos an index of 0 answers 0
+    /// without a draw. PTROOP's empty slot answers 1 without a draw.
     ///
     /// GetROF's particle arms read the same actual links as FireAt.
     fn rearm_c4_planter(
@@ -627,6 +644,49 @@ impl Simulation {
         if let Some(rearm_timer) = substrate.entities.rearm_timer_mut(id) {
             rearm_timer.start(frame, rof);
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn c4_stand_in_for_test(&mut self, id: u64, building: u64) {
+        let anchor = self
+            .substrate
+            .entities
+            .get(building)
+            .map(|building| (building.position.rx(), building.position.ry()))
+            .expect("C4 target building");
+        let now = self.session.binary_frame();
+        self.substrate
+            .mission_assign_exact(id, MissionId::from_known(MissionType::Sabotage), now)
+            .expect("planter mission");
+        let planter = self.substrate.entities.get_mut(id).expect("C4 planter");
+        {
+            let (rx, ry) = anchor;
+            planter.position.set_rx_for_test(rx);
+            planter.position.set_ry_for_test(ry);
+        }
+        planter
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(building)));
+        planter
+            .locomotor
+            .as_mut()
+            .expect("planter locomotor")
+            .set_walk_destination(Some(crate::sim::components::DriveCoord::cell(
+                anchor.0, anchor.1, 0,
+            )));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn infantry_per_cell_c4_for_test(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<bool, FrameAdvanceError> {
+        Ok(self
+            .infantry_per_cell_c4(id, rules, registry, effects)?
+            .returns)
     }
 }
 

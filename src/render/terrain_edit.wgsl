@@ -31,15 +31,14 @@ fn edit_z(world_y: f32, top_height: vec2f, z_adjust: f32, z_gradient: u32, view_
 }
 
 fn own_pixel(input: VertexOutput, shadow: bool) -> AdmittedPixel {
-    var index = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    // An HD twin's picture is cut out where it covers half a pixel, with no
-    // soft edge: the Z of a faint pixel would keep out what is drawn there
-    // next, the object's own shadow or the tree behind it, and leave a line of
-    // bare ground. It clears the index instead of discarding: a second discard
-    // here makes optimizing FXC stop with an internal error (terrain_depth.wgsl).
-    if source_cover() {
-        index = select(0u, max(index, 1u), cover_texel(input.uv, shadow).a >= 0.5);
-    }
+    // An HD page's sprite is cut where it covers half a pixel, with no soft
+    // edge: the Z of a faint pixel would keep out what is drawn there next, the
+    // object's own shadow or the tree behind it, and leave a line of bare
+    // ground. A shadow's soft edge draws by itself (terrain_depth.wgsl
+    // `fs_depth_shadow_edge`). Too little cover clears the index instead of
+    // discarding: a second discard here makes optimizing FXC stop with an
+    // internal error.
+    let index = stencil_index(input.uv, input.source_palette, shadow);
     // Native compressed zero runs advance both destinations without touching
     // either one. The source index owns this stencil, including black colors.
     if index == 0u { discard; }
@@ -67,14 +66,13 @@ fn fs_projected_bridge_shadow(input: VertexOutput) -> @location(0) vec4f {
     let height = i32(round(input.source_rect.w * f32(textureDimensions(source_indices).y)));
     // The quad extends below the stencil. Never sample neighbouring frames
     // or shadow the caster itself (SHP has a two-row bias over terrain).
-    if distance <= 2 || row < 0 || row >= height { discard; }
-    let uv = vec2f(input.uv.x, input.source_rect.y +
-        (f32(row) + 0.5) * input.source_rect.w / f32(height));
-    var covered = textureLoad(source_indices, source_texel(uv), 0).r != 0u;
-    if source_cover() {
-        covered = cover_texel(uv, true).a >= 0.5;
+    var index = 0u;
+    if distance > 2 && row >= 0 && row < height {
+        let uv = vec2f(input.uv.x, input.source_rect.y +
+            (f32(row) + 0.5) * input.source_rect.w / f32(height));
+        index = stencil_index(uv, input.source_palette, true);
     }
-    if !covered { discard; }
+    if index == 0u { discard; }
     let original = textureLoad(old_words, vec2i(input.position.xy), 0).r;
     return vec4f(word_linear(half_word(original)), 1.0);
 }
@@ -141,7 +139,7 @@ struct EditRecord {
 };
 @group(3) @binding(1) var<uniform> edits: array<EditRecord, 64>;
 
-struct ReplayedPixel { index: u32, texel: vec2i, candidate: i32 };
+struct ReplayedPixel { index: u32, uv: vec2f, candidate: i32 };
 
 // What `edit` draws at the pixel centre `position`; index 0 where it draws
 // nothing. Only quads on whole pixels at zoom 1 with a texel per pixel are
@@ -156,9 +154,9 @@ fn replayed_pixel(edit: EditRecord, position: vec2f) -> ReplayedPixel {
     let local = position - (edit.quad.xy - camera.camera_pos);
     if any(local < vec2f(0.0)) || any(local >= edit.quad.zw) { return none; }
     let t = local / edit.quad.zw;
-    let texel = source_texel(edit.uv.xy + t * edit.uv.zw);
+    let uv = edit.uv.xy + t * edit.uv.zw;
     let world_y = edit.quad.y + t.y * edit.quad.w;
-    return ReplayedPixel(textureLoad(source_indices, texel, 0).r, texel,
+    return ReplayedPixel(stencil_index(uv, edit.params.z, edit.params.w != 0u), uv,
         edit_z(world_y, edit.quad.yw, bitcast<f32>(edit.params.x), edit.params.y, edit.view_height));
 }
 
@@ -201,7 +199,7 @@ fn terrain_pixel(input: VertexOutput, shadow: bool) -> TerrainOutput {
             // back unchanged, as each halved word does.
             let edit = edits[state.body - 1u];
             let pixel = replayed_pixel(edit, input.position.xy);
-            let color = source_color(pixel.texel, pixel.index, edit.params.z);
+            let color = source_color_rect(pixel.uv, edit.uv, pixel.index, edit.params.z);
             word = smooth_packed_word(color.rgb, edit.light, pixel.index,
                 tactical_a_at(input.position.xy), input.position.xy, true);
         }

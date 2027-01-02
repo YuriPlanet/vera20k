@@ -1,10 +1,33 @@
 use super::*;
-use super::process::{is_unsupported_probe_lang_error, validate_probe_lang};
+use super::process::{is_unsupported_probe_lang_error, match_is_over, validate_probe_lang};
 use crate::config::EngineSettings;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+#[test]
+fn mod_args_preserve_folders_and_leave_profile_stacks_to_the_engine() {
+    assert_eq!(process::mod_args(None), ["--no-mod"]);
+    assert_eq!(process::mod_args(Some("Winter Ops")), ["--mod", "Winter Ops"]);
+    assert!(process::mod_args(Some(crate::config::PROFILE_MODS)).is_empty());
+}
+
+/// The match's record goes once there is nothing to reconnect to. It stays after a crash or a
+/// lost connection, and for a player who left for now.
+#[test]
+fn a_match_that_is_over_is_not_offered_again() {
+    for result in ["won", "lost", "draw", "quit"] {
+        assert!(match_is_over(result, 0, false), "{result}");
+    }
+    for (result, exit_code, can_return) in [
+        ("failed", 101, false),
+        ("disconnected", 13, false),
+        ("disconnected", 13, true),
+        ("quit", 0, true),
+    ] {
+        assert!(!match_is_over(result, exit_code, can_return), "{result}");
+    }
+}
 
 fn sample_skirmish_req() -> SkirmishLaunchRequest {
     SkirmishLaunchRequest {
@@ -784,4 +807,23 @@ fn launcher_choices_are_scoped_to_the_child() {
     assert_eq!(env["VERA20K_INPUT_DELAY_TICKS"], "2");
     assert_eq!(fs::read(&profile).unwrap(),b"[Options]\nDetailLevel=1\n");
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn direct_launch_uses_persistent_engine_data_dir_and_reads_stderr_tail() {
+    let fake_bin = "/tmp/custom-vera/vera20k";
+    let dir = direct_launch_work_dir(fake_bin);
+    assert_eq!(dir, crate::config::vera_data_dir(Some(fake_bin)));
+    assert!(
+        !dir.to_string_lossy().contains("runs/direct-"),
+        "direct launch must not use a pruned ephemeral runs/direct-* folder"
+    );
+
+    let temp = make_temp_dir("direct-stderr-tail");
+    let stderr_log = temp.join("stderr.log");
+    fs::write(&stderr_log, "\n  line 1  \n\nline 2\nline 3\n").unwrap();
+    assert_eq!(read_text_file_tail(&stderr_log, 2).as_deref(), Some("line 2\nline 3"));
+    fs::write(&stderr_log, "   \n\n").unwrap();
+    assert_eq!(read_text_file_tail(&stderr_log, 5), None);
+    fs::remove_dir_all(temp).unwrap();
 }

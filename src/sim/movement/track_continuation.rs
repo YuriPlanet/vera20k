@@ -210,6 +210,7 @@ fn reaim_drive_infantry_navcom(
         rules,
     );
     let terrain = resolved_terrain;
+    let facts = entity_store.parasite_facts(id, binary_frame);
     if let Some((entity, status)) = entity_store.get_mut_with_status(id) {
         super::navcom::refresh_drive_destination_coord(
             entity,
@@ -217,6 +218,7 @@ fn reaim_drive_infantry_navcom(
             coord,
             terrain,
             binary_frame,
+            facts,
         );
     }
     Ok(())

@@ -97,9 +97,7 @@ pub(crate) fn eligible(entity: &GameEntity, rules: &RuleSet, interner: &StringIn
 }
 
 fn clear_attitude(entities: &mut EntityStore, id: u64) {
-    if let Some(entity) = entities.get_mut(id) {
-        entity.clear_kratos_aircraft_attitude();
-    }
+    entities.clear_kratos_aircraft_attitude(id);
 }
 
 /// Kratos `Status.cpp` `IsDeadOrInvisible(TechnoClass*)`: absent object,
@@ -120,13 +118,7 @@ fn alive(entities: &EntityStore, interner: &StringInterner, rules: &RuleSet, id:
         && interner.object_type(entity.type_ref(), rules).is_some()
 }
 
-fn is_cloaked(entity: &GameEntity) -> bool {
-    entity
-        .cloak()
-        .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
-}
-
-/// `DirNormalized(index, 16)`: integer division `-360 / 16` truncates to -22.
+/// Kratos `DirNormalized(index, 16)`: integer division `-360 / 16` truncates to -22.
 pub(crate) fn dir_normalized_16(index: i32) -> u16 {
     let deg = (-22i32).wrapping_mul(index);
     let r = (deg as f64) * std::f64::consts::PI / 180.0;
@@ -387,7 +379,9 @@ pub(crate) fn on_update(
     let height = current_fly_height(entity, status.on_bridge(), terrain);
     let in_air = is_high_flying(entity, status, terrain, Some((rules, interner)));
     let dead = !alive(entities, interner, rules, id);
-    let cloaked = is_cloaked(entity);
+    let cloaked = entities
+        .cloak(id)
+        .is_some_and(|cloak| matches!(cloak.state(), 1 | 2));
     let Some(fly) = entity
         .locomotor
         .as_ref()
@@ -410,9 +404,7 @@ pub(crate) fn on_update(
     let is_moving = motion_query::is_moving(entity) == Some(true);
 
     let mut att = entities
-        .get(id)
-        .and_then(|entity| entity.kratos_aircraft_attitude())
-        .copied()
+        .kratos_aircraft_attitude(id)
         .unwrap_or(KratosAircraftAttitude::setup(location, type_ref.index()));
     if att.type_ref != type_ref.index() {
         att = KratosAircraftAttitude::setup(location, type_ref.index());
@@ -473,12 +465,10 @@ pub(crate) fn on_update(
         }
     }
 
-    if let Some(entity) = entities.get_mut(id) {
-        if att.is_active() {
-            entity.set_kratos_aircraft_attitude(att);
-        } else {
-            entity.clear_kratos_aircraft_attitude();
-        }
+    if att.is_active() {
+        entities.set_kratos_aircraft_attitude(id, att);
+    } else {
+        entities.clear_kratos_aircraft_attitude(id);
     }
 }
 

@@ -25,10 +25,10 @@ impl Field {
              [SCREEN]\nStrength=400\nCost=900\nSpeed=6\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nPrimary=Gun\n\
              [ARTYTRUCK]\nStrength=200\nCost=800\nSpeed=5\nPrimary=Arty\n\
              [SCHP]\nStrength=300\nCost=1100\nSpeed=12\nConsideredAircraft=yes\nIsSimpleDeployer=yes\nDeployFire=yes\nPrimary=Gun\nSecondary=Arty\n\
-             [TANK]\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
+             [TANK]\nCrusher=yes\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
              [MINER]\nStrength=700\nCost=1400\nSpeed=5\nHarvester=yes\nResourceGatherer=yes\n\
-             [InfantryTypes]\n0=RIFLE\n[RIFLE]\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
+             [InfantryTypes]\n0=RIFLE\n1=JET\n[JET]\nStrength=150\nCost=600\nSpeed=8\nConsideredAircraft=yes\nMovementZone=Fly\nCrushable=yes\nPrimary=Gun\n[RIFLE]\nCrushable=yes\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
              [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
              [REF]\nRefinery=yes\nCost=2000\nStrength=1000\n\
              [FACTORY]\nFactory=UnitType\nCost=2000\nStrength=1000\n\
@@ -155,11 +155,19 @@ impl Field {
     }
 
     fn decide(&self, view: &View, state: &mut ArmyState) -> Orders<'static> {
+        let orders = self.issue_orders(view, state);
+        assert_eq!(state.mode, Mode::Advance);
+        orders
+    }
+
+    fn issue_orders(&self, view: &View, state: &mut ArmyState) -> Orders<'static> {
         let target = &view.seen[0];
         let sites = [(target.id, target.cell, target.type_id)];
         let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
         let units: Vec<_> = view.own.iter().collect();
-        let bands = bands(&self.sim, &self.profiles, &units);
+        let (walkers, fliers): (Vec<_>, Vec<_>) =
+            units.iter().copied().partition(|unit| unit.kind != Kind::Air);
+        let bands = bands(&self.sim, &self.profiles, &walkers);
         advance(
             &self.sim,
             &self.rules,
@@ -171,13 +179,12 @@ impl Field {
             &mut orders,
             &units,
             &bands,
-            &[],
+            &fliers,
             &sites,
             &[],
             None,
             &mut Vec::new(),
         );
-        assert_eq!(state.mode, Mode::Advance);
         orders
     }
 }
@@ -1063,8 +1070,11 @@ fn team_approach_requires_a_route_and_keeps_the_staged_time_when_attacking() {
     // Guard selection can move the rally point. Price each actual route
     // independently on this undefended field.
     let grid = Dangers::new(&view, &memory, &field.profiles, &[]);
-    let tank = field.tank(5);
     for (column, speed) in [(all, 5), (staged, 7)] {
+        let tank = Own {
+            cell: column.rally,
+            ..field.tank(5)
+        };
         let path = army_way(
             &field.sim,
             &field.profiles,
@@ -1106,6 +1116,21 @@ fn occupied_post(f: &mut Field, x: u16) -> (Own, Seen) {
     let mut post = f.enemy(target, "POST", (x, 10), 500);
     post.cargo.push(f.key("RIFLE"));
     (gun, post)
+}
+
+#[test]
+fn a_spy_raider_counts_the_occupant_even_when_the_building_has_no_weapon() {
+    let mut f = Field::new();
+    let (gun, mut post) = occupied_post(&mut f, 21);
+    let mut view = huts_view(1000, vec![gun], vec![]);
+    let us = f.profiles.get(f.key("RIFLE")).unwrap();
+    let sees_fire = |v: &View| specialists::threats(&f.sim, &f.rules, v, &f.profiles, us)
+        .into_iter().any(|(_, _, fixed, _, damage)| fixed && damage > 0);
+    let cargo = std::mem::take(&mut post.cargo);
+    view.seen.push(post);
+    assert!(!sees_fire(&view));
+    view.seen.last_mut().unwrap().cargo = cargo;
+    assert!(sees_fire(&view));
 }
 
 #[test]
@@ -1802,4 +1827,337 @@ fn two_escorts_share_one_formation_move() {
         })
         .collect();
     assert_eq!(units, vec![2, 3]);
+}
+
+#[test]
+fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
+    let mut f = Field::new();
+    let id = f.sim.spawn_object("RIFLE", "Russians", 11, 10, 0, &f.rules).unwrap();
+    let flyer = f.sim.spawn_object("JET", "Russians", 10, 12, 0, &f.rules).unwrap();
+    let tank = f.sim.spawn_object("TANK", "Americans", 10, 10, 0, &f.rules).unwrap();
+    let miner = f.sim.spawn_object("MINER", "Russians", 13, 10, 0, &f.rules).unwrap();
+    let other = f.sim.spawn_object("MINER", "Russians", 21, 10, 0, &f.rules).unwrap();
+    let mut v = huts_view(900, vec![f.tank(tank)], vec![]);
+    v.enemies = vec![f.key("Russians")];
+    v.seen = vec![f.enemy(id, "RIFLE", (11, 10), 100)];
+    let decide = |v: &View, held: bool| {
+        let mut s = ArmyState::default();
+        let mut o = Orders::new(v.owner, 900, 900);
+        if held { o.hold(tank); }
+        intercept::local(&f.sim, &f.rules, v, &f.profiles, &mut s, &mut o, &[&v.own[0]]);
+        s.orders.get(&tank).map(|x| (x.kind, x.target))
+    };
+    assert_eq!(decide(&v, false), Some((MOVE, cell_key((11,10)))));
+    assert_eq!(decide(&v, true), None);
+    v.seen = vec![f.enemy(flyer, "JET", (10, 12), 150)];
+    assert_eq!(decide(&v, false), None, "a flying infantry profile is not a ground victim");
+    v.seen = vec![f.enemy(id, "RIFLE", (11, 10), 100)];
+    v.seen[0].invulnerable = true;
+    assert_eq!(decide(&v, false), None);
+    v.seen[0].invulnerable = false;
+    v.seen.push(f.enemy(1000, "TOWER", (14, 10), 500));
+    assert_eq!(decide(&v, false), None);
+    v.seen = vec![f.enemy(miner, "MINER", (13, 10), 700)];
+    assert_eq!(decide(&v, false), Some((ATTACK, miner)));
+    v.seen[0] = f.enemy(other, "MINER", (21, 10), 700);
+    assert_eq!(decide(&v, false), None);
+    v.own.push(Own { type_id: f.key("REF"), kind: Kind::Building, ..engineer_at(2,(17, 10)) });
+    assert_eq!(decide(&v, false), Some((ATTACK_MOVE, cell_key((21,10)))));
+}
+
+#[test]
+fn local_intercepts_count_every_patrol_and_do_not_chase_into_a_building() {
+    for blocked in [false, true] {
+        let mut f = Field::new();
+        let mut tanks = Vec::new();
+        for y in 9..=12 {
+            let id = f.sim.spawn_object("TANK", "Americans", 10, y, 0, &f.rules).unwrap();
+            tanks.push(Own { cell: (10, y), ..f.tank(id) });
+        }
+        // Model a sighting at a blocked cell without putting the miner
+        // and building on top of one another in the live occupancy grid.
+        let x = if blocked { 22 } else { 21 };
+        let miner = f.sim.spawn_object("MINER", "Russians", x, 10, 0, &f.rules).unwrap();
+        let mut v = huts_view(900, tanks, vec![]);
+        v.owner = f.key("Americans");
+        v.enemies = vec![f.key("Russians")];
+        v.seen = vec![f.enemy(miner, "MINER", (21, 10), 700)];
+        v.own.push(Own {
+            type_id: f.key("REF"),
+            kind: Kind::Building,
+            ..engineer_at(100, (17, 10))
+        });
+        if blocked {
+            // The reported cell now has a friendly building on it.
+            f.sim.spawn_object("SHED", "Americans", 21, 10, 0, &f.rules).unwrap();
+        }
+        let avoid = StructureAvoidance::new(&f.sim, &f.rules, &v, &f.profiles);
+        let mut orders = Orders::new(v.owner, 900, 900).with_structure_avoidance(avoid);
+        assert_eq!(orders.blocks_ground_cell((21, 10), false), blocked);
+        let spare: Vec<_> = v.own[..4].iter().collect();
+        let mut state = ArmyState::default();
+        let sent = intercept::local(
+            &f.sim, &f.rules, &v, &f.profiles, &mut state, &mut orders, &spare,
+        );
+        let issued = orders.groups().iter().flatten().count();
+        assert_eq!(issued, if blocked { 0 } else { 2 });
+        assert_eq!(sent.len(), issued);
+        assert!(sent.iter().all(|unit| orders.held(unit.id)));
+    }
+}
+
+#[test]
+fn a_wave_can_walk_away_from_the_objective_to_reach_a_ramp_but_cannot_wait_forever() {
+    let field = Field::new();
+    let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (48, 10), 600)]);
+    let bend = (10, 42);
+    state.route = vec![bend, (48, 42)];
+    state.via = Some(bend);
+    state.step = bend;
+    state.progress_distance = i32::MAX;
+    field.decide(&view, &mut state);
+    assert_eq!(state.via, Some(bend));
+    let initial = state.progress_distance;
+    // The waypoint was assigned, but the tanks are still on their way.
+    for tank in &mut view.own {
+        tank.cell = (10, 22);
+    }
+    view.frame += STALL_FRAMES + 30;
+    field.decide(&view, &mut state);
+    assert_eq!(state.progress_frame, view.frame);
+    assert!(state.progress_distance < initial);
+    assert_eq!(state.via, Some(bend));
+
+    // A stationary column gets no credit for the passing of a step deadline.
+    view.frame += STALL_FRAMES;
+    field.decide(&view, &mut state);
+    view.frame += 30;
+    field.issue_orders(&view, &mut state);
+    assert_eq!(state.mode, Mode::Retreat);
+    assert_eq!(state.retreat_frame, view.frame);
+    assert!(state.wave.is_empty());
+    assert!(
+        state.avoid.iter().any(|&(id, until)| id == 700 && until > view.frame)
+    );
+}
+
+#[test]
+fn stragglers_do_not_keep_the_rest_of_a_wave_at_a_turn() {
+    let field = Field::new();
+    let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (48, 10), 600)]);
+    let bend = (10, 42);
+    state.route = vec![bend, (48, 42)];
+    state.via = Some(bend);
+    state.step = bend;
+    // Four of six tanks are there. The other two, far behind, pull the
+    // column's middle out of reach of the turn.
+    for (i, tank) in view.own.iter_mut().enumerate() {
+        tank.cell = if i < 4 { bend } else { (10, 12) };
+    }
+    field.decide(&view, &mut state);
+    assert_eq!(state.route, [(48, 42)]);
+    assert_eq!(state.via, Some((48, 42)));
+}
+
+/// A field with a cliff down its middle: high ground to the left, and one
+/// ramp, near the top.
+fn cliff_field() -> Field {
+    use crate::map::resolved_terrain::{test_clear_cell, test_grid};
+    use crate::sim::pathfinding::PathGrid;
+    use crate::sim::pathfinding::zone::ZoneGrid;
+
+    let mut field = Field::new();
+    let terrain = test_grid(83, 64, |x, y| {
+        let mut cell = test_clear_cell(x, y);
+        cell.level = if x < 40 {
+            4
+        } else if (8..=11).contains(&y) {
+            3u16.saturating_sub(x - 40) as u8
+        } else {
+            0
+        };
+        cell
+    });
+    let paths = PathGrid::from_resolved_terrain(&terrain);
+    let zones = ZoneGrid::build_with_terrain(&paths, &terrain, &[], 83, 64);
+    *field.sim.path_grid_mut_for_test() = Some(paths.into());
+    *field.sim.zone_grid_mut_for_test() = Some(zones.into());
+    *field.sim.resolved_terrain_mut_for_test() = Some(terrain);
+    field
+}
+
+fn climbs_the_ramp(turns: &[(u16, u16)]) -> bool {
+    turns.iter().any(|&(_, y)| (8..=11).contains(&y))
+}
+
+#[test]
+fn a_way_starts_where_most_of_the_units_stand_and_not_on_the_cliff_between_them() {
+    let field = cliff_field();
+    // Four tanks are under the cliff. Two on top pull the middle up there.
+    let tanks: Vec<_> = (1..=6)
+        .map(|id| Own {
+            cell: if id <= 4 { (43, 50 + id as u16) } else { (20, 52) },
+            ..field.tank(id)
+        })
+        .collect();
+    let group: Vec<_> = tanks.iter().collect();
+    let center = centroid(&group).unwrap();
+    assert!(center.0 < 40);
+    assert_eq!(way_start(&field.sim, &group, center), (43, 52));
+    let view = huts_view(1000, tanks.clone(), Vec::new());
+    let dangers = Dangers::new(&view, &Memory::default(), &field.profiles, &[]);
+    let way = army_way(&field.sim, &field.profiles, &dangers, &group, center, (10, 52)).unwrap();
+    assert!(climbs_the_ramp(&way.turns), "{way:?}");
+}
+
+#[test]
+fn a_search_for_the_enemy_takes_the_ramp_and_keeps_its_way() {
+    let field = cliff_field();
+    let tank = field.enemy(701, "TANK", (20, 52), 300);
+    let (mut view, mut state) = field.wave(vec![tank, field.enemy(700, "PLANT", (10, 30), 600)]);
+    for own in &mut view.own {
+        own.cell = (46, 52);
+    }
+    // The only building known was given up on.
+    state.avoid = vec![(700, 90_000)];
+    state.target = None;
+    state.target_cell = (70, 20);
+    let memory = field.memory(&view.seen);
+    let dangers = Dangers::new(&view, &memory, &field.profiles, &[]);
+    let plant = &view.seen[1];
+    let sites = [(plant.id, plant.cell, plant.type_id)];
+    let mut first = None;
+    for frame in [1000, 1030] {
+        view.frame = frame;
+        let units: Vec<_> = view.own.iter().collect();
+        let mut orders = Orders::new(view.owner, u64::from(frame), frame);
+        advance(
+            &field.sim,
+            &field.rules,
+            &view,
+            &memory,
+            &field.profiles,
+            &field.tuning,
+            &mut state,
+            &mut orders,
+            &units,
+            &bands(&field.sim, &field.profiles, &units),
+            &[],
+            &sites,
+            &[],
+            Some(&dangers),
+            &mut Vec::new(),
+        );
+        assert_eq!(state.mode, Mode::Advance);
+        assert_eq!((state.target, state.target_cell), (None, (20, 52)));
+        assert!(climbs_the_ramp(&state.route), "{:?}", state.route);
+        assert_eq!(state.via, state.route.first().copied());
+        // The march counts as long as it is, not as the cliff is near.
+        assert!(state.progress_distance > 60, "{}", state.progress_distance);
+        assert_eq!(*first.get_or_insert(state.route.clone()), state.route);
+    }
+}
+
+#[test]
+fn a_split_column_takes_its_turn_even_when_the_detour_leads_away_from_the_target() {
+    let field = cliff_field();
+    let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (12, 10), 600)]);
+    let turn = (58, 42);
+    let next = (46, 10);
+    state.route = vec![turn, next];
+    state.via = Some(turn);
+    state.step = turn;
+    state.progress_distance = i32::MAX;
+    // Neither half is anywhere near the middle. The group at the turn is
+    // farther from the objective, but it has reached the path around the cliff.
+    for (i, unit) in view.own.iter_mut().enumerate() {
+        unit.cell = if i < 3 { turn } else { (6, 42) };
+    }
+    field.decide(&view, &mut state);
+    assert_eq!(state.via, Some(next));
+    assert_eq!(state.route, [next]);
+
+    // An unmoving group must still time out after the turn.
+    view.frame += STALL_FRAMES + 30;
+    field.issue_orders(&view, &mut state);
+    assert_eq!(state.mode, Mode::Retreat);
+}
+
+#[test]
+fn a_marching_front_can_gain_ground_while_the_middle_stays_put() {
+    let field = Field::new();
+    let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (48, 10), 600)]);
+    state.route = vec![(10, 50), (48, 50)];
+    state.via = Some(state.route[0]);
+    state.step = state.route[0];
+    state.progress_distance = i32::MAX;
+    for (i, unit) in view.own.iter_mut().enumerate() {
+        unit.cell = (10, if i < 3 { 26 } else { 16 });
+    }
+    field.decide(&view, &mut state);
+    let initial = state.progress_distance;
+    // A fresh rear rank replaces the first. The middle stays at (10, 21).
+    for (i, unit) in view.own.iter_mut().enumerate() {
+        unit.cell = (10, if i < 3 { 34 } else { 8 });
+    }
+    view.frame += STALL_FRAMES + 30;
+    field.decide(&view, &mut state);
+    assert_eq!(state.progress_distance, initial - 8);
+    assert_eq!(state.progress_frame, view.frame);
+    assert_eq!(state.via, Some((10, 50)));
+
+    view.frame += STALL_FRAMES + 30;
+    field.issue_orders(&view, &mut state);
+    assert_eq!(state.mode, Mode::Retreat);
+}
+
+#[test]
+fn scouts_and_aircraft_cannot_claim_progress_for_a_ground_column() {
+    let field = Field::new();
+    let mut units: Vec<_> = (1..=16).map(|id| field.tank(id)).collect();
+    let center = (10, 10);
+    let turn = (10, 50);
+    let remaining = |units: &[Own]| {
+        let group: Vec<_> = units.iter().collect();
+        march_remaining(&group, center, (50, 50), &[turn])
+    };
+    for unit in &mut units {
+        unit.cell = center;
+    }
+    let initial = remaining(&units);
+    for unit in &mut units[..3] {
+        unit.cell = turn;
+    }
+    // Three of sixteen is short of a quarter. A flier does not make four.
+    units[3].cell = (10, 30);
+    units[3].airborne = true;
+    assert_eq!(remaining(&units), initial);
+    units[3].airborne = false;
+    assert_eq!(remaining(&units), initial - 20);
+    assert_eq!(remaining(&units[..2]), initial);
+}
+
+#[test]
+fn fliers_at_the_turn_cannot_lead_tanks_across_a_cliff() {
+    let field = cliff_field();
+    let turn = (58, 42);
+    let next = (46, 10);
+    for all_air in [false, true] {
+        let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (12, 10), 600)]);
+        state.route = vec![turn, next];
+        state.via = Some(turn);
+        state.step = turn;
+        state.progress_distance = i32::MAX;
+        for (i, unit) in view.own.iter_mut().enumerate() {
+            unit.cell = if i < 3 { turn } else { (6, 42) };
+            if i < 3 || all_air {
+                unit.type_id = field.key("JET");
+                unit.kind = Kind::Air;
+                unit.airborne = true;
+            }
+        }
+        field.decide(&view, &mut state);
+        assert_eq!(state.wave.len(), 6);
+        assert_eq!(state.via, Some(if all_air { next } else { turn }));
+    }
 }

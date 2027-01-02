@@ -233,7 +233,11 @@ pub fn pack_launch_session_without_start_validation(
     options.game_speed = state.game_speed;
     options.short_game = state.short_game;
     options.super_weapons = state.super_weapons;
-    options.build_off_ally = state.build_off_ally;
+    options.build_off_ally =
+        state.build_off_ally && !selected_mode.client_teams.disable_build_off_ally;
+    if selected_mode.client_teams.disable_ingame_allying {
+        options.ally_change_allowed = false;
+    }
     options.crates = state.crates;
     options.mcv_redeploy = state.mcv_redeploy;
     // Then SkirmishDialog's Start/Back packing (`0x006AD88F..0x006AD8A4`)

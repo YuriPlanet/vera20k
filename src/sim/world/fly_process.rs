@@ -520,7 +520,7 @@ fn fly_update_flight_motion(
         .as_ref()
         .and_then(|locomotor| locomotor.fly_runtime())
         .is_some_and(crate::sim::movement::fly_height::FlyRuntime::is_moving_now);
-    if cell != entity.air_tracker_cell() && moving_now {
+    if cell != substrate.entities.air_tracker_cell(id) && moving_now {
         crate::sim::world::Simulation::aircraft_tracker_update_cell(session, substrate, id, cell);
     }
     let (entity, mission) = substrate.entities.get_mut_with_mission(id).unwrap();
@@ -599,6 +599,32 @@ fn fly_update_flight_motion(
     false
 }
 
+/// The leptons a Fly pays this frame (`0x004CDA70`): the type's speed at
+/// CurrentSpeed. Phobos `FlyLocomotionClass_MovementAI_SpeedModifiers` (hook
+/// `0x4CDA78`) also applies what a ground unit's speed gets
+/// ([`crate::sim::movement::phobos_speed_factor`]). A bomb released in level
+/// flight leaves at the same speed (hook `0x415F5C`).
+pub(crate) fn paid_fly_speed(
+    houses: &Houses,
+    entity: &crate::sim::game_entity::GameEntity,
+    object: Option<&crate::rules::object_type::ObjectType>,
+    rules: &RuleSet,
+) -> i32 {
+    let type_speed = object.map_or(0, |object| {
+        crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed)
+    });
+    let fraction = entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.fly_runtime())
+        .map_or(NativeF64Bits::POSITIVE_ZERO, |state| state.current_speed());
+    if !rules.phobos() {
+        return air_movement::current_fly_speed(type_speed, fraction);
+    }
+    let factor = crate::sim::movement::phobos_speed_factor(houses, entity, object, rules);
+    (f64::from(type_speed) * f64::from_bits(fraction.bits()) * factor) as i32
+}
+
 /// UpdateFlightMotion past its Is_Moving gate (`0x004CDA16..0x004CE4A2`),
 /// between the owner's Mark(UP) (`0x004CDA36`) and Mark(DOWN)
 /// (`0x004CE49C`):
@@ -664,16 +690,7 @@ fn fly_flight_step(
     let dropship = object.is_some_and(|object| object.is_dropship);
     let location =
         ground_pose::object_location(entity, status.on_bridge(), map.resolved_terrain.as_ref());
-    let speed = air_movement::current_fly_speed(
-        object.map_or(0, |object| {
-            crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed)
-        }),
-        entity
-            .locomotor
-            .as_ref()
-            .and_then(|locomotor| locomotor.fly_runtime())
-            .map_or(NativeF64Bits::POSITIVE_ZERO, |state| state.current_speed()),
-    );
+    let speed = paid_fly_speed(houses, entity, object, rules);
     // VERA: a Wasm module `SpeedMultiplier` scales the paid speed
     // (`ext_modules::modifiers`); none leaves the native value.
     let speed = entity.module_scaled_speed(speed);
@@ -1042,6 +1059,22 @@ fn fly_landing_trigger(
             || entity.ammo().map_or(-1, |ammo| ammo.current()) == 0)
 }
 
+/// Phobos `FlyLocomotionClass_FlightUpdate_FixFlightLevel` (hook `0x4CF3F9`):
+/// whether the Fly is in its destination's cell and that cell has a bridge.
+/// The vertical step measures height from the deck there, so a level measured
+/// from the ground keeps the aircraft one bridge height too high.
+fn over_bridge_destination(
+    location: DriveCoord,
+    destination: DriveCoord,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> bool {
+    coord_cell(location) == coord_cell(destination)
+        && crate::sim::cell_rect::get_cellclass_fallback_leptons(terrain, location.x, location.y)
+            .bridge_flags_0x1180()
+            & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
+            != 0
+}
+
 /// `FlyLocomotionClass::Horizontal_Step @ 0x004CEFB0` toward `coord` (the
 /// destination, from Process): the heading, the Secondary facing, the
 /// height target and the arrival. Answers the distance it measured.
@@ -1373,7 +1406,15 @@ fn fly_horizontal_step(
             None,
         )
         .unwrap_or(0);
-        destination.z.wrapping_sub(ground)
+        let height = destination.z.wrapping_sub(ground);
+        if rules.phobos()
+            && height >= crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
+            && over_bridge_destination(owner, destination, map.resolved_terrain.as_ref())
+        {
+            height - crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
+        } else {
+            height
+        }
     } else if object.is_some_and(|object| object.is_dropship && distance < object.slowdown_distance)
     {
         // `0x004CF432..0x004CF4B6`: f32(FL / 3) * (1 - q) + FL * q with

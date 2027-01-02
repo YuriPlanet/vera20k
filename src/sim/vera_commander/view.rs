@@ -247,8 +247,11 @@ impl FrameWorldIndex {
                     });
             let hut = profile.bridge_hut
                 && crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(sim, cell);
-            let check =
-                crate::sim::commander_bridge::needs_identification(entity, profile.invisible);
+            let check = crate::sim::commander_bridge::needs_identification(
+                entity,
+                entities.cloak(entity.stable_id()),
+                profile.invisible,
+            );
             let seen = Seen {
                 id: entity.stable_id(),
                 owner: ent_owner,
@@ -268,7 +271,7 @@ impl FrameWorldIndex {
                     Vec::new()
                 },
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    object.invulnerability().as_ref(),
                     frame,
                 ),
             };
@@ -589,16 +592,21 @@ impl View {
                 on_bridge: status.on_bridge(),
                 passengers: entity.passenger_role().passenger_count(),
                 cargo,
-                docked: !profile.flies
-                    && (entity.seldom.tether.partner().is_some()
-                        || entity
-                            .seldom
-                            .radio_contacts
-                            .slot(0)
+                // A flying vehicle can still be attached to the war
+                // factory. Keep ordinary aircraft at their pads eligible.
+                docked: if profile.flies {
+                    entity.seldom.tether.partner()
+                        .or_else(|| entity.seldom.radio_contacts.slot(0))
+                        .and_then(|id| entities.get(id))
+                        .filter(|b| b.owner() == owner && b.category().is_structure())
+                        .and_then(|b| profiles.get(b.type_ref()))
+                        .is_some_and(|b| super::supply::producer_matches(b, entity.category()))
+                } else {
+                    entity.seldom.tether.partner().is_some()
+                        || entity.seldom.radio_contacts.slot(0)
                             .and_then(|contact| entities.get(contact))
-                            .is_some_and(|contact| {
-                                contact.category().is_structure()
-                            })),
+                            .is_some_and(|contact| contact.category().is_structure())
+                },
                 deployed: entity.infantry_deploy_doing()
                     || entity
                         .mission_leaf
@@ -617,7 +625,7 @@ impl View {
                     .and_then(|d| d.house())
                     .is_some_and(|house| house != owner && !relations.allied(house)),
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    object.invulnerability().as_ref(),
                     binary_frame,
                 ),
             });
@@ -662,7 +670,14 @@ impl View {
             if let Some(slot) = row.check {
                 let entity = entities.live_slot(slot as usize)?.entity()?;
                 if !crate::sim::commander_bridge::identified_by(
-                    interner, session, fog, alliances, entity, rules, owner,
+                    interner,
+                    session,
+                    fog,
+                    alliances,
+                    entity,
+                    entities.cloak(entity.stable_id()),
+                    rules,
+                    owner,
                 ) {
                     continue;
                 }

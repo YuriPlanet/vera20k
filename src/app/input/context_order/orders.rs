@@ -237,6 +237,15 @@ pub(super) fn attack_branch_orders(
             consumed_attack_action = true;
             continue;
         }
+        if action == AttackAction::Attack
+            && let TargetKind::Cell(x, y) = attack_target
+            && sim.sees_ice_charge((x, y))
+            && sim.ivan_ice_target(id, (x, y), rules)
+        {
+            attack_receivers.insert(id);
+            consumed_attack_action = true;
+            continue;
+        }
         if action == AttackAction::None && matches!(attack_target, TargetKind::Cell(..)) {
             // Rejection of the attack rung still reaches Techno's Cell
             // movement tail700AB7..700C08. Leave this receiver to the
@@ -552,6 +561,11 @@ fn emit_resolved_order_voice(
             target_ry,
             ..
         } => Some(TargetKind::Cell(*target_rx, *target_ry)),
+        Command::MegaMission {
+            mission: crate::sim::mission::MissionType::Eaten,
+            destination: Some(destination),
+            ..
+        } => Some(*destination),
         _ => None,
     };
     emit_entity_order_voice(
@@ -597,6 +611,7 @@ fn emit_entity_order_voice(
                     &mut runtime.simulation,
                     &runtime.resources.rules,
                     speaker_id,
+                    target,
                     input.selection_voice_enabled(),
                 )
         {

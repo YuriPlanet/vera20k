@@ -6,7 +6,8 @@
 //!
 //! Parts: `records` (native record encode/decode), `wall_sale` (selling a wall
 //! at a cell), `selection` (rally points and selection), `admission` (ownership
-//! checks and command subjects).
+//! checks and command subjects), `stand_orders` (the companions a key also
+//! orders), `stop` (Phobos's Stop).
 //!
 //! Dependency rules: same as sim/ (depends on rules/, map/; never render/ui/audio/net).
 
@@ -127,6 +128,8 @@ pub(crate) use wall_sale::begin_wall_sale;
 mod admission;
 mod records;
 mod selection;
+mod stand_orders;
+mod stop;
 mod wall_sale;
 
 /// Decoded sender, grant, and planning metadata carried from
@@ -194,7 +197,7 @@ pub(crate) fn take_wall_sell_zone_repair_test_trace() -> Vec<WallSellZoneRepairT
 
 #[cfg(any(test, feature = "test-support"))]
 fn trace_wall_sell_zone_repair_step(
-    zone_grid: &crate::sim::pathfinding::zone_map::ZoneGrid,
+    zone_grid: &crate::sim::pathfinding::zone::ZoneGrid,
     tail_grid: &PathGrid,
     sold_cell: (u16, u16),
     repair_cell: (u16, u16),
@@ -301,7 +304,10 @@ impl Simulation {
             && self
                 .interner
                 .key_id(owner.into())
-                .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
+                .is_some_and(|owner| {
+                    super::owner_is_human(&self.session, &self.houses, owner)
+                        && self.houses.get(&owner).is_some_and(|house| !house.bot_seat())
+                })
     }
 
     fn cameo_at_factory<'k>(
@@ -563,6 +569,8 @@ impl Simulation {
             | Command::ExitMatch
             | Command::MoveFlash { .. }
             | Command::Ally { .. }
+            | Command::HandOver { .. }
+            | Command::Presence { .. }
             | Command::RemovePlayer { .. } => self.apply_session_and_diplomacy_command(
                 ctx,
                 cmd,
@@ -1218,11 +1226,16 @@ impl Simulation {
                 // ground drawn behind a cliff) ends the event here, before any
                 // write, as DEPLOY's arm does. A harvesting miner there keeps
                 // its mission and NavCom.
-                if crate::sim::movement::ground_pose::event_hidden_flat_cell(
+                let phobos_stop = rules.phobos_stop();
+                if phobos_stop {
+                    self.phobos_stop_deploy_fire(*entity_id, rules);
+                }
+                let hidden = crate::sim::movement::ground_pose::event_hidden_flat_cell(
                     &self.substrate.entities,
                     self.map.resolved_terrain.as_ref(),
                     *entity_id,
-                ) {
+                );
+                if hidden && !phobos_stop {
                     *skip_postlude = true;
                     return Ok(());
                 }
@@ -1257,7 +1270,7 @@ impl Simulation {
                 // Fix Original Gameplay Bugs: an aircraft on its pad keeps it,
                 // or another lands on top of it (Phobos 0x4C75DA). One still
                 // coming down loses it anyway to the Fly Stop below and lands
-                // as natively.
+                // as natively, unless Phobos plays (`phobos_stop`).
                 let keeps_pad = rules.stop_keeps_aircraft_pad()
                     && self
                         .substrate
@@ -1291,11 +1304,15 @@ impl Simulation {
                 // TarCom skips the Stop (`0x004D9672`). Building455D50 clears
                 // an eligible rally ArchiveTarget without touching Foot NavCom;
                 // its native matrix is factory_destination.json.
-                self.assign_null_destination(*entity_id, rules);
-                self.apply_call_follow_ups(rules, frame_effects);
-                // Event Stop4C75F8 invokes virtual+3C8 AFTER its null
-                // destination4C75ED, including the Infantry class effects.
-                let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
+                if phobos_stop {
+                    self.phobos_stop(*entity_id, hidden, rules, frame_effects);
+                } else {
+                    self.assign_null_destination(*entity_id, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    // Event Stop4C75F8 invokes virtual+3C8 AFTER its null
+                    // destination4C75ED, including the Infantry class effects.
+                    let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
+                }
                 // NPatch (NPExt item 74, #2962): Stop must drop what this
                 // techno holds aloft, not only its radio and destination.
                 if rules.releases_lift_without_beam()
@@ -1322,7 +1339,7 @@ impl Simulation {
                     .get(*entity_id)
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.balloon_hover);
-                if balloon {
+                if balloon && !phobos_stop {
                     self.assign_null_destination(*entity_id, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
@@ -1778,8 +1795,7 @@ impl Simulation {
                     .entities
                     .get_with_status(*entity_id)
                     .and_then(|(entity, status)| {
-                        (entity.category().is_structure())
-                            .then_some(status.is_object_alive())
+                        (entity.category().is_structure()).then_some(status.is_object_alive())
                     })
                 else {
                     return Err(CommandRefusal::Other);
@@ -2203,7 +2219,8 @@ impl Simulation {
                 self.receive_ext_module_message(owner, *source, data)
             }
             // The picks of a player still choosing in the loadout phase: the
-            // draft so far (0x39), and the ones they continue with (0x38).
+            // draft so far (0x39), and the ones they continue with (0x38). A
+            // draft that changes nothing says only that they still choose.
             Command::DropshipLoadout { picks, base } | Command::DropshipDraft { picks, base } => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);
@@ -2216,11 +2233,13 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 let continues = matches!(cmd, Command::DropshipLoadout { .. });
+                if !continues && picks == base {
+                    self.session.dropship_loadouts_mut().still_choosing(owner);
+                    return Ok(());
+                }
                 self.change_dropship_slots(owner, base, picks, rules);
                 if let Some(sender) = executing_sender(&self.session, &self.houses, sender, owner) {
-                    self.session
-                        .dropship_loadouts_mut()
-                        .hear(sender, continues);
+                    self.session.dropship_loadouts_mut().hear(sender, continues);
                 }
                 if continues {
                     let slots = self.dropship_picks(owner).slot_picks();
@@ -2276,6 +2295,18 @@ impl Simulation {
                 }
                 if house_left && other_undefeated_humans(&self.houses, owner) == 0 {
                     flag_house_to_die(&mut self.houses, self.session.binary_frame(), owner);
+                }
+                // VERA's Computer Takeover: with a teammate still playing, the
+                // computer plays the leaver's base on. Any other base goes, as
+                // the DESTRUCT before an EXIT has it: Leave sends none here.
+                if house_left && self.session.computer_takeover() {
+                    if !self.computer_takes_over_from_leaver(owner, rules, frame_effects)
+                        && self.houses[&owner].is_player_seat()
+                        && !self.session.is_observer_house(owner)
+                    {
+                        flag_house_to_die(&mut self.houses, self.session.binary_frame(), owner);
+                    }
+                    self.end_abandoned_stand_ins();
                 }
                 // A Simulation without a current House (diagnostic and replay
                 // drivers) has no remote senders. A shared House's senders
@@ -2407,6 +2438,44 @@ impl Simulation {
                 }
                 Ok(())
             }
+            Command::HandOver {
+                house_index,
+                controller,
+            } => {
+                let (Some(sender), Some(house)) = (
+                    self.interner.key_id(command_owner),
+                    usize::try_from(*house_index)
+                        .ok()
+                        .and_then(|index| self.houses.order().get(index).copied()),
+                ) else {
+                    return Err(CommandRefusal::Other);
+                };
+                CommandRefusal::Other.unless(self.hand_house_over(
+                    sender,
+                    house,
+                    *controller,
+                    rules,
+                    frame_effects,
+                ))
+            }
+            // VERA: a player's game says that they are here, or leave for now.
+            Command::Presence { here, reached } => {
+                let Some(owner) = self.interner.key_id(command_owner) else {
+                    return Err(CommandRefusal::Other);
+                };
+                let Some(player) = executing_sender(&self.session, &self.houses, sender, owner)
+                else {
+                    return Err(CommandRefusal::Other);
+                };
+                CommandRefusal::Other.unless(self.hear_player(
+                    owner,
+                    player,
+                    *here,
+                    *reached,
+                    rules,
+                    frame_effects,
+                ))
+            }
             Command::RemovePlayer { source } => {
                 // EventClass::Execute 0x004C7B73: IsHumanControlled
                 // (0x0050B730, House+0x1EC outside mode 0), then
@@ -2420,18 +2489,29 @@ impl Simulation {
                 let Some(owner) = command_sender_owner(&self.session, &self.houses, source) else {
                     return Err(CommandRefusal::Other);
                 };
+                // VERA: a player who was away too long still has a place here.
                 if !self.session.wol_tournament_game()
                     && !self
                         .houses
                         .get(&owner)
-                        .is_some_and(|house| house.is_human())
+                        .is_some_and(|house| house.is_human() || house.player_may_return())
                 {
                     return Err(CommandRefusal::Other);
                 }
                 // VERA shared control: a House another player still controls
-                // survives losing one of them.
+                // survives losing one of them. VERA's Computer Takeover: so
+                // does one whose teammate still plays, with the computer.
                 if !house_keeps_other_sender(&self.session, &self.houses, owner, source) {
-                    flag_house_to_die(&mut self.houses, self.session.binary_frame(), owner);
+                    if self.session.computer_takeover() {
+                        self.houses
+                            .get_mut(&owner)
+                            .expect("sender's House")
+                            .mark_left_game();
+                    }
+                    if !self.computer_takes_over_from_leaver(owner, rules, frame_effects) {
+                        flag_house_to_die(&mut self.houses, self.session.binary_frame(), owner);
+                    }
+                    self.end_abandoned_stand_ins();
                 }
                 // REMOVEPLAYER is synchronized source loss, distinct from
                 // DESTRUCT/defeat: a connected WOL observer remains a publisher.
@@ -2484,7 +2564,7 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Other);
                 }
-                CommandRefusal::Other.unless(production::toggle_repair(
+                let toggled = production::toggle_repair(
                     &mut self.substrate,
                     &self.interner,
                     &self.session,
@@ -2493,7 +2573,13 @@ impl Simulation {
                     rules,
                     *entity_id,
                     production::RepairControl::Toggle,
-                ))
+                    production::RepairToggleSource::Command,
+                );
+                // Unify with every automatic/engineer/capture/selling switch:
+                // the low-level writer records only real 0<->1 transitions;
+                // drain them here into the exact `RepairToggled` event.
+                self.drain_repair_toggles(rules, frame_effects);
+                CommandRefusal::Other.unless(toggled)
             }
             Command::UnloadPassengers { transport_id } => {
                 if !command_entity_allowed(
@@ -2656,11 +2742,15 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 // Validate attacker has C4=yes or rank-granted C4 ability.
-                let c4_ok = self.substrate.entities.get_if_object_alive(*attacker_id).and_then(|e| {
-                    let obj = self.object_type(e.type_ref(), rules)?;
-                    crate::sim::combat::veterancy::holds_c4(e.veterancy.rank_kind(), obj)
-                        .then_some(())
-                });
+                let c4_ok = self
+                    .substrate
+                    .entities
+                    .get_if_object_alive(*attacker_id)
+                    .and_then(|e| {
+                        let obj = self.object_type(e.type_ref(), rules)?;
+                        crate::sim::combat::veterancy::holds_c4(e.veterancy.rank_kind(), obj)
+                            .then_some(())
+                    });
                 if c4_ok.is_none() {
                     return Err(CommandRefusal::Other);
                 }
@@ -2684,7 +2774,7 @@ impl Simulation {
                             return None;
                         }
                         if crate::sim::superweapon::invulnerability::is_invulnerable(
-                            b.invulnerability(),
+                            self.substrate.entities.invulnerability(*target_building_id).as_ref(),
                             self.session.binary_frame(),
                         ) {
                             return None;
@@ -2851,7 +2941,7 @@ impl Simulation {
         if let Some(actor) = ordinary_actor
             && let Some(batch) = self.path_batch.as_mut()
         {
-            batch.cancel_arrival(actor);
+            let last = batch.cancel_arrival(actor);
             batch.cancel_pace(actor);
             if let Some(order) = together
                 && !ctx.house_order
@@ -2884,6 +2974,7 @@ impl Simulation {
                 batch.prepare_move(
                     &self.substrate.entities,
                     unit,
+                    last,
                     self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     &self.interner,
@@ -3586,7 +3677,11 @@ impl Simulation {
         // itself and skips the SetTarget(NULL)/open-topped tail below. Every
         // other Unit MegaMission that reaches this common path clears the
         // latch before the setters; AreaGuard returned above.
-        let unit = self.substrate.entities.category_of(entity_id).is_some_and(|c| c.is_unit());
+        let unit = self
+            .substrate
+            .entities
+            .category_of(entity_id)
+            .is_some_and(|c| c.is_unit());
         let keep_target = mission == MissionType::Move
             && target.is_none()
             && unit
@@ -3596,6 +3691,8 @@ impl Simulation {
                 &self.interner,
                 &self.terrain_objects,
                 &self.house_alliances,
+                &self.houses,
+                &self.bombs,
                 self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),

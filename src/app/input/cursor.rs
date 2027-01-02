@@ -865,8 +865,14 @@ impl<'a> ActionQuery<'a> {
                 force_fire_feedback(sim, id, &target, selected.len(), self.rules, self.overlays)
                     .map(|feedback| (id, feedback))
             }) {
-                return feedback
-                    .map(|kind| self.foot_cell_shroud_feedback(id, cell).unwrap_or(kind));
+                return feedback.map(|kind| {
+                    let ivan = self
+                        .rules
+                        .is_some_and(|rules| sim.ivan_ice_target(id, cell, rules));
+                    self.foot_cell_shroud_feedback(id, cell).unwrap_or_else(|| {
+                        ivan_attack_feedback(kind, ivan, || sim.sees_ice_charge(cell))
+                    })
+                });
             }
         }
         if let Some((id, feedback)) = best_id.and_then(|id| {
@@ -2406,9 +2412,8 @@ fn cursor_animation_now_ms() -> u64 {
 /// it. UpdateMouseScrolling writes the action cursor and the edge arrow only
 /// inside its `capture == 0` else-arm: with the capture held, a right-drag pan
 /// owns the cursor for as long as it owns the camera, and any other gesture
-/// keeps the band's arrow or the last cursor. The active edge band is the
-/// outermost pixel of the whole window, sidebar included. `None` leaves the
-/// cursor to the later checks.
+/// keeps the band's arrow or the last cursor. The edge band follows the
+/// whole window, sidebar included. `None` leaves the cursor to later checks.
 fn scroll_or_arrow_cursor(
     over_arrow_controls: bool,
     pan: Option<Option<ScrollDir>>,
@@ -2440,7 +2445,11 @@ fn scroll_or_arrow_cursor(
 /// mouse is on the command bar, whatever button is held: from the bar's
 /// origin (`0xB0FC58`), the tactical view wide and 0x1E of its 32 rows high
 /// (`0x006D06BD`).
-fn command_bar_arrow_hit(frame: crate::ui::sidebar::SidebarFrame, x: f32, y: f32) -> bool {
+pub(super) fn command_bar_arrow_hit(
+    frame: crate::ui::sidebar::SidebarFrame,
+    x: f32,
+    y: f32,
+) -> bool {
     let (left, top, width, _) = frame.strip();
     crate::ui::sidebar::Rect {
         x: left as f32,

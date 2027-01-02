@@ -571,10 +571,7 @@ pub fn is_operational_for_output(
 /// signed-health/live-Strength ratio times its output.
 fn health_scaled_output(power: i32, health: Health, strength: i32) -> i32 {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
-    X87::ftol_i32_low_masked(X87::mul(
-        health.ratio(strength),
-        X87::load_i32(power),
-    ))
+    X87::ftol_i32_low_masked(X87::mul(health.ratio(strength), X87::load_i32(power)))
 }
 
 /// Phobos `ApplyPowerEnhancers`' shared selection: every active same-owner
@@ -686,12 +683,7 @@ pub fn active_power_plant_enhancers<'a>(
 /// clamps at zero. Phobos is built with `/arch:SSE2` (`Phobos.props`), so its
 /// 1.0 product rounds to nearest where the stock product kept here chops; see
 /// the residuals in `docs/en/phobos-power-plant-enhancer.md`.
-fn scaled_power_plant_output(
-    power: i32,
-    damage_factor: f64,
-    health: Health,
-    strength: i32,
-) -> i32 {
+fn scaled_power_plant_output(power: i32, damage_factor: f64, health: Health, strength: i32) -> i32 {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
     if damage_factor == 1.0 {
         health_scaled_output(power, health, strength)
@@ -1445,7 +1437,9 @@ mod tests {
         store.health_mut_for_test(id).unwrap().set_for_test(hp);
         let status = store.status_mut_for_test(id).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
     }
 
     fn make_building(id: u64, type_ref: &str, owner: &str, hp: i32) -> (GameEntity, i32) {

@@ -67,6 +67,8 @@ pub(super) struct WorldInstances {
     /// For each smudge, how many walk-ordered terrain tiles draw before it
     /// (`render::smudge::VisibleSmudges::cuts`).
     pub smudge_cuts: Vec<u32>,
+    /// Per smudge, the overlay atlas page (`0` = primary 1x/2x, `1` = compact 4x).
+    pub smudge_pages: Vec<u8>,
     pub bridge_body_shadow: Vec<SpriteInstance>,
     pub projected_bridge_shadow_count: u32,
     /// Actual particle pieces observed by the existing map diagnostic policy.
@@ -144,6 +146,7 @@ pub(super) struct UiInstances {
     pub factory_rally_second: Vec<SurfaceStroke>,
     /// One stream per beacon row: each row has its own House Convert strip.
     pub beacons: Vec<Vec<SpriteInstance>>,
+    pub ice_charge_clocks: Vec<SpriteInstance>,
 }
 
 /// Sidebar chrome, cameos, text, minimap, and radar animation.
@@ -338,6 +341,22 @@ pub(super) fn build_world_instances(
     let cached_frame = match_state
         .match_presentation
         .frame(&match_state.sim_runtime);
+    if let (Some(runtime), Some(frame)) = (
+        match_state.sim_runtime.presentation(),
+        cached_frame.as_deref(),
+    ) {
+        let sim = &runtime.simulation;
+        let enabled = !match_state.sandbox_full_visibility()
+            && sim.session().uses_match_fog()
+            && config.fog_conceals_objects(sim.session());
+        match_state.match_presentation.fog_memory_mut().observe(
+            sim,
+            &runtime.resources.rules,
+            frame,
+            enabled,
+            match_state.sim_runtime.world_generation(),
+        );
+    }
     let display_order = match match_state.sim_runtime.presentation() {
         Some(rt) => {
             let world = rt.view().simulation();
@@ -407,7 +426,7 @@ pub(super) fn build_world_instances(
     // Smudges: static crater/scorch decals on top of terrain, under entities.
     // Registered SmudgeType SHPs share the live OverlayAtlas and Cell light
     // grid with the ordinary ground drawing consumers.
-    let smudges = build_smudge_instances(
+    let (smudges, smudge_pages) = build_smudge_instances(
         match_state.as_view(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         sw,
@@ -670,6 +689,7 @@ pub(super) fn build_world_instances(
             prepared_building_anims,
             stats,
             smooth_lighting,
+            instances::MatchEffectSight::new(input.sim, match_state.sandbox_full_visibility()),
         );
     }
 
@@ -682,6 +702,16 @@ pub(super) fn build_world_instances(
     // Selection is read by its existing presentation producer; only parents
     // admitted by the Display/body plan receive commands. Native6D913C and
     //6D9153 run in that parent's slot, before its body at6D916C.
+    let teammates = crate::app::presentation::teammate_cursor_marks::teammate_selection(
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        settings,
+        crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+    );
     if let Some(palette) = bracket_palette {
         let camera = super::tactical_surface_line_viewport(
             platform,
@@ -702,6 +732,7 @@ pub(super) fn build_world_instances(
                 camera,
                 palette,
                 planned_objects.iter().map(|parent| parent.parent.id),
+                &teammates,
             );
         for parent in planned_objects.iter_mut() {
             parent.brackets = brackets.remove(&parent.parent.id);
@@ -780,6 +811,7 @@ pub(super) fn build_world_instances(
             debug_assert_eq!(Some(viewer), sim.session().current_house());
             let rules = &rt.resources.rules;
             let fog_of_war = sim.effective_fog_of_war(Some(viewer));
+            let effects = instances::MatchEffectSight::new(sim, false);
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
                 entity.seen.translucent_fog_concealed
             };
@@ -804,29 +836,48 @@ pub(super) fn build_world_instances(
                     }
                     return true;
                 }
-                // Particles owned by an object follow it out of the fog.
+                // A system and its drifting particles have separate draw
+                // positions. Check each one, including detached particles.
                 if let Some(place) = members.particle_place(id) {
-                    let owner = sim
-                        .particle_systems()
-                        .display_particle_at(id, place)
-                        .and_then(|(system, _)| system?.owner_entity());
+                    let Some((system, particle)) =
+                        sim.particle_systems().display_particle_at(id, place)
+                    else {
+                        return effects.is_none();
+                    };
+                    let owner = system.and_then(|system| system.owner_entity());
+                    if let Some(sight) = effects {
+                        let at = particle.coords();
+                        return sight.shows_particle(frame, owner, at.x, at.y);
+                    }
                     return owner.is_none_or(|owner_id| {
                         frame.object(owner_id).is_none_or(|e| !concealed(e))
                     });
                 }
                 let Some(anim) = sim.anim(id) else {
+                    if let Some(sight) = effects {
+                        if let Some(system) = sim.particle_systems().get(id) {
+                            let at = system.coords();
+                            return sight.shows_particle(frame, system.owner_entity(), at.x, at.y);
+                        }
+                        if let Some(light) = frame.scene.spotlights.get(&id) {
+                            return sight.shows(light.beam_origin[0], light.beam_origin[1])
+                                && sight.shows(light.coord[0], light.coord[1]);
+                        }
+                    }
                     return true;
                 };
                 // Building-attached AnimClass parts (idle components, damage
                 // fire) follow their owner object out of the fog, whether the
                 // attachment is the Anim object pointer or a Building slot.
-                if let Some(owner_id) = anim
+                let owner = anim
                     .owner_entity()
-                    .or_else(|| anim.building_slot().map(|(owner, _)| owner))
-                {
-                    return frame
-                        .object(owner_id)
-                        .is_none_or(|entity| !concealed(entity));
+                    .or_else(|| anim.building_slot().map(|(owner, _)| owner));
+                if let Some(owner_id) = owner {
+                    let entity = frame.object(owner_id);
+                    let Some(sight) = effects else {
+                        return entity.is_none_or(|entity| !concealed(entity));
+                    };
+                    return sight.shows_attachment(entity, frame.anim_coord(id));
                 }
                 // Standalone effect (explosion, fire, smoke): hidden over an
                 // unseen cell unless rules declare it as a superweapon effect.
@@ -835,8 +886,11 @@ pub(super) fn build_world_instances(
                     return true;
                 }
                 let Some(coord) = frame.anim_coord(id) else {
-                    return true;
+                    return effects.is_none();
                 };
+                if let Some(sight) = effects {
+                    return sight.shows(coord.x, coord.y);
+                }
                 let cell = instances::lepton_cell(coord.x, coord.y);
                 !instances::translucent_fog_conceals_cell(
                     Some(viewer),
@@ -921,6 +975,7 @@ pub(super) fn build_world_instances(
             camera: [match_state.input.camera_x(), match_state.input.camera_y()],
             size: [sw, sh],
             ignore_visibility: match_state.sandbox_full_visibility(),
+            teammate_tint: None,
         };
         let status_rules = crate::app::shell_rules::active_rules(
             rules_source,
@@ -944,7 +999,10 @@ pub(super) fn build_world_instances(
                     overlay,
                     hovered,
                     local_owner.as_deref(),
-                    viewport,
+                    crate::app::presentation::ui_overlays::StatusViewport {
+                        teammate_tint: teammates.tint_of(id),
+                        ..viewport
+                    },
                     settings.health_bars(),
                 );
                 status.group = group_labels.remove(&id).unwrap_or_default();
@@ -1219,6 +1277,7 @@ pub(super) fn build_world_instances(
                     camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                     size: [sw, sh],
                     ignore_visibility: match_state.sandbox_full_visibility(),
+                    teammate_tint: None,
                 },
             };
             crate::app::ui_modules::field::build(ui, &view, &renderer.bit_font)
@@ -1236,6 +1295,7 @@ pub(super) fn build_world_instances(
         building_status_text,
         smudge,
         smudge_cuts,
+        smudge_pages,
         bridge_body_shadow,
         projected_bridge_shadow_count,
         particle_draws,
@@ -1262,8 +1322,12 @@ fn build_pixel_fx_sparkle_instances(
         return Vec::new();
     };
     let sim = &runtime.simulation;
+    // The load-time template still shows a frozen sheet after a blast.
+    // Follow the same live terrain that draws the opening and its regrowth.
     let (Some(resolved_terrain), Some(overlays), Some(map_size)) = (
-        runtime.presentation_terrain(),
+        sim.resolved_terrain()
+            .filter(|terrain| terrain.uses_bundled_ice())
+            .or_else(|| runtime.presentation_terrain()),
         sim.overlay_grid(),
         sim.map_size_diamond(),
     ) else {
@@ -1324,7 +1388,7 @@ fn build_smudge_instances(
     sw: f32,
     sh: f32,
     smooth_lighting: bool,
-) -> crate::render::smudge::VisibleSmudges {
+) -> (crate::render::smudge::VisibleSmudges, Vec<u8>) {
     let (sim, rules) = match (
         match_state
             .sim_runtime
@@ -1333,16 +1397,16 @@ fn build_smudge_instances(
         rules,
     ) {
         (Some(s), Some(r)) => (s, r),
-        _ => return Default::default(),
+        _ => return (Default::default(), Vec::new()),
     };
     let Some(grid) = sim.smudge_grid() else {
-        return Default::default();
+        return (Default::default(), Vec::new());
     };
     let Some(resolved_terrain) = sim.resolved_terrain() else {
-        return Default::default();
+        return (Default::default(), Vec::new());
     };
     let Some(atlas) = match_state.match_presentation.atlases().overlay_atlas() else {
-        return Default::default();
+        return (Default::default(), Vec::new());
     };
     // Resolve (smudge_type_id, frame_offset) → atlas placement.
     // Smudge SHPs are registered into the OverlayAtlas under
@@ -1356,21 +1420,23 @@ fn build_smudge_instances(
     // type's name key once a frame.
     let placements = std::cell::RefCell::new(vec![None; rules.smudge_types.len()]);
     let lookup = |type_id: u16, _frame: u8| -> Option<TilePlacement> {
-        *placements
-            .borrow_mut()
-            .get_mut(usize::from(type_id))?
-            .get_or_insert_with(|| {
-                let def = rules.smudge_types.get(type_id)?;
-                let entry = atlas.get(&crate::render::overlay_atlas::smudge_key(&def.name))?;
-                Some(TilePlacement {
+        let mut cache = placements.borrow_mut();
+        let entry = cache.get_mut(usize::from(type_id))?.get_or_insert_with(|| {
+            let def = rules.smudge_types.get(type_id)?;
+            let entry = atlas.get(&crate::render::overlay_atlas::smudge_key(&def.name))?;
+            Some((
+                TilePlacement {
                     uv_origin: entry.uv_origin,
                     uv_size: entry.uv_size,
                     pixel_size: entry.pixel_size,
                     draw_offset: [entry.offset_x, entry.offset_y],
-                })
-            })
+                },
+                entry.page,
+            ))
+        });
+        entry.map(|(placement, _)| placement)
     };
-    crate::render::smudge::build_visible_instances_with_smooth(
+    let visible = crate::render::smudge::build_visible_instances_with_smooth(
         grid,
         &rules.smudge_types,
         resolved_terrain,
@@ -1382,7 +1448,19 @@ fn build_smudge_instances(
         sw,
         sh,
         smooth_lighting,
-    )
+    );
+    let cache = placements.borrow();
+    let pages = visible
+        .type_ids
+        .iter()
+        .map(|&tid| {
+            cache
+                .get(usize::from(tid))
+                .and_then(|slot| slot.flatten())
+                .map_or(0, |(_, page)| page)
+        })
+        .collect();
+    (visible, pages)
 }
 
 // ---------------------------------------------------------------------------
@@ -1734,20 +1812,24 @@ pub(super) fn build_ui_instances(
         wall_ms,
     );
     target_line.extend(ferry_lines::build_paths(match_state.as_view(), view, wall_ms));
+    let line_sim = match_state
+        .sim_runtime
+        .presentation()
+        .map(|rt| &rt.simulation);
     let action_lines = crate::app::presentation::target_lines::build_target_line_strokes(
         Some(match_state.match_presentation.effects().unit_motion()),
         match_state.match_presentation.effects().target_lines(),
         match_state.input.planning().active(),
-        match_state
-            .sim_runtime
-            .presentation()
-            .map(|rt| &rt.simulation),
+        line_sim,
         cached_frame.as_deref(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         match_state.match_presentation.surface_palette(),
         match_state.match_presentation.house_color_map(),
         wall_ms,
         view,
+        line_sim.and_then(|sim| {
+            instances::MatchEffectSight::new(sim, match_state.sandbox_full_visibility())
+        }),
         if interleave_enabled {
             Some(&mut after_entity)
         } else {
@@ -1813,6 +1895,7 @@ pub(super) fn build_ui_instances(
         factory_rally_first,
         factory_rally_second,
         beacons: build_beacon_instances(match_state.as_view()),
+        ice_charge_clocks: build_ice_charge_clocks(match_state.as_view()),
     }
 }
 
@@ -1918,6 +2001,28 @@ fn build_beacon_instances(match_state: PresentationMatch<'_>) -> Vec<Vec<SpriteI
         }
     }
     rows
+}
+
+fn build_ice_charge_clocks(match_state: PresentationMatch<'_>) -> Vec<SpriteInstance> {
+    let (Some(runtime), Some(rules), Some(strip)) = (
+        match_state.sim_runtime.presentation(),
+        match_state.sim_runtime.rules(),
+        match_state
+            .match_presentation
+            .atlases()
+            .selection_overlay()
+            .and_then(|overlay| overlay.bomb_clock()),
+    ) else {
+        return Vec::new();
+    };
+    runtime
+        .simulation
+        .ice_charge_clocks(rules)
+        .filter_map(|(coord, frame)| {
+            let point = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+            strip.instance(frame, point, 0.0)
+        })
+        .collect()
 }
 
 /// The PLACE cells and, when Phobos plays, the preview artwork drawn after them.
@@ -2231,7 +2336,7 @@ pub(super) fn build_sidebar_instances(
             shell_rules,
             match_state.sim_runtime.rules(),
         );
-        let six_tabs = settings.effective_six_tabs();
+        let six_tabs = match_state.match_presentation.sidebar_layout_spec().six_tabs;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
             match_state.as_view(),
             rules,

@@ -516,6 +516,15 @@ record storing a voxel Fly aircraft's pitch, target, location and type id.
 Every earlier world converts with the option absent; the record is also hashed
 into world state when active. It was the last frozen save converted by hand.
 
+The Kratos AttachEffect writer adds `Seldom::kratos_attach_effects`
+(`KratosAeState`, hashed into world state when active),
+`AnimObject::kratos_visibility`, `AnimDrawRuntime::kratos_translucent`, and
+`NativeRulesRegistryState::kratos_attach_effect_types`, layout `0x8702DB0C`.
+Every earlier world converts with empty identity AE state, clear anim
+visibility and translucency, and an empty `Some(KratosAeCatalog)`; the catalog
+field converts to its constructor value, not `None`. It is the current writer's
+frozen player save.
+
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
 Loading and applying the queued tick-92 speed change leaves the unit able to act

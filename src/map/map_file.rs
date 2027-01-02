@@ -447,7 +447,9 @@ impl MapFile {
         if let Some(spans) = crate::map::bridge_spans::BridgeSpans::parse(&ini, &header)
             .map_err(MapError::BridgeSpans)?
         {
-            spans.validate_map(&overlays, &iso_map_pack.cells).map_err(MapError::BridgeSpans)?;
+            spans
+                .validate_map(&overlays, &iso_map_pack.cells, header.level as i8)
+                .map_err(MapError::BridgeSpans)?;
         }
         let terrain_objects: Vec<TerrainObject> =
             overlay::parse_terrain_objects(&ini, basic.new_ini_format.unwrap_or(0));

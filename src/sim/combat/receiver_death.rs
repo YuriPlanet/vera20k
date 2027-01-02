@@ -7,9 +7,7 @@ use super::*;
 use crate::sim::ares_rubble::ares_destroy_into_rubble;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
 use crate::sim::ares_tiberium::ares_tiberium_remains;
-use crate::sim::attach_effect::{
-    attach_effect_death_detonations, attach_effect_revenge_detonations,
-};
+use crate::sim::attach_effect::{attach_effect_death_detonations, revenge_weapon_detonations};
 use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
 use crate::sim::world::begin_ship_sinking;
 
@@ -53,6 +51,8 @@ impl DeathEffects {
     }
 }
 
+/// `foot_already_lost` stops after the Techno part
+/// ([`entity_phases::foot_already_lost`]).
 pub(crate) fn handle_death(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -61,6 +61,7 @@ pub(crate) fn handle_death(
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     building_contacts: Option<&[u64]>,
+    foot_already_lost: bool,
 ) -> DeathEffects {
     debug_assert!(
         dead_entities.len() <= 1,
@@ -72,7 +73,6 @@ pub(crate) fn handle_death(
     let mut explosion_effects: Vec<ExplosionEffect> = Vec::new();
     let mut voxel_debris: Vec<crate::sim::voxel_anim::VoxelDebrisSpawn> = Vec::new();
     let mut under_attack_events: Vec<UnderAttackEvent> = Vec::new();
-    let mut structure_destroyed: bool = false;
     // What the death weapon and the bomb set off, after this arm's own effects.
     let mut blast_effects = DeathEffects::default();
     // Each death's plan, at the arm's entry (`super::death_plan`): the
@@ -104,9 +104,6 @@ pub(crate) fn handle_death(
             .entities
             .get_with_status(dead_id)
             .map(|(e, status)| {
-                if e.category().is_structure() {
-                    structure_destroyed = true;
-                }
                 let location = crate::sim::movement::ground_pose::object_location(
                     e,
                     status.on_bridge(),
@@ -114,6 +111,12 @@ pub(crate) fn handle_death(
                 );
                 (e.type_ref(), location, e.owner(), e.category())
             });
+        if dead_info
+            .as_ref()
+            .is_some_and(|(_, _, _, category)| *category == EntityCategory::Structure)
+        {
+            world.record_structure_left();
+        }
 
         if let Some((type_id, location, owner, _category)) = dead_info {
             // Phobos `TechnoClass_ReceiveDamage_AttachEffectExpireWeapon`
@@ -138,15 +141,20 @@ pub(crate) fn handle_death(
             // `0x00702050..0x00702065`: the death arm first frees a master's
             // slaves to the killing hit's source (FreeSlaves, no house).
             if callbacks_enabled(&world.receiver_fixture) {
-                let killer = damage_events
+                let fatal = damage_events
                     .iter()
-                    .rfind(|event| event.target_id == dead_id)
+                    .rfind(|event| event.target_id == dead_id);
+                let killer = fatal
                     .map(|event| event.attacker_id)
                     .filter(|&attacker| attacker != RAD_NO_ATTACKER);
+                // FreeSlaves asks the house only without a killer.
+                let house = fatal
+                    .filter(|_| rules.credits_freed_slaves())
+                    .and_then(|event| event.source_house);
                 world.free_slaves(
                     dead_id,
                     killer,
-                    None,
+                    house,
                     rules,
                     overlay_registry,
                     run.effects(),
@@ -338,14 +346,22 @@ pub(crate) fn handle_death(
                 // carries it, and a module's weapon in place of the type's.
                 if explodes
                     && plan.death_weapon
-                    && let Some(detonation) = super::super::death_weapon_detonation(
-                        &mut world.interner,
-                        &world.substrate,
-                        &world.map.resolved_terrain,
-                        dead_id,
-                        rules,
-                        plan.weapon(rules),
-                    )
+                    && let Some(detonation) = {
+                        // Kratos `TechnoClass_Fire_DeathWeapon_OverrideWeapon`
+                        // (`0x70D6B4`) replaces the death weapon before the
+                        // native payload selector runs.
+                        let weapon_override = world
+                            .kratos_override_weapon(dead_id, -1, true, rules)
+                            .or_else(|| plan.weapon(rules));
+                        super::super::death_weapon_detonation(
+                            &mut world.interner,
+                            &world.substrate,
+                            &world.map.resolved_terrain,
+                            dead_id,
+                            rules,
+                            weapon_override,
+                        )
+                    }
                 {
                     let commit =
                         commit_projectiles(world, run, &[detonation], rules, overlay_registry);
@@ -354,13 +370,19 @@ pub(crate) fn handle_death(
                 }
             }
             // Phobos `TechnoClass_ReceiveDamage_RevengeWeapon` (`0x702672`):
-            // after the death weapon, an effect-granted revenge weapon fires
-            // at the killing source, if one exists.
+            // after the death weapon, the victim type's `RevengeWeapon=` and
+            // effect-granted revenge weapons fire at the killing source, if
+            // one exists; the killer warhead's `SuppressRevengeWeapons=` can
+            // filter them.
             if callbacks_enabled(&world.receiver_fixture)
                 && let Some(attacker_id) =
                     killing_attacker(&world.substrate.entities, damage_events, dead_id)
             {
-                let detonations = attach_effect_revenge_detonations(
+                let killer_warhead = damage_events
+                    .iter()
+                    .rfind(|event| event.target_id == dead_id)
+                    .and_then(|event| world.interner.warhead_type(event.warhead_ref, rules));
+                let detonations = revenge_weapon_detonations(
                     &world.substrate.entities,
                     &mut world.interner,
                     &world.houses,
@@ -368,6 +390,7 @@ pub(crate) fn handle_death(
                     world.map.resolved_terrain.as_ref(),
                     dead_id,
                     attacker_id,
+                    killer_warhead,
                     rules,
                 );
                 world.commit_projectile_detonations(
@@ -392,7 +415,6 @@ pub(crate) fn handle_death(
     }
 
     let mut effects = DeathEffects {
-        structure_destroyed,
         explosion_effects,
         voxel_debris,
         death_sounds,
@@ -400,6 +422,9 @@ pub(crate) fn handle_death(
         ..DeathEffects::default()
     };
     effects.append(blast_effects);
+    if foot_already_lost {
+        return effects;
+    }
 
     // Concrete receivers resume after Techno's nested DeathWeapon. Read the
     // retained entity's current state at that boundary.
@@ -517,6 +542,24 @@ fn finish_concrete_death(
         entity.position.ry(),
         world.substrate.entities.animation_at(slot).is_some(),
     );
+    // Phobos `0x737D57`: a `Crashable=` unit killed while a Magnetron holds
+    // it is no longer lifted, so its impact crashes it. gamemd keeps `+0x6AD`,
+    // and its Jumpjet lands and hands over to the hull's own locomotor with
+    // Health 0. Phobos plays this as a vanilla fix; `fixes_original_bugs`
+    // takes the same branch.
+    if category.is_unit()
+        && rules.releases_lift_on_crashable_death()
+        && world
+            .object_type(type_id, rules)
+            .is_some_and(|object| object.crashable)
+        && let Some(lift) = world
+            .substrate
+            .entities
+            .get_mut(dead_id)
+            .and_then(|unit| unit.lift_if_stored_mut())
+    {
+        lift.clear_swap();
+    }
     let mut concrete_smudge_plans = Vec::new();
     // Ares TechnoClass_ReceiveDamage_SuppressUnitLost (1004B020, hook
     // 0x702050) marks the victim of a `UnitLost.Suppress=yes` kill;
@@ -569,7 +612,12 @@ fn finish_concrete_death(
     // unit's passengers, arg6 gates the vehicle crew.
     let ignore_defenses = !plan.survivors;
     // Ares's survivor release (`0x100464C0`) reads only IgnoreDefenses.
-    let prevent_crew_escape = !plan.crew;
+    let prevent_crew_escape =
+        !plan.crew || killing_warhead.is_some_and(|(warhead, _)| warhead.prevent_crew_escape);
+    let prevent_passenger_escape =
+        killing_warhead.is_some_and(|(warhead, _)| warhead.prevent_passenger_escape);
+    let prevent_occupant_escape =
+        killing_warhead.is_some_and(|(warhead, _)| warhead.prevent_occupant_escape);
 
     // BuildingClass runs DestructionEffects/SpawnSurvivors only after
     // TechnoClass's synchronous death weapon has returned. Capture the
@@ -646,7 +694,23 @@ fn finish_concrete_death(
             ignore_defenses,
             selected_by_player,
         };
+        // Phobos `PreventPassengerEscape`: a killing hit with this warhead
+        // kills the transport's passengers instead of releasing them.
+        if prevent_passenger_escape {
+            crate::sim::world::kill_passengers(
+                &mut world.substrate.call_follow_ups,
+                dead_id,
+                dying.attacker,
+                crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
+            );
+            world.apply_call_follow_ups(rules, frame_effects);
+        }
         if rules.ares() {
+            // Phobos `UnitClass_ReceiveDamage_Cargo_SyncOwner` (`0x737F80`,
+            // `Ext/Techno/Hooks.Transport.cpp:124-145`) precedes Ares'
+            // survivor hook (`100464C0`); restore recorded passenger owners
+            // before any open-topped clear or crew/passenger release.
+            world.revert_sync_owner_passengers(dead_id, rules, overlay_registry, frame_effects);
             world.release_ares_vehicle_survivors(
                 rules,
                 overlay_registry,
@@ -760,6 +824,10 @@ fn finish_concrete_death(
             inf_death,
             anim_house,
             inf_death_anim,
+            killing_warhead
+                .as_ref()
+                .map(|(wh, _)| wh.not_human_death_sequence)
+                .unwrap_or(-1),
             rules,
             frame_effects,
         );
@@ -889,6 +957,18 @@ fn finish_concrete_death(
                 postlude.commit(world, rules, effects, uninit);
             }
             ConcreteDeathSmudgePlan::Building => {
+                // Phobos `PreventOccupantEscape`: kill the building's garrison
+                // in place before DestructionEffects can eject its occupants.
+                if prevent_occupant_escape {
+                    let attacker =
+                        killing_attacker(&world.substrate.entities, damage_events, dead_id);
+                    crate::sim::passenger::garrison_eject::kill_building_occupants(
+                        world,
+                        dead_id,
+                        attacker,
+                        crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
+                    );
+                }
                 // DestructionEffects (`0x004415F0`): the building's own anims,
                 // centre mark, death fuse and NoSurvivor, then SpawnSurvivors
                 // (`0x00441F1B`), which interleaves each foundation cell's
@@ -1038,3 +1118,7 @@ fn finish_concrete_death(
         effects.immediate_uninit_ids.push(dead_id);
     }
 }
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "receiver_death_lift_tests.rs"]
+mod lift_tests;

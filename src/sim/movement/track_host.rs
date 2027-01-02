@@ -26,7 +26,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_approach::object_crushable_by_unit;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
-use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::locomotor_owner::foot_ai_end_piggyback;
 use crate::sim::movement::nav_list::handle_navigation_list;
 use crate::sim::movement::track_fresh::scatter_blocked_track_list;
 use crate::sim::movement::tube_movement::track_tube_head;
@@ -73,7 +73,6 @@ pub(crate) enum TrackWorldEvent {
 pub(crate) struct TrackPass {
     pub moved: u32,
     pub aborted: bool,
-    pub bridge_state_changed: bool,
 }
 
 impl TrackPass {
@@ -293,17 +292,15 @@ pub(crate) fn track_process_prefix(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Result<Option<i32>, String> {
-    let (object, mover_facts, on_bridge) = match substrate
-        .entities
-        .get_in_hot_slot(invocation.entity_id)
-    {
-        Some((slot, e)) => (
-            interner.object_type(e.type_ref(), rules),
-            substrate.entities.mover_facts_at(slot),
-            substrate.entities.status_at(slot).on_bridge(),
-        ),
-        None => return Ok(None),
-    };
+    let (object, mover_facts, on_bridge) =
+        match substrate.entities.get_in_hot_slot(invocation.entity_id) {
+            Some((slot, e)) => (
+                interner.object_type(e.type_ref(), rules),
+                substrate.entities.mover_facts_at(slot),
+                substrate.entities.status_at(slot).on_bridge(),
+            ),
+            None => return Ok(None),
+        };
     let Some(entity) = substrate.entities.get_mut(invocation.entity_id) else {
         return Ok(None);
     };
@@ -371,9 +368,11 @@ impl Simulation {
 }
 
 pub(super) fn track_survives(entities: &EntityStore, id: u64) -> bool {
-    entities.get_with_status(id).is_some_and(|(entity, status)| {
-        status.is_object_alive() && !status.in_limbo() && !entity.is_falling_down()
-    })
+    entities
+        .get_with_status(id)
+        .is_some_and(|(entity, status)| {
+            status.is_object_alive() && !status.in_limbo() && !entity.is_falling_down()
+        })
 }
 
 impl Simulation {
@@ -514,15 +513,14 @@ impl Simulation {
                 {
                     loco.store_track_destination(family, None);
                 }
-                pass.bridge_state_changed |= self
-                    .per_cell_process(
-                        id,
-                        super::per_cell::PerCellReason::Arrival,
-                        rules,
-                        registry,
-                        effects,
-                    )
-                    .map_err(|error| error.cause)?;
+                self.per_cell_process(
+                    id,
+                    super::per_cell::PerCellReason::Arrival,
+                    rules,
+                    registry,
+                    effects,
+                )
+                .map_err(|error| error.cause)?;
                 observe(self, id, TrackWorldEvent::PerCell);
                 if !track_survives(&self.substrate.entities, id) {
                     return Ok(pass.abort());
@@ -719,7 +717,6 @@ impl Simulation {
                     registry,
                     observe,
                     effects,
-                    &mut pass.bridge_state_changed,
                 )?
             {
                 chain_allowed = false;
@@ -756,8 +753,7 @@ impl Simulation {
         else {
             return Ok(pass);
         };
-        if let Some(step) =
-            super::track_process::residual_step(&live, family, current, stored_head)
+        if let Some(step) = super::track_process::residual_step(&live, family, current, stored_head)
         {
             let identity = |coord: DriveCoord| {
                 self.map.resolved_terrain.as_ref().map(|terrain| {
@@ -1078,7 +1074,8 @@ impl Simulation {
             None
         };
         let grid = self.map.path_grid.as_deref();
-        if crossing && let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) {
+        if crossing && let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id)
+        {
             if !terminal {
                 // Crossing uses actual current cell; this predicate instead
                 // uses the previous transformed cached point (or current at
@@ -1120,7 +1117,8 @@ impl Simulation {
                 return;
             }
         }
-        if terminal && let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) {
+        if terminal && let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id)
+        {
             let on_bridge = status.on_bridge();
             entity.position.set_height(
                 on_bridge,
@@ -1310,7 +1308,6 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         observe: &mut impl FnMut(&mut Simulation, u64, TrackWorldEvent),
         effects: &mut FrameEffects<'_>,
-        bridge_state_changed: &mut bool,
     ) -> Result<bool, String> {
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(false);
@@ -1439,15 +1436,14 @@ impl Simulation {
         set_head(entity, family, None);
         // Drive4B1CF5 / Ship6A1338 publish +63 for the PerCell receiver.
         set_track_valid(entity, family, true);
-        *bridge_state_changed |= self
-            .per_cell_process(
-                id,
-                super::per_cell::PerCellReason::Arrival,
-                rules,
-                registry,
-                effects,
-            )
-            .map_err(|error| error.cause)?;
+        self.per_cell_process(
+            id,
+            super::per_cell::PerCellReason::Arrival,
+            rules,
+            registry,
+            effects,
+        )
+        .map_err(|error| error.cause)?;
         observe(self, id, TrackWorldEvent::PerCell);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             // Drive4B1D06 / Ship6A1349 clear it before the survival ladder.
@@ -1623,17 +1619,17 @@ impl Simulation {
         // Foot4D831A..8376 asks the active IPiggyback, whatever its class,
         // and ends it before NavQueue when its Is_Ok_To_End allows.
         // Unit saves the base return but still executes its own receiver tail.
-        let ended = try_end_piggyback(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.substrate.miners,
+        let ended = foot_ai_end_piggyback(
+            &mut self.scenario_rng,
+            &mut self.substrate,
             &self.interner,
             &self.houses,
-            self.map.resolved_terrain.as_ref(),
+            &self.map.resolved_terrain,
             self.session.binary_frame(),
             id,
             rules,
         );
+        self.apply_call_follow_ups(rules, effects);
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return false;
         };
@@ -1672,9 +1668,7 @@ impl Simulation {
             .get_with_hot(id)
             .and_then(|(entity, hot)| {
                 let status = hot.status();
-                if !entity.category().is_infantry()
-                    || entity.seldom.slave.owner().is_some()
-                {
+                if !entity.category().is_infantry() || entity.seldom.slave.owner().is_some() {
                     return None;
                 }
                 let target = entity.archive_target()?;
@@ -1683,23 +1677,23 @@ impl Simulation {
                     status.on_bridge(),
                     self.map.resolved_terrain.as_ref(),
                 );
-            let there = super::ground_pose::target_get_coords(
-                target,
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.terrain_objects,
-                self.map
-                    .resolved_terrain
-                    .as_ref()
-                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
-                    .as_ref(),
-            )?;
-            let cell = |coord: DriveCoord| ((coord.x / 256) as i16, (coord.y / 256) as i16);
-            (cell(here) != cell(there)).then_some((
-                target,
-                hot.mission().current().known() == Some(MissionType::AreaGuard),
-            ))
-        });
+                let there = super::ground_pose::target_get_coords(
+                    target,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    self.map
+                        .resolved_terrain
+                        .as_ref()
+                        .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+                        .as_ref(),
+                )?;
+                let cell = |coord: DriveCoord| ((coord.x / 256) as i16, (coord.y / 256) as i16);
+                (cell(here) != cell(there)).then_some((
+                    target,
+                    hot.mission().current().known() == Some(MissionType::AreaGuard),
+                ))
+            });
         if let Some((target, area_guard)) = archived {
             if !area_guard {
                 let _ = self.mission_queue_exact(
@@ -1753,8 +1747,9 @@ impl Simulation {
         {
             return saved_base_return;
         }
-        // 0x007389B1..0x007389BF: a Magnetron lets go of what it holds.
-        if entity.lift().target().is_some() {
+        // 0x007389B1..0x007389BF: a Magnetron lets go of what it holds. Phobos
+        // jumps over it: its target alone decides.
+        if entity.lift().target().is_some() && !rules.releases_lift_with_target() {
             self.release_locomotor(id, true, rules, Some(rules.overlay_registry()), effects);
         }
         // 0x007389C4..0x00738A27: a Unit on Move (vt+0x184) with no NavCom,
@@ -1903,33 +1898,33 @@ impl Simulation {
         // contact 0 is a `Bunker=` building (`+0x16AB`) other than the first
         // ground Building of its own Cell (vt+0x1BC, `0x0047C520`), so one it
         // is still approaching, queues nothing.
-        let approaching_bunker = self
-            .substrate
-            .entities
-            .get_with_hot(id)
-            .is_some_and(|(actor, hot)| {
-                let position = position_world_coord(&actor.position);
-                let cell = (
-                    (position.x / 256) as i16 as u16,
-                    (position.y / 256) as i16 as u16,
-                );
-                hot.mission().current().raw() == 7
-                    && actor.seldom.radio_contacts.slot(0).is_some_and(|contact| {
-                        self.substrate
-                            .entities
-                            .get(contact)
-                            .is_some_and(|building| {
-                                building.category().is_structure()
-                                    && entity_object_type(&self.interner, building, rules)
-                                        .is_some_and(|object| object.bunker)
-                            })
-                            && self.substrate.occupancy.first_building_on_layer(
-                                cell.0,
-                                cell.1,
-                                MovementLayer::Ground,
-                            ) != Some(contact)
-                    })
-            });
+        let approaching_bunker =
+            self.substrate
+                .entities
+                .get_with_hot(id)
+                .is_some_and(|(actor, hot)| {
+                    let position = position_world_coord(&actor.position);
+                    let cell = (
+                        (position.x / 256) as i16 as u16,
+                        (position.y / 256) as i16 as u16,
+                    );
+                    hot.mission().current().raw() == 7
+                        && actor.seldom.radio_contacts.slot(0).is_some_and(|contact| {
+                            self.substrate
+                                .entities
+                                .get(contact)
+                                .is_some_and(|building| {
+                                    building.category().is_structure()
+                                        && entity_object_type(&self.interner, building, rules)
+                                            .is_some_and(|object| object.bunker)
+                                })
+                                && self.substrate.occupancy.first_building_on_layer(
+                                    cell.0,
+                                    cell.1,
+                                    MovementLayer::Ground,
+                                ) != Some(contact)
+                        })
+                });
         // Unit738CFA..D12 suppresses assignment only after preceding writes.
         let selection = selection.filter(|_| {
             !approaching_bunker

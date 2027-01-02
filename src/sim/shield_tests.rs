@@ -1388,18 +1388,8 @@ fn negative_damage_fire_error_sees_a_damaged_unpenetrated_shield() {
 
     use crate::sim::world::HealArmKeys;
     use crate::sim::world::UnitRepairAction;
-    use crate::sim::world::world_orders::unit_repair_action;
     let repair_action = |sim: &Simulation, rules: &RuleSet, actor: u64, target: u64| {
-        unit_repair_action(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
+        sim.unit_repair_action(
             actor,
             target,
             sim.interner.get("Neutral").expect("Neutral house"),

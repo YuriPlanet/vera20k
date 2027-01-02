@@ -477,6 +477,7 @@ fn ra2_building_drop_survives_type_reset_and_saved_rules() {
         removed_fields: &[],
         widened_fields: &[],
         absent_variants: &[],
+        shifted_variants: &[],
     };
     let old =
         save_codec::serialize_previous(game.saved_scenario_rules().unwrap(), &previous).unwrap();

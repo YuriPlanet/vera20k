@@ -188,20 +188,15 @@ mod tests {
                 .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(false);
 
-            {
-                let entity = sim.substrate.entities.get_mut(actor).expect("actor");
-                entity.set_cloak_for_test(Some(Box::new(
-                    crate::sim::cloak_disguise::CloakRuntime::new(0),
-                )));
-            }
+            sim.substrate.entities.set_cloak_for_test(
+                actor,
+                Some(crate::sim::cloak_disguise::CloakRuntime::new(0)),
+            );
             for state in [1, 2] {
                 sim.substrate
                     .entities
-                    .get_mut(actor)
-                    .expect("actor")
-                    .cloak_mut_for_test()
-                    .expect("cloak")
-                    .set_state_for_test(state);
+                    .update_cloak(actor, |cloak| cloak.set_state_for_test(state))
+                    .expect("cloak");
                 emit_after_damage(
                     sim.client_world(),
                     &rules,
@@ -215,11 +210,8 @@ mod tests {
             }
             sim.substrate
                 .entities
-                .get_mut(actor)
-                .expect("actor")
-                .cloak_mut_for_test()
-                .expect("cloak")
-                .set_state_for_test(0);
+                .update_cloak(actor, |cloak| cloak.set_state_for_test(0))
+                .expect("cloak");
             emit_after_damage(
                 sim.client_world(),
                 &rules,

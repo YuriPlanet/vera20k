@@ -372,6 +372,7 @@ impl BridgeSpans {
         &self,
         overlays: &[crate::map::overlay::OverlayEntry],
         cells: &[crate::map::map_file::MapCell],
+        fill_level: i8,
     ) -> Result<(), String> {
         for entry in overlays {
             let Some((_, dir)) =
@@ -398,13 +399,16 @@ impl BridgeSpans {
                 }
             }
         }
+        // Fill sets the initial ground level. When the pack repeats a
+        // coordinate, the last record replaces the preceding ones.
+        let mut ground: BTreeMap<_, _> = self.cells().map(|p| (p, fill_level)).collect();
         for cell in cells {
-            let p = (cell.rx, cell.ry);
-            if self
-                .column(p)
-                .first()
-                .is_some_and(|d| d.level <= i16::from(cell.z as i8))
-            {
+            if let Some(level) = ground.get_mut(&(cell.rx, cell.ry)) {
+                *level = cell.z as i8;
+            }
+        }
+        for (p, level) in ground {
+            if self.column(p)[0].level <= i16::from(level) {
                 return Err(format!("bridge intersects terrain at {p:?}"));
             }
         }
@@ -717,6 +721,7 @@ Size=0,0,32,32
                     frame: 0,
                 }],
                 &[],
+                0,
             )
         };
         assert!(validate(102).is_ok());
@@ -782,6 +787,23 @@ Size=0,0,32,32
                 }));
             }
         }
+    }
+
+    #[test]
+    fn clearance_uses_fill_and_the_last_record_at_each_cell() {
+        let spans = parse(CROSS).unwrap();
+        assert!(spans.validate_map(&[], &[], 4).is_err());
+        assert!(spans.validate_map(&[], &[], 3).is_ok());
+        let cell = |z| crate::map::map_file::MapCell {
+            rx: 32,
+            ry: 32,
+            tile_index: 0,
+            sub_tile: 0,
+            z,
+            legacy_ice_byte: 0,
+        };
+        assert!(spans.validate_map(&[], &[cell(0), cell(4)], 0).is_err());
+        assert!(spans.validate_map(&[], &[cell(4), cell(0)], 0).is_ok());
     }
 
     #[test]

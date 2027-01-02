@@ -710,8 +710,8 @@ impl LoadingStartup {
     }
 
     /// Whether this startup may load the local player's `[VERA] Copilot=`
-    /// client module (`Source::Player`). Only offline single-player startups
-    /// permit it; network matches (LAN, WOL, Quick Match, live watch) and
+    /// client module (`Source::Player`), where Allow Automation is on too. Only
+    /// offline single-player startups permit it; network matches (LAN, WOL, Quick Match, live watch) and
     /// replays never do.
     pub fn allows_player_copilot(&self) -> bool {
         match self {

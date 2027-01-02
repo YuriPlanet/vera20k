@@ -237,7 +237,7 @@ fn a_ship_goal_under_a_deck_is_answered_by_the_cell_astar() {
     use crate::sim::entity_store::EntityStore;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::movement::locomotor::LocomotorState;
-    use crate::sim::pathfinding::zone_search::PathSearchFailure;
+    use crate::sim::pathfinding::test_support::PathSearchFailure;
     use crate::sim::pathfinding::{BlockerNeighborCounts, SearchEntryCandidate, WalkableEntry};
 
     /// The ground-plane receiver, recording the heights the A* asks
@@ -635,7 +635,13 @@ fn destination_change_preserves_the_committed_head() {
                     .with_head_to_for_test(Some(head))
             ))
     );
-    crate::sim::movement::navcom::set_destination_internal_cell(&mut entity, (13, 8), None, 0);
+    crate::sim::movement::navcom::set_destination_internal_cell(
+        &mut entity,
+        (13, 8),
+        None,
+        0,
+        crate::sim::entity_store::ParasiteFacts::default(),
+    );
     assert_eq!(
         entity
             .locomotor
@@ -666,6 +672,7 @@ fn destination_change_preserves_the_committed_head() {
         },
         None,
         0,
+        crate::sim::entity_store::ParasiteFacts::default(),
     );
     assert_eq!(
         entity

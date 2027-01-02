@@ -91,7 +91,8 @@ pub(super) fn strike_air(
             if let Some(last) = state.orders.get(&jet.id)
                 && matches!(last.kind, ATTACK | STRIKE_ATTACK)
                 && view.contact(last.target).is_some()
-                && crate::sim::commander_bridge::strike_sheltered(sim, rules, last.target)
+                && (crate::sim::commander_bridge::strike_sheltered(sim, rules, last.target)
+                    || view.contact(last.target).is_some_and(|site| bridges::spare_site(sim,rules,view,profiles,state,site)))
             {
                 orders.move_to_exact(state, jet, sorties::airfield(sim, view, jet));
             }
@@ -175,6 +176,7 @@ pub(super) fn strike_air(
         for object in &view.seen {
             let id = object.id;
             if claimed.contains(&id)
+                || (tuning.next_gen && bridges::spare_site(sim,rules,view,profiles,state,object))
                 || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, id))
             {
                 continue;
@@ -425,7 +427,7 @@ fn strike_by_ways(
     let ready: Vec<&Own> = strike
         .iter()
         .copied()
-        .filter(|unit| unit.ammo_full && !unit.airborne)
+        .filter(|unit| unit.ammo_full && !unit.airborne && !orders.held(unit.id))
         .collect();
     let below_quota = |count: usize| {
         if tuning.group_forces {
@@ -448,6 +450,21 @@ fn strike_by_ways(
         return;
     }
     let mut claimed = assignments(state, strike, tuning.next_gen);
+    // Match the actual flight to the one checked for lethal damage, friendly
+    // clearance and route safety. A different jet must not inherit its job.
+    let mut ready = ready;
+    for (target, pilot) in std::mem::take(&mut orders.spy_cover) {
+        if claimed.contains(&target) { continue; }
+        let Some(index) = ready.iter().position(|j| j.id == pilot) else {continue};
+        let Some(guard) = view.contact(target) else {continue};
+        let jet = ready.remove(index);
+        if tuning.air_lessons {
+            orders.strike(state, &[jet], guard);
+        } else {
+            orders.attack(state, &[jet], guard);
+        }
+        claimed.insert(target);
+    }
     let mut ready = ready.as_slice();
     for _ in 0..MAX_FLIGHTS {
         if ready.is_empty() {
@@ -593,7 +610,7 @@ pub(super) fn hunt_with_drones(
         .filter(|enemy| {
             sim.entities().get(enemy.id).is_some_and(|entity| {
                 entity.category().is_unit()
-                    && !entity.parasite().is_infested()
+                    && !sim.entities().parasite(enemy.id).is_infested()
             })
         })
         .filter(|enemy| profiles.get(enemy.type_id).is_some_and(|p| !p.naval))

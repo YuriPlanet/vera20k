@@ -5,7 +5,7 @@
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_build::find_high_bridge_record;
+use crate::sim::pathfinding::zone::find_high_bridge_record;
 
 use super::{BridgeEndpointRecord, ordinary, ramp_repair::Family};
 

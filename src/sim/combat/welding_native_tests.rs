@@ -407,6 +407,7 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
     let target = TargetKind::Entity(roles["target"]);
     let shot = AdmittedFire {
         prepared: None,
+        attacker_override: None,
         snap: build_attacker_snapshot(
             actor,
             actor_hot.body_facing(),
@@ -447,6 +448,7 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
             &mut out,
             None,
             &mut crate::sim::world::FrameEffects::default(),
+            true,
         ),
         None
     );
@@ -910,7 +912,14 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
                 .entities
                 .get_mut_with_rearm_timer(owner)
                 .unwrap();
-            actor.rearm_after_fire(rearm_timer, int(&row["input"]["frame"]), rearm, &[], 0);
+            actor.rearm_after_fire(
+                rearm_timer,
+                int(&row["input"]["frame"]),
+                rearm,
+                &[],
+                0,
+                false,
+            );
             actor.seldom.weapon_burst.complete_shot(weapon.burst.max(1));
             (rof, rearm)
         });

@@ -620,8 +620,7 @@ mod tests {
         let id = sim
             .spawn_object_at_height("ZEP", house, x, y, 0, 6, rules)
             .unwrap();
-        let contact = sim.substrate.entities.get(id).unwrap();
-        assert!(contact.air_spatial_bucket().is_some());
+        assert!(sim.substrate.entities.air_spatial_bucket(id).is_some());
         crate::sim::arena_fixture::discover(sim, id);
         let owner = sim.interner.intern("Americans");
         sim.fog.mark_visible_for_owner(owner, x, y);
@@ -757,9 +756,7 @@ mod tests {
         cloak.set_state_for_test(2);
         sim.substrate
             .entities
-            .get_mut(foe)
-            .unwrap()
-            .set_cloak_for_test(Some(Box::new(cloak)));
+            .set_cloak_for_test(foe, Some(cloak));
         sim.session.set_binary_frame_for_test(INTERVAL);
         sim.service_flight(jet, &rules, &mut FrameEffects::default());
         assert!(sim.projectiles.iter().next().is_none());

@@ -644,6 +644,17 @@ pub struct ShpSpriteKey {
     pub house_color: HouseColorIndex,
 }
 
+impl ShpSpriteKey {
+    /// Whether this is a frame of an animation or a particle, which draws its
+    /// frames one after the other.
+    pub(super) fn is_animation(&self) -> bool {
+        matches!(
+            self.palette_context.image_kind(),
+            ShpImageKind::Animation | ShpImageKind::Particle
+        )
+    }
+}
+
 /// UV and offset data for one sprite within the SHP atlas.
 #[derive(Debug, Clone, Copy)]
 pub struct ShpSpriteEntry {
@@ -1340,6 +1351,7 @@ impl SpriteAtlas {
         };
         hd.set_active(true);
         let (entries, sources) = (&self.entries, &self.frame_sources);
+        let palettes = &self.palettes.colors;
         hd.load(
             device,
             queue,
@@ -1348,9 +1360,14 @@ impl SpriteAtlas {
             &palette_rows,
             |key| {
                 let entry = *entries.get(key)?;
-                let (shp, frame) = sources.get(key)?;
-                let indices = ShpFile::decode_frame(shp, *frame).ok()?;
-                Some((entry, indices))
+                let indexed = || {
+                    let (shp, frame) = sources.get(key)?;
+                    let palette = palettes.get(entry.source_palette.checked_sub(1)? as usize)?;
+                    let indices = ShpFile::decode_frame(shp, *frame).ok()?;
+                    Some((indices, palette.as_slice()))
+                };
+                let (indices, palette) = indexed().unwrap_or_default();
+                Some((entry, indices, palette))
             },
         );
     }
@@ -1387,6 +1404,11 @@ impl SpriteAtlas {
         if added && let Some(ramps) = ramps() {
             batch.write_picture_ramps(queue, &ramps);
         }
+    }
+
+    /// Whether page `page` is an SHP HD page (`render::hd_art::ShpHd`).
+    pub fn is_hd_page(&self, page: usize) -> bool {
+        matches!(&self.hd, Some(Some(hd)) if hd.is_page(page))
     }
 
     /// HD art's pictures of voxel units, when the pack has any.
@@ -1646,7 +1668,7 @@ impl SpriteAtlas {
             max_dim,
             |[width, height]| {
                 let size = [width, height].map(|side| GROWTH_PAGE_SIZE.max(side).min(max_dim));
-                let page = first_new + sizes.len();
+let page = first_new + sizes.len();
                 sizes.push(size);
                 (page, size)
             },
@@ -2871,61 +2893,22 @@ fn insert_object_keys(
             let seq_set = rules.and_then(|registry| registry.animation_sequence(type_str));
 
             if let Some(set) = seq_set {
-                // Data-driven: iterate Stand + Walk sequences (and others)
-                // to collect exactly the right frames.
-                use crate::rules::animation_sequence::SequenceKind;
-                let relevant_kinds: &[SequenceKind] = &[
-                    SequenceKind::Stand,
-                    SequenceKind::Walk,
-                    SequenceKind::Attack,
-                    SequenceKind::Idle1,
-                    SequenceKind::Idle2,
-                    SequenceKind::Die1,
-                    SequenceKind::Die2,
-                    SequenceKind::Die3,
-                    SequenceKind::Die4,
-                    SequenceKind::Die5,
-                    SequenceKind::Prone,
-                    SequenceKind::Crawl,
-                    SequenceKind::FireProne,
-                    SequenceKind::Down,
-                    SequenceKind::Up,
-                    SequenceKind::Cheer,
-                    SequenceKind::Paradrop,
-                    SequenceKind::Panic,
-                    SequenceKind::Deploy,
-                    SequenceKind::Undeploy,
-                    SequenceKind::Deployed,
-                    SequenceKind::DeployedFire,
-                    SequenceKind::DeployedIdle,
-                    SequenceKind::SecondaryFire,
-                    SequenceKind::SecondaryProne,
-                    SequenceKind::Swim,
-                    SequenceKind::Fly,
-                    SequenceKind::FireFly,
-                    SequenceKind::Hover,
-                    SequenceKind::Tread,
-                    SequenceKind::WetAttack,
-                    SequenceKind::WetIdle1,
-                    SequenceKind::WetIdle2,
-                    SequenceKind::Shovel,
-                    SequenceKind::AirDeathStart,
-                    SequenceKind::AirDeathFalling,
-                    SequenceKind::AirDeathFinish,
-                ];
-                for kind in relevant_kinds {
-                    if let Some(seq_def) = set.get(kind) {
-                        for f_idx in 0..seq_def.facings {
-                            for frame_offset in 0..seq_def.frame_count {
-                                // Use facing=0 for all infantry keys — the absolute
-                                // frame index already encodes the facing direction.
-                                // House variants share these absolute frame keys.
-                                insert(
-                                    seq_def.start_frame
-                                        + f_idx as u16 * seq_def.facing_multiplier
-                                        + frame_offset,
-                                );
-                            }
+                for def in set.definitions() {
+                    for slot in 0..def.facings {
+                        let start = crate::sim::animation_state::resolve_shp_frame_parts(
+                            i32::from(def.start_frame),
+                            i32::from(def.frame_count),
+                            i32::from(def.facing_multiplier),
+                            i32::from(slot),
+                            0,
+                        );
+                        // Blocks advance monotonically. Keep every representable key,
+                        // including those a short image resolves via shp_frame_index.
+                        let Ok(first) = u16::try_from(start) else {
+                            break;
+                        };
+                        for frame in (first..=u16::MAX).take(usize::from(def.frame_count)) {
+                            insert(frame);
                         }
                     }
                 }

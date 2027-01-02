@@ -416,6 +416,8 @@ pub(crate) enum ObjectExtrasRun {
         rank_insignia: Option<String>,
         background: Option<u32>,
         shield_background: Option<u32>,
+        /// VERA: a teammate's solid health bar (`TechnoExtras::teammate_bar`).
+        teammate_bar: Option<u32>,
         fills: std::ops::Range<u32>,
         scale: std::ops::Range<u32>,
         self_heal: Option<u32>,
@@ -440,6 +442,7 @@ pub(crate) enum ObjectExtrasRun {
 pub(crate) struct FrameHealthBar {
     pub background: Option<u32>,
     pub shield_background: Option<u32>,
+    pub teammate_bar: Option<u32>,
     pub fills: std::ops::Range<u32>,
 }
 
@@ -465,6 +468,7 @@ pub(crate) enum ExtrasDrawOp {
 /// One pairwise-disjoint wave of deferred zoomed frame health bars.
 pub(crate) struct FrameHealthBatch {
     pub backgrounds: std::ops::Range<u32>,
+    pub teammate_bars: std::ops::Range<u32>,
     pub fills: std::ops::Range<u32>,
 }
 
@@ -645,6 +649,19 @@ impl NativeDisplayOrder {
             policy,
         })
     }
+
+    pub(crate) fn anim_draw(&self, id: DrawId, surface_wake: bool) -> Option<ObjectDraw> {
+        let mut draw = self.object_draw(id, SpriteEncoding::Plain)?;
+        if surface_wake && draw.layer.0 == DisplayLayer::GROUND.index() {
+            // Hulls only read depth. Sailing up-screen can put an older ripple
+            // after the hull even with the wake's negative YSortAdjust. Draw
+            // it on Surface, using its absolute rank to keep wakes in order
+            // after existing Surface draws and before every Ground unit.
+            draw.display_order += self.starts[usize::from(draw.layer.0)] as u64;
+            draw.layer = TacticalLayer(DisplayLayer::SURFACE.index());
+        }
+        Some(draw)
+    }
 }
 
 /// Restore the Display draw order ([`NativeDisplayOrder`]) after the
@@ -692,6 +709,7 @@ pub(super) fn lower_object_instances_with_status(
 
     let mut layers: [ObjectLayerPass; 5] = std::array::from_fn(|_| ObjectLayerPass::default());
     let mut static_tree_pieces = Vec::new();
+    let mut ground_pads = Vec::new();
     for layer in order.chunk_by(|((a, _), _), ((b, _), _)| a == b) {
         let ((key, _), _) = layer[0];
         let lowered = &mut layers[usize::from(key.0)];
@@ -727,6 +745,11 @@ pub(super) fn lower_object_instances_with_status(
                     index
                 });
                 let shield_background = strip.shield_background.map(|instance| {
+                    let index = lowered.extras_instances.len() as u32;
+                    lowered.extras_instances.push(instance);
+                    index
+                });
+                let teammate_bar = strip.teammate_bar.map(|instance| {
                     let index = lowered.extras_instances.len() as u32;
                     lowered.extras_instances.push(instance);
                     index
@@ -812,6 +835,7 @@ pub(super) fn lower_object_instances_with_status(
                     rank_insignia: strip.rank_insignia,
                     background,
                     shield_background,
+                    teammate_bar,
                     fills: start..end,
                     scale: end..scale_end,
                     self_heal,
@@ -857,6 +881,7 @@ pub(super) fn lower_object_instances_with_status(
                         rank_insignia: rank_insignia.clone(),
                         background: None,
                         shield_background: None,
+                        teammate_bar: None,
                         fills: fills.start..fills.start,
                         scale: fills.start..fills.start,
                         self_heal: None,
@@ -920,6 +945,7 @@ pub(super) fn lower_object_instances_with_status(
                 rank_insignia,
                 background,
                 shield_background,
+                teammate_bar,
                 fills,
                 scale,
                 self_heal,
@@ -945,6 +971,7 @@ pub(super) fn lower_object_instances_with_status(
                     || rank.is_some()
                     || background.is_some()
                     || shield_background.is_some()
+                    || teammate_bar.is_some()
                     || !fills.is_empty()
                     || !scale.is_empty()
                     || self_heal.is_some()
@@ -974,6 +1001,7 @@ pub(super) fn lower_object_instances_with_status(
                         rank_insignia,
                         background,
                         shield_background,
+                        teammate_bar,
                         fills,
                         scale,
                         self_heal,
@@ -1049,7 +1077,15 @@ pub(super) fn lower_object_instances_with_status(
                 ParentSprites::Building(span) => {
                     let pieces = &mut sprites.building_pieces[span.range()];
                     pieces.sort_by_key(|piece| building_piece_order(piece.kind));
+                    // A building with an empty body frame (e.g. NATBNK) has just
+                    // a ground pad for its base. Draw that surface before any
+                    // building shadow can store -4 and reject the pad at -3.
+                    // Keep its own shadow, HD edge and turret in their slots.
+                    let pad_only = pieces
+                        .first()
+                        .is_some_and(|p| p.kind == BuildingPieceKind::Bib);
                     for piece in pieces {
+                        let ground_pad = pad_only && piece.kind == BuildingPieceKind::Bib;
                         let overlay = piece.kind == BuildingPieceKind::PoweredOrActiveOverlay;
                         let piece = ObjectPieceInstance {
                             target: piece.target,
@@ -1060,7 +1096,9 @@ pub(super) fn lower_object_instances_with_status(
                         // Building6D9920 ->43CEA0(...,0) draws43D290's base
                         // before rally6D4648. Display6D916C passes1 instead:
                         //43CEA0 dispatches only the voxel turret43DA80 there.
-                        let runs = if overlay {
+                        let runs = if ground_pad {
+                            &mut ground_pads
+                        } else if overlay {
                             &mut lowered.runs
                         } else {
                             &mut lowered.building_base_runs
@@ -1072,6 +1110,11 @@ pub(super) fn lower_object_instances_with_status(
             if !refused && !entry.tail_draws.is_empty() {
                 push_surface_draws(lowered, entry.tail_draws.iter().copied());
             }
+        }
+        if !ground_pads.is_empty() {
+            lowered
+                .building_base_runs
+                .splice(..0, ground_pads.drain(..));
         }
         for (owner, span) in static_tree_pieces.drain(..).rev() {
             for piece in &sprites.pieces[span.range()] {
@@ -1173,6 +1216,7 @@ fn push_object_piece(
             | ObjectTexture::UnitPosePage(_)
             | ObjectTexture::ShpPage(_)
             | ObjectTexture::TerrainShp(crate::render::terrain_draw::TerrainPiece::Body)
+            | ObjectTexture::TerrainShp4x(crate::render::terrain_draw::TerrainPiece::Body)
     ) && piece.instance.draw_state.native_selector_bits() & 6 != 0
         && piece.instance.draw_state.fx_flags & crate::render::draw_state::FX_SHADOW == 0;
     // Anim42389E can select the no-Z shadow leaf496250. Its nonzero index
@@ -1765,6 +1809,53 @@ mod tests {
                 .collect::<Vec<_>>(),
             [ObjectTexture::ShpPage(0)]
         );
+    }
+
+    #[test]
+    fn a_standalone_bib_receives_shadows_from_either_display_order() {
+        use crate::render::terrain_draw::TerrainPiece;
+        let image = ObjectTexture::ShpPage(0);
+        let shadow = ObjectTexture::SpriteAtlasEdit(0, TerrainPiece::Shadow);
+        let piece = |kind, target, marker| PlannedBuildingPieceInstance {
+            kind,
+            policy: BlitPolicy::opaque(SpriteEncoding::Plain),
+            target,
+            instance: marked_piece(target, marker).instance,
+        };
+        for ids in [[1, 2], [2, 1]] {
+            let order = NativeDisplayOrder::new(&ids);
+            let mut plan = PlannedObjects::default();
+            plan.building(
+                plain_parent(&order, 1),
+                [
+                    piece(BuildingPieceKind::Body, image, 11),
+                    piece(BuildingPieceKind::Shadow, shadow, 12),
+                    piece(BuildingPieceKind::Bib, image, 13),
+                ],
+            );
+            plan.building(
+                plain_parent(&order, 2),
+                [
+                    piece(BuildingPieceKind::Bib, image, 21),
+                    piece(BuildingPieceKind::BibShadow, shadow, 22),
+                ],
+            );
+            let pass = lower_ground_object_instances(plan);
+            let draws = pass
+                .building_base_runs
+                .iter()
+                .flat_map(|run| run.start..run.start + run.count)
+                .map(|i| pass.instances[i as usize].draw_state.fx_flags)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                draws,
+                if ids[0] == 1 {
+                    [21, 11, 12, 13, 22]
+                } else {
+                    [21, 22, 11, 12, 13]
+                }
+            );
+        }
     }
 
     #[test]

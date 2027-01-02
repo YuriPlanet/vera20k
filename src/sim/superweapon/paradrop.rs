@@ -98,7 +98,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::add_cargo_members;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUp;
@@ -174,11 +174,7 @@ pub(crate) fn launch(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(target_rx, target_ry, 0).into();
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, world));
     let Some(cell) = drop_cell(
         playfield_bounds,
         playfield_size_height,
@@ -760,7 +756,7 @@ pub(crate) fn send_planes(
         .entities
         .get_mut_with_target_and_passive_scan(plane)
         .expect("constructed plane");
-    crate::sim::mission::concrete_effects::represented_assign_target(
+    let assigned = crate::sim::mission::concrete_effects::represented_assign_target(
         entity,
         plane_mission,
         attack_target,
@@ -769,6 +765,23 @@ pub(crate) fn send_planes(
         rules.ares_form(),
         rules.keeps_interrupted_burst(),
     );
+    if assigned {
+        crate::sim::combat::gattling::apply_rate_down_target_reset(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            &sim.terrain_objects,
+            plane,
+            rules,
+            frame_effects,
+        );
+    }
     let spawn = phobos_reinforcement_spawn(
         rules,
         plane_type,

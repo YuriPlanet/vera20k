@@ -151,6 +151,7 @@ pub struct HierarchyEdgeBuckets {
 }
 
 impl HierarchyEdgeBuckets {
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn new() -> Self {
         Self::for_level(false)

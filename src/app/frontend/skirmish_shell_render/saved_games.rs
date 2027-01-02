@@ -15,9 +15,9 @@ use super::{SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::input::menus_state::MatchMenusState;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::sim_host::SimHost;
-use crate::app::input::menus_state::MatchMenusState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
@@ -67,7 +67,7 @@ fn row_cells<I>(
         let (date, time) = file_time(entry.last_write_time).unwrap_or_default();
         let mut row = CellRow::default();
         for (text, x, w) in [
-            (entry.description.display_text(), 2, 249),
+            (entry.list_description(), 2, 249),
             (date, 255, 56),
             (time, 315, 0),
         ] {

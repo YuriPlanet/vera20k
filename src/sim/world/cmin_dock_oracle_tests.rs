@@ -192,6 +192,12 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
     }
     let nav = input.get("nav").filter(|n| !n.is_null()).map(cell);
     let terrain = s.sim.map.resolved_terrain.clone();
+    if input["locked"] == true {
+        s.sim.substrate.entities.set_paralysis_for_test(
+            s.miner,
+            crate::sim::timer::CdTimer::started(frame as i32, 30),
+        );
+    }
     let (entity, status) = s
         .sim
         .substrate
@@ -233,11 +239,8 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
     entity
         .lift_mut()
         .set_swap_active_for_test(input["swap_6ad"] == true);
-    if input["locked"] == true {
-        entity
-            .parasite_mut()
-            .set_paralysis_for_test(crate::sim::timer::CdTimer::started(frame as i32, 30));
-    }
+    // (Paralysis is set before the hand-out below, through the store
+    // column; see the `locked` arm at the top of this fixture.)
     if input["warp_out"] == true {
         entity.set_temporal_for_test(
             status,

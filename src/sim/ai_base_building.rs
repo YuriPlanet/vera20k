@@ -86,7 +86,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::{PowerState, PowerStates};
 use crate::sim::production::ProductionState;
 use crate::sim::production::find_factory;
@@ -422,6 +422,12 @@ impl HouseAiProduction {
         self.mode = mode;
     }
 
+    /// VERA: chooses `building` itself, whatever the base planner would put
+    /// first.
+    pub(crate) fn choose_building(&mut self, building: i32) {
+        self.building_choice = building;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_for_test(&mut self, mode: i32, building_choice: i32, naval_allowed: bool) {
         self.mode = mode;
@@ -734,10 +740,21 @@ fn unit_choice_is_harvester(
     let Some(house) = houses.get(&owner) else {
         return false;
     };
+    // VERA: a base its player may come back to that has no miner builds no
+    // soldiers beside one. Yuri's Slave Miner is no `HarvesterUnit=`.
+    let choice = house.ai_unit_choices().get(UnitChoiceKind::Unit);
+    if house.player_may_return()
+        && house.tracking().resource_gatherers() <= 0
+        && rules
+            .type_array_at(ObjectCategory::Vehicle, choice)
+            .is_some_and(|unit| unit.resource_gatherer)
+    {
+        return true;
+    }
     let country_bit = rules.country_owner_mask(interner.resolve(house.house_type_id()));
     crate::sim::ai_buildable::first_owner_compatible_harvester(rules, country_bit)
         .and_then(|harvester| rules.type_array_index(ObjectCategory::Vehicle, &harvester.id))
-        .is_some_and(|index| index == house.ai_unit_choices().get(UnitChoiceKind::Unit))
+        .is_some_and(|index| index == choice)
 }
 
 /// Whether `node` is an unplaced WallTower node that `choose_building` routes
@@ -1091,7 +1108,7 @@ fn node_is_open_in_plan(
 
 /// Whether choosing `ty` requires splicing a power plant first, given `power`
 /// plus any pending drain (`extra_drain`) from already-chosen/queued structures.
-fn building_needs_power_splice(
+pub(crate) fn building_needs_power_splice(
     power: &PowerState,
     rules: &RuleSet,
     session: &ScenarioSession,
@@ -2764,7 +2781,8 @@ fn exit_building_placement(
             && node.is_some_and(|i| plan_node(&sim.houses, owner, i).retry_count > 0);
         let needs_open_site = locked_wall_site.is_none()
             && vera_site.is_none()
-            && (building_site_invalid || touches_tech_wall || retry_shipyard);
+            && (building_site_invalid || touches_tech_wall || retry_shipyard
+                || near_pending_refinery(&sim.houses, owner, sim.session.battle_frame(), rules, ty, site));
         let site = if commander && needs_open_site {
             match open_site(
                 sim.playfield_bounds(),
@@ -3268,6 +3286,26 @@ pub(crate) struct OpenSiteTest<'a> {
     pub ty: &'a ObjectType,
 }
 
+// A factory started at home can finish on the frame an outpost deploys.
+// Prefer another legal site while its first refinery is waiting for a slot.
+pub(super) fn near_pending_refinery(
+    houses: &Houses, owner: InternedId, frame: u32, rules: &RuleSet,
+    ty: &ObjectType, site: (i16, i16),
+) -> bool {
+    let Some(house) = houses.get(&owner) else { return false };
+    let Some(trip) = house.vera_commander().and_then(|s| s.outpost_refinery) else {
+        return false;
+    };
+    if frame.saturating_sub(trip.since) >= 180 || ty.naval || ty.refinery
+        || ty.construction_yard || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+    {
+        return false;
+    }
+    let dx = i64::from(site.0) - i64::from(trip.goal.0);
+    let dy = i64::from(site.1) - i64::from(trip.goal.1);
+    dx * dx + dy * dy <= 12 * 12
+}
+
 impl OpenSiteTest<'_> {
     /// The level of the cell (x, y).
     pub(crate) fn level(&self, x: i32, y: i32) -> i32 {
@@ -3309,6 +3347,11 @@ impl OpenSiteTest<'_> {
             return None;
         };
         if (sx, sy) == (0, 0) {
+            return None;
+        }
+        if near_pending_refinery(self.houses, self.owner, self.session.battle_frame(),
+            self.rules, ty, (sx, sy))
+        {
             return None;
         }
         if let Some(providers) = providers

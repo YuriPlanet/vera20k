@@ -314,27 +314,18 @@ pub(crate) fn build_identity() -> BuildIdentity {
     }
 }
 
-/// The process sources startup loads (config INI roots, personal rules,
-/// neutral archives) from the game folder and the selected `active_mod`, with the
-/// startup Rules and shell projection their first load returns
-/// (`ProcessAssets::initialize_sources_if_needed`). `load_audio_index` reads
-/// the audio bag's index too, as startup does; it costs a hash of the bag.
-pub(crate) fn load_process_sources(
+/// Mount the same sources for probes that need just one INI and for probes
+/// that also need the processed rules, country list and shell projection.
+pub(crate) fn open_probe_assets(
     config: &crate::util::config::GameConfig,
-    personal_rules: crate::rules::personal_rules::PersonalRules,
     media_archive_mode: MediaArchiveMode,
-    active_mod: Option<crate::app::mods::ActiveMod>,
+    active_mod: Option<&crate::app::mods::ActiveMod>,
     ares_setting: crate::util::ares_launch::AresSetting,
     kratos_setting: crate::util::kratos_launch::KratosSetting,
     phobos_setting: crate::util::phobos_launch::PhobosSetting,
-    load_audio_index: bool,
-) -> Result<(
-    ProcessAssets,
-    Option<crate::rules::ruleset::RuleSet>,
-    Option<crate::rules::ini_parser::IniFile>,
-)> {
+) -> Result<(AssetManager, crate::assets::mod_definition::ResourceConfig)> {
     let (resources, ares_setting, kratos_setting, phobos_setting) = crate::app::mods::resources_for(
-        active_mod.as_ref(),
+        active_mod,
         &config.ini,
         media_archive_mode,
         ares_setting,
@@ -357,14 +348,44 @@ pub(crate) fn load_process_sources(
     assets.set_kratos_setting(kratos_setting);
     assets.set_npatch_setting(npatch_setting);
     assets.set_phobos_setting(phobos_setting);
+    Ok((assets, resources))
+}
+
+/// The process sources startup loads (config INI roots, personal rules,
+/// neutral archives) from the game folder and the selected `active_mod`, with the
+/// startup Rules and shell projection their first load returns
+/// (`ProcessAssets::initialize_sources_if_needed`). `load_audio_index` reads
+/// the audio bag's index too, as startup does; it costs a hash of the bag.
+pub(crate) fn load_process_sources(
+    config: &crate::util::config::GameConfig,
+    personal_rules: crate::rules::personal_rules::PersonalRules,
+    media_archive_mode: MediaArchiveMode,
+    active_mod: Option<crate::app::mods::ActiveMod>,
+    ares_setting: crate::util::ares_launch::AresSetting,
+    kratos_setting: crate::util::kratos_launch::KratosSetting,
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
+    load_audio_index: bool,
+) -> Result<(
+    ProcessAssets,
+    Option<crate::rules::ruleset::RuleSet>,
+    Option<crate::rules::ini_parser::IniFile>,
+)> {
+    let (mut assets, resources) = open_probe_assets(
+        config,
+        media_archive_mode,
+        active_mod.as_ref(),
+        ares_setting,
+        kratos_setting,
+        phobos_setting,
+    )?;
     let mut process = ProcessAssets::new(media_archive_mode, load_audio_index)
         .with_resources(resources)
         .with_mod_name(active_mod.map(|active| active.folder))
         .with_personal_rules(personal_rules)
-        .with_ares_setting(ares_setting)
-        .with_kratos_setting(kratos_setting)
-        .with_npatch_setting(npatch_setting)
-        .with_phobos_setting(phobos_setting);
+        .with_ares_setting(assets.ares_setting())
+        .with_kratos_setting(assets.kratos_setting())
+        .with_npatch_setting(assets.npatch_setting())
+        .with_phobos_setting(assets.phobos_setting());
     // Startup reads this game's INIs as its launch does
     // (`rules::ares_switch::ares_way`); a caller that plays the game says so
     // after (`AssetManager::open_for_play`).

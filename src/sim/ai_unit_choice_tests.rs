@@ -718,10 +718,12 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
         "[General]\nHarvesterUnit=MINER\nHarvestersPerRefinery=2,2,2\nBaseUnit=RIG\n\
          [IQ]\nHarvester=0\n[AI]\nBuildRefinery=REF\nBuildConst=YARD\n\
          [Countries]\n0=Russians\n1=Americans\n[Russians]\nSide=Nod\n[Americans]\nSide=GDI\n\
-         [VehicleTypes]\n0=RIG\n1=MINER\n\
+         [VehicleTypes]\n0=RIG\n1=MINER\n2=BOAT\n\
+         [BOAT]\nStrength=200\nCost=500\nSpeed=5\nOwner=Russians\nTechLevel=1\nNaval=yes\n\
          [RIG]\nStrength=400\nCost=3000\nSpeed=6\nOwner=Russians\nTechLevel=1\nDeploysInto=YARD\n\
          [MINER]\nStrength=600\nCost=1400\nSpeed=4\nOwner=Russians\nTechLevel=1\nHarvester=yes\nResourceGatherer=yes\n\
-         [BuildingTypes]\n0=REF\n1=FACTORY\n2=YARD\n\
+         [BuildingTypes]\n0=REF\n1=FACTORY\n2=YARD\n3=DOCK\n\
+         [DOCK]\nStrength=900\nCost=1000\nOwner=Russians\nTechLevel=1\nFactory=UnitType\nNaval=yes\n\
          [FACTORY]\nStrength=1000\nCost=2000\nOwner=Russians\nTechLevel=1\nFactory=UnitType\n\
          [YARD]\nStrength=800\nCost=3000\nOwner=Russians\nTechLevel=1\nConstructionYard=yes\nFactory=BuildingType\n\
          [REF]\nStrength=900\nCost=2000\nOwner=Russians\nTechLevel=1\nRefinery=yes\nResourceDestination=yes\n",
@@ -796,6 +798,39 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
     plan.reserve = 850;
     assert_eq!(pick(&mut sim, 2249, miner), -1);
     assert_eq!(pick(&mut sim, 2250, -1), miner);
+
+    // The reserve already includes this replacement. A ship can use the
+    // remaining credits, but never the balance of another queued vehicle.
+    {
+        use crate::sim::production::ProductionCategory::Vehicle;
+        let mut fleet = sim.clone();
+        fleet.spawn_object("DOCK", "Russians", 24, 12, 0, &rules).unwrap();
+        let boat = rules.type_array_index(ObjectCategory::Vehicle, "BOAT").unwrap();
+        let plan = fleet.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap()
+            .plan_mut_for_test();
+        plan.naval = vec![boat];
+        let mcv = fleet.interner.get("RIG").unwrap();
+        let worker = fleet.interner.get("MINER").unwrap();
+        let mut queued = fleet.clone();
+        let factories = fleet.production_mut_for_test().factories_mut();
+        assert!(factories.test_enqueue_kernel(owner, Vehicle, mcv, 1, 850));
+        assert_eq!(pick(&mut fleet, 1349, boat), -1);
+        assert_eq!(pick(&mut fleet, 1350, -1), boat);
+        assert_eq!(pick(&mut fleet, 1350, boat), boat);
+
+        // The queued MCV has not received any payments yet.
+        queued.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap()
+            .plan_mut_for_test().reserve = 3000;
+        let factories = queued.production_mut_for_test().factories_mut();
+        assert!(factories.test_enqueue_kernel(owner, Vehicle, worker, 1, 350));
+        assert!(!factories.test_enqueue_kernel(owner, Vehicle, mcv, 2, 3000));
+        let line = factories.view(owner, Vehicle).unwrap();
+        assert_eq!(line.object.unwrap().type_id, worker);
+        assert_eq!(line.queue.front().unwrap().type_id, mcv);
+        assert_eq!(pick(&mut queued, 3849, -1), -1);
+        assert_eq!(pick(&mut queued, 3850, -1), boat);
+    }
+
     // Another vehicle finished before this cached order could start.
     sim.spawn_object("RIG", "Russians", 21, 8, 0, &rules)
         .unwrap();
@@ -817,4 +852,21 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
     sim.spawn_object("YARD", "Russians", 18, 8, 0, &rules)
         .unwrap();
     assert_eq!(pick(&mut sim, 1400, -1), miner);
+}
+
+#[test]
+fn use_the_other_line_only_when_exactly_one_factory_is_working() {
+    assert_eq!(idle_line(Some(710), None), Some((UnitChoiceKind::NavalUnit, 710)));
+    assert_eq!(idle_line(None, Some(400)), Some((UnitChoiceKind::Unit, 400)));
+    assert_eq!(idle_line(Some(300), Some(0)), None);
+    assert_eq!(idle_line(None, None), None);
+}
+
+#[test]
+fn a_new_shortlist_only_displaces_a_weaker_idle_suggestion() {
+    assert!(!outranked(&[7, 4, 2], 0, 2, 4));
+    assert!(outranked(&[7, 4, 2], 0, 1, 4));
+    assert!(outranked(&[7, 4, 2], 1, 2, 4));
+    assert!(!outranked(&[7, 4, 2], 1, 2, 7));
+    assert!(!outranked(&[], 0, 0, 4));
 }

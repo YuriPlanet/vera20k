@@ -33,6 +33,18 @@ impl Arrival {
         }
     }
 
+    pub(super) fn goal(&self) -> Point {
+        self.goal
+    }
+
+    /// The same slot for an order taken up again after a pause.
+    pub(super) fn resumed(self, now: u32) -> Self {
+        Self {
+            issued: now,
+            ..self
+        }
+    }
+
     pub(super) fn extend_for_pacing(&mut self, now: u32) {
         if now.wrapping_sub(self.issued) <= self.lifetime {
             self.lifetime = self.lifetime.saturating_add(1);
@@ -93,9 +105,12 @@ impl PathBatch {
         })
     }
 
-    pub(crate) fn cancel_arrival(&mut self, actor: u64) {
+    /// Forget the vehicle's order. The answer is the move it was on, for an
+    /// order that continues it ([`Self::prepare_move`]).
+    pub(crate) fn cancel_arrival(&mut self, actor: u64) -> Option<super::back_out::Trip> {
         self.arrivals.remove(&actor);
         self.files.remove(&actor);
+        self.trips.remove(&actor)
     }
 }
 

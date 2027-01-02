@@ -65,19 +65,26 @@ pub fn start_again(restart: Restart) {
         let piped = !package
             .as_ref()
             .is_some_and(|bundle| bundle.extension().is_some_and(|kind| kind == "app"));
-        let mut command = command(restart, std::env::args_os().skip(1).collect(), package, executable);
+        let mut command = command(
+            restart,
+            std::env::args_os().skip(1).collect(),
+            package,
+            executable,
+        );
         let passing = piped
             && restart.should_pass_decoder()
             && crate::util::content_crypt::pass_to_child(&mut command);
+        crate::util::logging::close_file_logger_for_restart();
         let mut child = command.spawn()?;
         if passing {
             // Exiting immediately would terminate the writer in the middle of the handoff.
-            let handed = crate::util::content_crypt::finish_pass_to_child(&mut child).and_then(
-                |done| match done.recv_timeout(std::time::Duration::from_secs(10)) {
-                    Ok(result) => result,
-                    Err(error) => Err(std::io::Error::other(error)),
-                },
-            );
+            let handed =
+                crate::util::content_crypt::finish_pass_to_child(&mut child).and_then(|done| {
+                    match done.recv_timeout(std::time::Duration::from_secs(10)) {
+                        Ok(result) => result,
+                        Err(error) => Err(std::io::Error::other(error)),
+                    }
+                });
             if let Err(error) = handed {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -87,10 +94,17 @@ pub fn start_again(restart: Restart) {
         Ok(child)
     });
     match started {
-        Ok(_) => log::info!("Starting VERA20k again"),
-        Err(error) => log::warn!("Could not start VERA20k again: {error}"),
+        Ok(_) => crate::util::logging::log_after_file_writer_stop(
+            log::Level::Info,
+            module_path!(),
+            "Starting VERA20k again",
+        ),
+        Err(error) => crate::util::logging::log_after_file_writer_stop(
+            log::Level::Warn,
+            module_path!(),
+            &format!("Could not start VERA20k again: {error}"),
+        ),
     }
-    log::logger().flush();
 }
 
 /// Relaunch with the unrelated arguments intact. Only drop the switch that

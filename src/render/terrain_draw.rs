@@ -357,6 +357,8 @@ struct DepthEditGpu {
     read_write: DepthEditPipelines,
     /// The same admission without a Z store.
     read_only: DepthEditPipelines,
+    /// The soft edge of an HD page's shadow, after the shadow itself; no Z store.
+    shadow_edge: wgpu::RenderPipeline,
     resolve: wgpu::RenderPipeline,
     counts_layout: wgpu::BindGroupLayout,
 }
@@ -866,7 +868,7 @@ impl TerrainDrawRenderer {
                 operation: wgpu::BlendOperation::Add,
             };
             // A body writes colour and resets its count; a shadow only adds
-            // 1/255 to the count. Both store Z through the live depth test,
+            // to it (`SHADOW_COUNT_STEP`). Both store Z through the live depth test,
             // except in a read-only interval.
             let edit = |fragment, shadow: bool, depth_compare, stores_z: bool| {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -977,6 +979,12 @@ impl TerrainDrawRenderer {
                 }
             };
             DepthEditGpu {
+                shadow_edge: edit(
+                    "fs_depth_shadow_edge",
+                    true,
+                    wgpu::CompareFunction::Less,
+                    false,
+                ),
                 read_write: pipelines("fs_depth_body", "fs_depth_body_wrapped", true),
                 read_only: pipelines(
                     "fs_depth_read_only_body",
@@ -1526,7 +1534,8 @@ impl TerrainDrawRenderer {
     /// The pending read-write interval. One wave, its overlaps replayed
     /// inside it, keeps its snapshot and edit (one pass and a tail); an
     /// interval needing more waves draws in one pass against the live depth
-    /// test, plus a words pass when shadows halve.
+    /// test, plus a words pass when shadows halve, and so does every interval
+    /// while HD art draws, whose shadows have soft edges only there.
     fn draw_read_write<'texture>(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1539,7 +1548,9 @@ impl TerrainDrawRenderer {
         tactical: [u32; 4],
         tail: &mut Option<LiveTail>,
     ) -> TerrainBatchStats {
-        let stats = if self.batches.stats().waves > 1 && !self.depth_commands.is_empty() {
+        let stats = if (self.batches.stats().waves > 1 || batch.hd_edges())
+            && !self.depth_commands.is_empty()
+        {
             let commands = std::mem::take(&mut self.depth_commands);
             let steps: Vec<_> = edit_steps(&commands).collect();
             let stats = self.draw_depth_run(
@@ -1646,6 +1657,7 @@ impl TerrainDrawRenderer {
             pass.set_bind_group(0, batch.camera_bind_group(), &[]);
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.set_scissor_rect(clip_x, clip_y, clip_w, clip_h);
+            let hd_edges = batch.hd_edges();
             let mut bound_atlas = None;
             let mut bound_pipeline: Option<(RenderZPolicy, TerrainPiece, bool)> = None;
             let mut i = 0;
@@ -1699,6 +1711,11 @@ impl TerrainDrawRenderer {
                         bound_pipeline = Some(key);
                     }
                     pass.draw(0..6, start..start + count);
+                    if hd_edges && draw.piece == TerrainPiece::Shadow {
+                        pass.set_pipeline(&gpu.shadow_edge);
+                        pass.draw(0..6, start..start + count);
+                        bound_pipeline = None;
+                    }
                     i += count as usize;
                 } else {
                     let key = (draw.render_z, draw.piece, false);
@@ -1709,6 +1726,11 @@ impl TerrainDrawRenderer {
                     pass.set_pipeline(wrapped);
                     bound_pipeline = Some((draw.render_z, draw.piece, true));
                     pass.draw(0..6, draw.index..draw.index + 1);
+                    if hd_edges && draw.piece == TerrainPiece::Shadow {
+                        pass.set_pipeline(&gpu.shadow_edge);
+                        pass.draw(0..6, draw.index..draw.index + 1);
+                        bound_pipeline = None;
+                    }
                     i += 1;
                 }
             }

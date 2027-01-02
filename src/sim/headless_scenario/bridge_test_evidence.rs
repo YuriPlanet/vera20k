@@ -5,7 +5,7 @@ use crate::rules::terrain_rules::LandType;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::world::Simulation;
 use serde_json::{Value, json};
 
@@ -34,8 +34,8 @@ pub fn navigation_snapshot(
             let records: Vec<_> =
                 (0..graph.record_slot_count())
                     .map(|index| {
-                        graph.record(index as crate::sim::pathfinding::zone_map::ZoneId).map_or(Value::Null, |record| {
-                let edges: Vec<_> = graph.edges(index as crate::sim::pathfinding::zone_map::ZoneId).iter()
+                        graph.record(index as crate::sim::pathfinding::zone::ZoneId).map_or(Value::Null, |record| {
+                let edges: Vec<_> = graph.edges(index as crate::sim::pathfinding::zone::ZoneId).iter()
                     .map(|edge| [u32::from(edge.neighbor), u32::from(edge.flag)]).collect();
                 json!({"parent":record.parent,"zone_type":record.zone_type,"edges":edges})
             })
@@ -743,6 +743,86 @@ fn repair_with_engineer(
         "ordinary repair must publish the bridge mutation to the frame output"
     );
     assert!(!crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(scene.sim(), hut_coord));
+}
+
+/// Exercise the crossing without external assets. Reload while the lower
+/// tank is driving, then remove only its support under two parked tanks.
+#[cfg(all(test, tests_scenario))]
+#[test]
+fn crossing_orders_survive_reload_and_collapse_only_drops_one_tank() {
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::world::bridge_orchestrator::apply_bridge_damage_events;
+
+    crate::test_fixture::on_game_stack(|| {
+        let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::crossing_fixture();
+        let owner = sim.intern("Americans");
+        let pristine = sim.resolved_terrain().unwrap().clone();
+        *sim.real_cell_bridge_flags_0x1180_mut_for_test() =
+            pristine.capture_real_cell_bridge_flags_0x1180();
+        let upper = sim.spawn_object("MTNK", owner, 16, 13, 0, &rules).unwrap();
+        let lower = sim.spawn_object("MTNK", owner, 12, 18, 0, &rules).unwrap();
+        let mut reloaded = false;
+        for (entity_id, level) in [(upper, 8), (lower, 4)] {
+            let order = Command::MoveToDeck {
+                entity_id,
+                target_rx: 16,
+                target_ry: 18,
+                level,
+            };
+            let record = sim.encode_megamission_record(owner, &order).unwrap();
+            assert!(sim.apply_command(
+                owner,
+                &Command::SynchronizedRecord { record },
+                Some(&rules)
+            ));
+            for _ in 0..250 {
+                sim.advance_tick(&[], Some(&rules), None, Some(&registry), 67);
+                if entity_id == lower && !reloaded && sim.entities().on_bridge(lower) {
+                    let bytes = GameSnapshot::save_validated(&sim, 1, 2, "crossing", 0);
+                    let mut restored =
+                        GameSnapshot::load_validated(&bytes, 1, 2, sim.session().map_name())
+                            .unwrap()
+                            .sim;
+                    restored.restore_bridge_evidence_snapshot_for_test(
+                        &sim,
+                        pristine.clone(),
+                        &rules,
+                    );
+                    sim = restored;
+                    let nav = sim
+                        .entities()
+                        .get(lower)
+                        .unwrap()
+                        .navigation
+                        .nav_com()
+                        .unwrap();
+                    assert_eq!(nav.deck_level_at((16, 18)), Some(4));
+                    reloaded = true;
+                }
+            }
+        }
+        assert!(reloaded);
+        for (id, z) in [(upper, 8), (lower, 4)] {
+            let tank = sim.entities().get(id).unwrap();
+            let p = tank.position;
+            assert_eq!((p.rx(), p.ry(), p.z()), (16, 18, z));
+            assert!(sim.entities().on_bridge(id));
+            assert!(tank.navigation.nav_com().is_none());
+        }
+        let hit = BridgeDamageEvent {
+            rx: 16,
+            ry: 18,
+            damage: 301,
+            warhead_ref: sim.intern("SA"),
+            is_ion_cannon: true,
+            impact_z_leptons: 416,
+        };
+        assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+        assert!(sim.entities().get(lower).unwrap().is_falling_down());
+        assert!(sim.entities().on_bridge(upper));
+        assert!(!sim.entities().get(upper).unwrap().is_falling_down());
+    });
 }
 
 #[cfg(all(test, tests_scenario))]

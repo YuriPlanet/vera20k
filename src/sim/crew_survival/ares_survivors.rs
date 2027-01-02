@@ -14,7 +14,9 @@ use crate::sim::crew_survival::unlimbo_crew_request;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::scatter_cell_objects;
-use crate::sim::movement::{ScatterFlags, ground_pose, locomotor::MovementLayer, walk_head};
+use crate::sim::movement::{
+    CellScatter, ScatterFlags, ground_pose, locomotor::MovementLayer, walk_head,
+};
 use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::rng::SimRng;
@@ -208,7 +210,7 @@ impl Simulation {
                     (retained.0 as u16, retained.1 as u16),
                     layer,
                     None,
-                    ScatterFlags::new(true, true),
+                    CellScatter::Insist,
                     rules,
                 );
                 self.apply_call_follow_ups(rules, effects);
@@ -348,7 +350,9 @@ impl Simulation {
                             effects,
                         )
                     {
-                        if let Some((pilot, health)) = self.substrate.entities.get_mut_with_health(id) {
+                        if let Some((pilot, health)) =
+                            self.substrate.entities.get_mut_with_health(id)
+                        {
                             health.set(saved.health().max(10) / 2);
                             pilot.veterancy.inherit_raw(saved.experience());
                         }
@@ -428,6 +432,7 @@ impl Simulation {
                         let house = self.houses.get(&unit.owner())?;
                         ares_techno_crew_type(
                             &mut self.scenario_rng,
+                            &self.session,
                             rules,
                             unit,
                             object,
@@ -457,7 +462,9 @@ impl Simulation {
                             .entities
                             .get(unit_id)
                             .map(|unit| unit.veterancy.raw());
-                        if let Some((pilot, health)) = self.substrate.entities.get_mut_with_health(id) {
+                        if let Some((pilot, health)) =
+                            self.substrate.entities.get_mut_with_health(id)
+                        {
                             health.set(health.current() / 2);
                             if let Some(raw) = experience {
                                 pilot.veterancy.inherit_raw(raw);

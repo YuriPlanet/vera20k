@@ -168,6 +168,13 @@ impl JumpjetRuntime {
         true
     }
 
+    /// Phobos `JumpjetLocomotionClass_Unlimbo` (vtable slot `0x007ECDB8`): a
+    /// Jumpjet put on the map takes the heading its body has, so a first
+    /// take-off no longer starts from the link-time east.
+    pub fn take_body_facing(&mut self, body: super::FacingClass, frame: u32) {
+        self.flight.take_body_facing(body, frame);
+    }
+
     pub fn set_type_flags(
         &mut self,
         climb_ignore_building: bool,

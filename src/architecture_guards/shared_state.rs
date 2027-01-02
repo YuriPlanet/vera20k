@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ENGINE, blank_comments_and_literals, closing, count_identifier, engine_production_files,
-    production_files_in, source_files, strip_test_items, test_gated_files,
+    production_files_in, source_files, src_root, strip_test_items, test_gated_files,
 };
 
 /// Identifiers that enter the worker pool: the `sim::parallel` module (any
@@ -325,10 +325,33 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          cell without querying or stamping the live one.",
     ),
     (
-        "util/logging.rs",
+        "util/crash/windows.rs",
+        2,
+        "never looks a cell up: the Windows crash helper only moves process/thread \
+         handles, minidump buffers and crash reports",
+    ),
+    (
+        "util/diagnostics/events.rs",
+        4,
+        "never looks a cell up: the system-event background thread and its \
+         subprocess pipe readers only read external command output",
+    ),
+    (
+        "util/discord_ipc.rs",
         1,
-        "never looks a cell up: the log-writer thread writes formatted lines and \
-         rolls the log file over",
+        "the Discord worker sleeps between nonblocking reads of a local reply and never reads the map or any cell",
+    ),
+    (
+        "util/logging.rs",
+        17,
+        "never looks a cell up: the log-writer thread formats lines and rolls the \
+         log file over; other threads only enqueue records",
+    ),
+    (
+        "util/observability.rs",
+        9,
+        "never looks a cell up: the watchdog thread reads heartbeat atomics and \
+         writes stall diagnostics",
     ),
     (
         "util/content_crypt.rs",
@@ -499,8 +522,7 @@ fn top_level_offset(block: &str, needle: &str) -> Option<usize> {
 fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     const INPUT_DETACH: &str = "let _input = state.process_assets.shared_cell_dummy.detach();";
     const LASER_DETACH: &str = "let _laser = state.process_assets.shared_cell_dummy.detach();";
-    const UI_MOD_DETACH: &str =
-        "let _ui_modules = process_assets.shared_cell_dummy.detach();";
+    const UI_MOD_DETACH: &str = "let _ui_modules = process_assets.shared_cell_dummy.detach();";
 
     let input_files = production_files_in(&["app/input_driver.rs"]);
     let (_, raw_input) = input_files.first().expect("app/input_driver.rs");
@@ -559,10 +581,13 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
         .expect("key fn");
     let key_open = key_sig + input_clean[key_sig..].find('{').expect("key open");
     let key_body = extract_braced_block(&input_clean, key_open);
-    let chat_pos = top_level_offset(key_body, "if chat_key_edge(state, &edge)")
-        .expect("top-level chat_key_edge gate");
-    let key_detach = top_level_offset(key_body, INPUT_DETACH)
-        .expect("top-level detach in in_game_key_edge");
+    let chat_pos = top_level_offset(
+        key_body,
+        "if beacon_shortcut.is_none() && chat_key_edge(state, &edge)",
+    )
+    .expect("top-level chat_key_edge gate");
+    let key_detach =
+        top_level_offset(key_body, INPUT_DETACH).expect("top-level detach in in_game_key_edge");
     let hotkey_pos = key_body
         .find("handle_hotkey_pressed(")
         .expect("handle_hotkey_pressed dispatch");
@@ -580,7 +605,11 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     let laser_arm = tick_clean
         .find("LifecycleOutput::LaserUpdate")
         .expect("LaserUpdate lifecycle arm");
-    let laser_open = laser_arm + tick_clean[laser_arm..].find("=> {").expect("laser arm body") + 3;
+    let laser_open = laser_arm
+        + tick_clean[laser_arm..]
+            .find("=> {")
+            .expect("laser arm body")
+        + 3;
     let laser_body = extract_braced_block(&tick_clean, laser_open);
     assert_eq!(
         first_block_stmt(laser_body),
@@ -1166,6 +1195,151 @@ fn deref_impls_are_smart_pointers_or_guards() {
          an operation. A new smart pointer or guard goes in DEREF_TYPES with its reason."
     );
     assert!(stale.is_empty(), "stale DEREF_TYPES entr(ies): {stale:?}");
+}
+
+/// Pathfinding internals that consumers never name directly. Zone state goes
+/// through `sim::pathfinding::zone`; terrain/movement costs and path smoothing
+/// go through the re-exports at `sim::pathfinding`'s root.
+const PRIVATE_PATHFINDING_MODULES: &[&str] = &[
+    "zone_build",
+    "zone_hierarchy",
+    "zone_incremental",
+    "zone_map",
+    "zone_search",
+    "path_smooth",
+    "drive_distance",
+    "passability",
+    "terrain_speed",
+];
+
+fn next_path_token<'a>(code: &'a str, cursor: &mut usize) -> Option<&'a str> {
+    loop {
+        let rest = code.get(*cursor..)?;
+        let first = rest.chars().next()?;
+        if first.is_whitespace() {
+            *cursor += first.len_utf8();
+            continue;
+        }
+        if first.is_alphabetic() || first == '_' {
+            let mut end = first.len_utf8();
+            for ch in rest[first.len_utf8()..].chars() {
+                if ch.is_alphanumeric() || ch == '_' {
+                    end += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            *cursor += end;
+            return Some(&rest[..end]);
+        }
+        if rest.starts_with("::") {
+            *cursor += 2;
+            return Some("::");
+        }
+        *cursor += first.len_utf8();
+        return Some(&rest[..first.len_utf8()]);
+    }
+}
+
+/// Internal pathfinding module names reached through `pathfinding::...`,
+/// including module imports and grouped `use` trees.
+fn private_pathfinding_modules_in(code: &str) -> BTreeSet<&'static str> {
+    let mut found = BTreeSet::new();
+    let mut cursor = 0;
+    while let Some(token) = next_path_token(code, &mut cursor) {
+        if token != "pathfinding" || next_path_token(code, &mut cursor) != Some("::") {
+            continue;
+        }
+        match next_path_token(code, &mut cursor) {
+            Some("{") => {
+                let mut depth = 1usize;
+                let mut entry_start = true;
+                while let Some(token) = next_path_token(code, &mut cursor) {
+                    match token {
+                        "{" => {
+                            depth += 1;
+                            entry_start = false;
+                        }
+                        "}" => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                            entry_start = false;
+                        }
+                        "," if depth == 1 => entry_start = true,
+                        _ if depth == 1 && entry_start => {
+                            if let Some(&module) = PRIVATE_PATHFINDING_MODULES
+                                .iter()
+                                .find(|&&module| module == token)
+                            {
+                                found.insert(module);
+                            }
+                            entry_start = false;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some(module) => {
+                if let Some(&module) = PRIVATE_PATHFINDING_MODULES
+                    .iter()
+                    .find(|&&candidate| candidate == module)
+                {
+                    found.insert(module);
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Pathfinding's internal modules stay private; every other module reaches
+/// pathfinding through the declared `sim::pathfinding` root and `zone`
+/// surface.
+#[test]
+fn pathfinding_zone_consumers_use_the_declared_zone_surface() {
+    let files = source_files(src_root());
+    let gated = test_gated_files(files);
+    let mut offenders = Vec::new();
+    for file in files {
+        if file.rel.starts_with("sim/pathfinding/") || gated.contains(&file.rel) {
+            continue;
+        }
+        let Some(code) = file.production.as_deref() else {
+            continue;
+        };
+        for module in private_pathfinding_modules_in(code) {
+            offenders.push(format!("{}: {module}", file.rel));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "pathfinding internals used outside `sim::pathfinding`: {offenders:?}\n\
+         Use the declared `sim::pathfinding` root or `sim::pathfinding::zone` surface \
+         instead of an internal module path."
+    );
+}
+
+#[test]
+fn pathfinding_surface_guard_reads_direct_grouped_and_allowed_paths() {
+    let direct = private_pathfinding_modules_in(
+        "use crate::sim::pathfinding::zone_map; fn f() { let _ = crate::sim::pathfinding::terrain_speed::X; }",
+    );
+    assert!(direct.contains("zone_map"));
+    assert!(direct.contains("terrain_speed"));
+    let grouped = private_pathfinding_modules_in(
+        "use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_search::{search}};",
+    );
+    assert!(grouped.contains("passability"));
+    assert!(grouped.contains("zone_search"));
+    let allowed = private_pathfinding_modules_in(
+        "use crate::sim::pathfinding::zone::{ZoneGrid, ZoneId};\
+         use crate::sim::pathfinding::map_drive_distances;\
+         use crate::map::zone_build::component;",
+    );
+    assert!(allowed.is_empty(), "unexpected hits: {allowed:?}");
 }
 
 /// The engine boxes no iterator behind `IntoIterator`: a `for` loop over it

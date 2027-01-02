@@ -13,6 +13,9 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
             store.count_mission_ai_visit(id);
         }
     }
+    // Keep both a paid unit and a free clone among the surviving rows.
+    store.set_production_start_price(2, 700);
+    store.record_match_free_clone(4224);
     for id in (1..=4224).step_by(59) {
         store.remove(id);
     }
@@ -25,11 +28,19 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
             hash_entity(
                 entity,
                 store.hot_of(id).unwrap(),
+                store.cloak(id),
                 store.damage_fires(id),
                 store.rocking(id),
                 store.berserk(id),
                 store.low_bridge_tube_state(id),
                 store.gattling(id),
+                store.kratos_aircraft_attitude(id),
+                store.rare_links(id),
+                store.invulnerability(id),
+                &store.foot_air_value(id),
+                store.parasite(id),
+                store.production_start_price(id),
+                store.nominal_survivor(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -968,6 +979,45 @@ mod mission_authority_hash_tests {
         let mut sim = Simulation::new();
         sim.substrate.entities.insert(entity);
         sim.state_hash()
+    }
+
+    fn hash_with_kratos_attitude(
+        attitude: Option<
+            vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
+        >,
+    ) -> u64 {
+        let mut sim = Simulation::new();
+        sim.substrate
+            .entities
+            .insert(GameEntity::test_default(1, "ORCA", "Americans", 5, 5));
+        if let Some(attitude) = attitude {
+            sim.substrate.entities.set_kratos_aircraft_attitude(1, attitude);
+        }
+        sim.state_hash()
+    }
+
+    #[test]
+    fn kratos_aircraft_attitude_folds_only_when_active() {
+        use vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude;
+        let absent = hash_with_kratos_attitude(None);
+        // Level pitch and target are `Some` but inactive: fold nothing.
+        assert_eq!(
+            absent,
+            hash_with_kratos_attitude(Some(KratosAircraftAttitude::setup([1, 2, 3], 4))),
+            "level attitude folds nothing"
+        );
+        let active = hash_with_kratos_attitude(Some(
+            KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 4),
+        ));
+        assert_ne!(absent, active, "active attitude folds 0x3a71");
+        // A different type_ref folds differently.
+        assert_ne!(
+            active,
+            hash_with_kratos_attitude(Some(
+                KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 7)
+            )),
+            "type_ref reaches the fold"
+        );
     }
 
     fn hash_mission(fixture: MissionTestFixture) -> u64 {
@@ -2197,9 +2247,10 @@ mod building_anim_slot_hash_tests {
         };
         let mut sim_one = Simulation::new();
         let wh_one = sim_one.interner.intern("AP");
-        let _ = sim_one
-            .projectiles
-            .spawn(1, make_spawn(ProjectilePayload::new(50, wh_one, None, false)));
+        let _ = sim_one.projectiles.spawn(
+            1,
+            make_spawn(ProjectilePayload::new(50, wh_one, None, false)),
+        );
         let mut sim_boosted = Simulation::new();
         let wh_boosted = sim_boosted.interner.intern("AP");
         let _ = sim_boosted.projectiles.spawn(

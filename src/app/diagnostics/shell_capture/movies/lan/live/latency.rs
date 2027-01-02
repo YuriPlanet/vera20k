@@ -783,7 +783,11 @@ impl LatencyCapture {
             sim.entities().ion_blast_lift_pixels(actor),
             frame,
             owners.config.high_terrain_building_lift(),
-            rules.kratos(),
+            if rules.kratos() {
+                sim.entities().kratos_aircraft_pitch(actor)
+            } else {
+                0.0
+            },
             sim.entities().voxel_recoil(actor),
             sim.entities().rocking_angles_native(actor),
         );

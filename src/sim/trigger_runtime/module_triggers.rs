@@ -402,7 +402,6 @@ impl ModuleTriggers {
         !self.production_grants.is_empty()
     }
 
-
     /// The TechnoType IDs bound to a trigger with a decision handler for
     /// `kind`, ascending.
     pub fn decided_types(&self, kind: i32) -> BTreeSet<u32> {
@@ -557,6 +556,20 @@ impl ModuleTriggers {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Narrow a host-admitted house-wide subject subscription to object
+    /// instances. The host checks that every event admits subject binding.
+    /// Scope is already saved and hashed; it stays Object even after the
+    /// final binding is removed or its object leaves the world.
+    pub fn restrict_global_to_objects(&mut self, handle: u64) {
+        if let Some(trigger) = self.triggers.get_mut(&handle)
+            && trigger.is_global()
+        {
+            trigger.scope = TriggerScope::Object { weapon: false };
+            // House-wide latch state must not carry into an object instance.
+            self.instances.remove(&(handle, 0));
         }
     }
 
@@ -1021,6 +1034,14 @@ impl ModuleTriggers {
                 .all(|r| u64::try_from(r.trigger).is_ok_and(|h| known(&h)))
         {
             return Err("a module trigger binding or record names no trigger".into());
+        }
+        // Old draft checkpoints could contain a Global trigger with an object
+        // binding that dispatch ignored. Reject that ambiguous state rather
+        // than silently widening its subscription on restore.
+        if self.objects.values().chain(self.types.values()).flatten().any(|handle| {
+            self.triggers.get(handle).is_some_and(ModuleTrigger::is_global)
+        }) {
+            return Err("a global module trigger has an object/type binding".into());
         }
         let mut rebuilt = self.clone();
         rebuilt.rebuild_kinds();

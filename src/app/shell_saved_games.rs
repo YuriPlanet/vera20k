@@ -21,7 +21,9 @@ use crate::app::strings::Strings;
 use crate::map::rmg::SeedDescription;
 use crate::render::gpu::GpuContext;
 use crate::rules::campaign_loading::CampaignScenarioNames;
+use crate::rules::error::RulesError;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::snapshot::SnapshotError;
 use crate::sim::snapshot::repository::{SaveEntry, SaveRepository};
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::page::PageCue;
@@ -57,16 +59,22 @@ pub enum SavedGameEffect {
 #[derive(Debug)]
 pub enum SaveFileWork {
     /// Show the saves again, with this one selected.
-    ListSaves { select: PathBuf },
+    ListSaves {
+        select: PathBuf,
+    },
     /// Show the slots a copy of this older save can go to.
-    ListConversionSlots { source: PathBuf },
+    ListConversionSlots {
+        source: PathBuf,
+    },
     /// Copy an older save into a slot in the current format.
     Convert {
         source: PathBuf,
         description: SeedDescription,
         target_path: Option<PathBuf>,
     },
-    Delete { file_name: PathBuf },
+    Delete {
+        file_name: PathBuf,
+    },
 }
 
 /// One input of the open browser.
@@ -333,9 +341,15 @@ pub fn saved_game_row(
     mode: SavedSeedMode,
     other_version: &str,
 ) -> SavedSeedBrowserRow<PathBuf> {
-    let loadable = entry.header.is_compatible();
+    let compatible = entry.header.is_compatible();
+    let can_upgrade = SaveRepository::can_load_older(&entry.header);
+    let loadable = compatible || (mode == SavedSeedMode::Load && can_upgrade);
     let migratable = mode == SavedSeedMode::Load && SaveRepository::can_migrate(&entry.header);
-    let description = if loadable {
+    let version_label = crate::sim::snapshot::migration::save_version_label(
+        &entry.header,
+        crate::util::version::GAME_VERSION,
+    );
+    let description = if compatible || can_upgrade {
         entry.header.description
     } else {
         format!("{} {other_version}", entry.header.description)
@@ -346,6 +360,7 @@ pub fn saved_game_row(
         migratable,
         file_name: Some(entry.path),
         description: description.into(),
+        version_label,
         last_write_time,
     }
 }
@@ -410,7 +425,9 @@ pub fn input(
             ActiveBrowser::MainMenu(page) => page.key(code, text),
             ActiveBrowser::InGame(menus) => menus
                 .saved_game_browser_mut()
-                .map_or_else(Vec::new, |browser| saved_file_input::key(browser, code, text)),
+                .map_or_else(Vec::new, |browser| {
+                    saved_file_input::key(browser, code, text)
+                }),
         },
         SavedGameInput::InGamePointer(down) => in_game_pointer(&mut browser, place, down),
         SavedGameInput::Results(results) => results,
@@ -504,9 +521,11 @@ fn apply_outcome(
                 effects.push(SavedGameEffect::OpenReplays);
             }
         }
-        SavedSeedOutcome::BeginConvert(source) => effects.push(SavedGameEffect::Files(
-            SaveFileWork::ListConversionSlots { source },
-        )),
+        SavedSeedOutcome::BeginConvert(source) => {
+            effects.push(SavedGameEffect::Files(SaveFileWork::ListConversionSlots {
+                source,
+            }))
+        }
         SavedSeedOutcome::Delete(file_name) => {
             let prefix = strings.label("TXT_DELETE_FILE_QUERY", "Delete this file?");
             let Some(entry) = browser.state().and_then(|browser| {
@@ -517,7 +536,7 @@ fn apply_outcome(
             }) else {
                 return;
             };
-            let mut description = entry.description.display_text();
+            let mut description = entry.list_description();
             if description.is_empty()
                 && let Some(name) = file_name.file_name()
             {
@@ -683,17 +702,38 @@ pub fn report_saved_game_load_error(
     error: &PreparedLoadError,
 ) {
     log::warn!("Load Saved Game: {}: {error}", path.display());
-    let mut body = strings.label("TXT_ERROR_LOADING_GAME", "Error loading game.");
-    if let PreparedLoadError::Resources(detail) = error {
-        body.push_str("\n\n");
-        body.push_str(detail);
-    }
+    let title = strings.label("TXT_ERROR_LOADING_GAME", "Error loading game.");
+    let body = format!("{title}\n\n{}", load_error_reason(error));
     ActiveBrowser::on(screen, saved_games, menus).show_prompt(
         strings,
         SavedSeedPromptPurpose::Error,
         body,
         false,
     );
+}
+
+/// Why a saved game did not load, for the box: what the player can change
+/// back where that is known, else the error the log has. gamemd's box gives
+/// no reason.
+fn load_error_reason(error: &PreparedLoadError) -> String {
+    let key = match error {
+        PreparedLoadError::Rules(RulesError::SavedAresMismatch { saved_with_ares }) => {
+            if *saved_with_ares {
+                "VERA:SaveUsedAres"
+            } else {
+                "VERA:SaveUsedNoAres"
+            }
+        }
+        PreparedLoadError::Snapshot(
+            SnapshotError::RulesMismatch { .. } | SnapshotError::ArtMismatch,
+        ) => "VERA:SaveUsedOtherRules",
+        PreparedLoadError::Snapshot(
+            SnapshotError::EnvelopeVersionMismatch { .. } | SnapshotError::LayoutMismatch { .. },
+        ) => "VERA:SaveFromOtherVersionText",
+        PreparedLoadError::Resources(detail) => return detail.clone(),
+        other => return other.to_string(),
+    };
+    crate::i18n::tr(key)
 }
 
 /// Update in-game saved-game browser scroll repeat, thumb drag, and edit scroll.
@@ -727,5 +767,35 @@ pub fn update_in_game_browser(
     let font = &renderer.bit_font;
     if let Some(browser) = menus.saved_game_browser_mut() {
         saved_file_input::update(browser, &layout, extent, |text| font.text_width(text));
+    }
+}
+
+#[cfg(all(test, tests_app_menus))]
+mod tests {
+    use super::*;
+
+    /// A save refused for something the player changed says what to change
+    /// back; any other failure shows the error the log has.
+    #[test]
+    fn a_refused_save_says_why() {
+        let ares = |saved_with_ares| {
+            PreparedLoadError::Rules(RulesError::SavedAresMismatch { saved_with_ares })
+        };
+        let rules = SnapshotError::RulesMismatch {
+            expected: 1,
+            found: 2,
+        };
+        for (error, key) in [
+            (ares(true), "VERA:SaveUsedAres"),
+            (ares(false), "VERA:SaveUsedNoAres"),
+            (rules.into(), "VERA:SaveUsedOtherRules"),
+            (SnapshotError::ArtMismatch.into(), "VERA:SaveUsedOtherRules"),
+        ] {
+            assert_eq!(load_error_reason(&error), crate::i18n::tr(key), "{error}");
+        }
+        let resources = PreparedLoadError::Resources("cannot load theater SNOW".into());
+        assert_eq!(load_error_reason(&resources), "cannot load theater SNOW");
+        let view = PreparedLoadError::TacticalView("no cell".into());
+        assert_eq!(load_error_reason(&view), view.to_string());
     }
 }

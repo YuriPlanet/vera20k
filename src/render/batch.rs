@@ -31,6 +31,14 @@ pub const ZDEPTH_SHADER: &str = concat!(
     include_str!("ice.wgsl"),
 );
 
+// The same terrain pass with painted ice instead of the procedural surface.
+// The tile cutout, zoom filters, lighting and depth writes stay identical.
+const SIMPLE_ZDEPTH_SHADER: &str = concat!(
+    include_str!("zdepth_shader.wgsl"),
+    "\n",
+    include_str!("ice_simple.wgsl"),
+);
+
 /// WGSL of the ground draw with HD art's materials over the tile's own colour
 /// (`render::hd_ground`): the Z-depth shader with `ground_over` called where
 /// it marks the place, on the fragment's continuous texel and world pixel.
@@ -58,7 +66,7 @@ pub struct GroundPipeline {
 }
 
 impl GroundPipelineMaker {
-    pub fn make(&self, device: &wgpu::Device) -> GroundPipeline {
+    pub fn make(&self, device: &wgpu::Device) -> Option<GroundPipeline> {
         let picture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -98,14 +106,20 @@ impl GroundPipelineMaker {
                 },
             ],
         });
-        let pipeline = zdepth_pipeline(
-            device,
-            "HD Ground",
-            &crate::render::tactical_shader::world_source(&ground_shader()),
-            &[Some(&self.camera), Some(&self.tiles), Some(&layout)],
-            self.format,
-        );
-        GroundPipeline { pipeline, layout }
+        // This optional pass includes the full terrain shader too. A failed
+        // material pass leaves the map on its already working tile pipeline.
+        let pipeline = try_terrain_pipeline(device, |device| {
+            zdepth_pipeline(
+                device,
+                "HD Ground",
+                &crate::render::tactical_shader::world_source(&ground_shader()),
+                &[Some(&self.camera), Some(&self.tiles), Some(&layout)],
+                self.format,
+            )
+        })
+        .inspect_err(|error| log::warn!("Metal refused HD ground, using tile art: {error}"))
+        .ok()?;
+        Some(GroundPipeline { pipeline, layout })
     }
 }
 
@@ -323,7 +337,8 @@ pub struct CameraUniform {
     pub world_origin_y: f32,
     /// Extent of the legacy world/sort scalar, in world rows.
     pub world_height: f32,
-    /// Padding for 16-byte alignment.
+    /// Debug and presentation modes, which no native value fills: 1 paints
+    /// depth (`RA2_DEBUG_DEPTH_VIEW`), [`HD_EDGES`] draws HD art's soft edges.
     pub _pad: f32,
     /// Tactical viewport origin in unscaled native row units. Dirty-clip
     /// rebasing cancels the dirty origin (005F4CD9..CED /00437C49..5C).
@@ -340,6 +355,10 @@ pub struct CameraUniform {
     /// Zero at `zoom <= 1.0` and on UI cameras.
     pub subpixel_offset: [f32; 2],
 }
+
+/// [`CameraUniform::_pad`] while HD art draws ([`BatchRenderer::set_hd_edges`];
+/// `sprite_source.wgsl` and `sprite_voxel_shader.wgsl` `hd_edges`).
+const HD_EDGES: f32 = 0.25;
 
 // 48 bytes: exact 16-byte WebGL2 uniform block alignment across all shaders.
 const _: () = assert!(std::mem::size_of::<CameraUniform>() == 48);
@@ -666,7 +685,7 @@ fn page_texture_on_device(
     )
 }
 
-fn source_index_texture_on_device(
+pub(crate) fn source_index_texture_on_device(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     bytes: &[u8],
@@ -756,6 +775,24 @@ pub struct BatchTexture {
     /// bring their own outline (`hd_terrain::RgbaTwin::own_cover`), so that
     /// `source_indices` no longer says which pixels a sprite covers.
     pub own_cover: bool,
+    /// The HD twin of a page of interface art (`render::hd_interface`), with
+    /// an HD art pack.
+    pub hd: Option<std::sync::Arc<crate::render::hd_interface::HdPage>>,
+}
+
+/// A page as a draw binds it ([`BatchRenderer::page_art`]): its own pixels or
+/// its HD twin's.
+#[derive(Clone)]
+pub struct PageArt {
+    binding: wgpu::BindGroup,
+    hd: bool,
+}
+
+#[cfg(test)]
+impl PageArt {
+    pub fn twin(binding: wgpu::BindGroup) -> Self {
+        Self { binding, hd: true }
+    }
 }
 
 /// A reusable GPU instance buffer entry. Tracks the wgpu buffer and its current
@@ -1404,6 +1441,10 @@ pub struct BatchRenderer {
     frame_passthrough_pipeline: wgpu::RenderPipeline,
     /// The same direct store through VERA's smooth client (`fs_shell_smooth`).
     smooth_chrome_pipeline: wgpu::RenderPipeline,
+    /// The same direct store from a page's HD twin (`fs_shell_hd`).
+    hd_chrome_pipeline: wgpu::RenderPipeline,
+    /// The pages that may have one ([`Self::follow_hd_interface`]).
+    hd_pages: std::cell::RefCell<Vec<std::sync::Weak<crate::render::hd_interface::HdPage>>>,
     /// VERA (`render::ui_pictures`): the client modules' layers through the
     /// composition's encoded view, `[fs_ui_encoded, fs_ui_picture]`; `None`
     /// on the WebGL fallback, which cannot reinterpret an sRGB target, and
@@ -1438,6 +1479,9 @@ pub struct BatchRenderer {
     /// outline: a clear house layer of 2x1 texels.
     own_cover_house: wgpu::TextureView,
     default_source_ramps: wgpu::TextureView,
+    /// 1x1 marker (`r = 4/255`) bound at binding 5 for 4x SHP HD pages so
+    /// `sprite_source.wgsl` knows the page's texel scale without extra uniforms.
+    shp_hd_4x_ramps: wgpu::TextureView,
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): the house ramps
     /// every RGBA HD page binds at binding 5 (`picture_atlas::RAMP_STRIP`),
     /// written by the sprite atlas when it adds pictures
@@ -1481,6 +1525,8 @@ pub struct BatchRenderer {
     // progress repaints write it while the load holds the same renderer for
     // its uploads (`FreshMapLoadServices`); one thread only.
     uploaded_camera: std::cell::Cell<UploadedCameras>,
+    /// [`Self::set_hd_edges`]'s mode, 0 or [`HD_EDGES`].
+    hd_edges: std::cell::Cell<f32>,
     camera_buffer: wgpu::Buffer,
     /// World blitters use the shared A texture for source palette selection.
     camera_bind_group: wgpu::BindGroup,
@@ -1708,6 +1754,14 @@ impl BatchRenderer {
             wgpu::TextureFormat::Rgba8Unorm,
         )
         .create_view(&Default::default());
+        let shp_hd_4x_ramps = page_texture_on_device(
+            device,
+            queue,
+            &[4, 0, 0, 255],
+            [1, 1],
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+        .create_view(&Default::default());
         let [ramps_width, ramps_height] = crate::render::picture_atlas::RAMP_STRIP;
         // sRGB, so the shader reads the ramp colours in light and encodes
         // them as it does every RGBA page's colour.
@@ -1908,6 +1962,8 @@ impl BatchRenderer {
             "vs_main",
             "fs_shell_smooth",
         );
+        let hd_chrome_pipeline =
+            passthrough("Batch Pipeline (HD Chrome)", "vs_main", "fs_shell_hd");
         // A pass on the composition's encoded (unorm) view: no depth, its
         // own target format, the stored bytes blended as they are.
         let ui_encoded_pipelines =
@@ -2115,17 +2171,26 @@ impl BatchRenderer {
                 usage: wgpu::BufferUsages::UNIFORM,
             });
 
-        // Z-depth pipeline: per-pixel depth via frag_depth, Less compare.
-        let zdepth_pipeline = zdepth_pipeline(
-            device,
-            "ZDepth",
-            &crate::render::tactical_shader::world_source(ZDEPTH_SHADER),
-            &[
-                Some(&camera_bind_group_layout),
-                Some(&zdepth_texture_bind_group_layout),
-            ],
-            surface_format,
-        );
+        let make_terrain = |device: &wgpu::Device, label, shader| {
+            zdepth_pipeline(
+                device,
+                label,
+                &crate::render::tactical_shader::world_source(shader),
+                &[
+                    Some(&camera_bind_group_layout),
+                    Some(&zdepth_texture_bind_group_layout),
+                ],
+                surface_format,
+            )
+        };
+        let zdepth_pipeline = try_terrain_pipeline(device, |device| {
+            make_terrain(device, "ZDepth", ZDEPTH_SHADER)
+        })
+        .unwrap_or_else(|error| {
+            log::warn!("Metal refused ZDepth, retrying with simpler ice: {error}");
+            // Outside the scope: never keep a second rejected pipeline.
+            make_terrain(device, "ZDepth (simple ice)", SIMPLE_ZDEPTH_SHADER)
+        });
 
         // Z-shape bind group layout (group 2 of the zsprite pipelines): the
         // z-shape and the skip table.
@@ -2273,11 +2338,20 @@ impl BatchRenderer {
             true,
         );
         let zsprite_counted_pipelines = (!crate::render::gpu::webgl_fallback(device)).then(|| {
+            let unless_covered = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            };
             let targets = [
                 Some(zsprite_color.clone()),
+                // A body clears the count of a pixel it covers, or most of.
                 Some(wgpu::ColorTargetState {
                     format: SHADOW_COUNT_FORMAT,
-                    blend: None,
+                    blend: Some(wgpu::BlendState {
+                        color: unless_covered,
+                        alpha: unless_covered,
+                    }),
                     write_mask: wgpu::ColorWrites::ALL,
                 }),
             ];
@@ -2484,6 +2558,8 @@ impl BatchRenderer {
             overlay_passthrough_pipeline,
             frame_passthrough_pipeline,
             smooth_chrome_pipeline,
+            hd_chrome_pipeline,
+            hd_pages: Default::default(),
             ui_encoded_pipelines,
             surface_store_pipeline,
             stroke_pipeline,
@@ -2496,6 +2572,7 @@ impl BatchRenderer {
             default_source_house,
             own_cover_house,
             default_source_ramps,
+            shp_hd_4x_ramps,
             picture_ramps,
             picture_ramps_view,
             zdepth_texture_bind_group_layout,
@@ -2510,6 +2587,7 @@ impl BatchRenderer {
             voxel_passthrough_pipeline,
             camera_bind_group_layout,
             camera_buffer,
+            hd_edges: std::cell::Cell::new(0.0),
             uploaded_camera: std::cell::Cell::new(UploadedCameras {
                 world: camera_uniform,
                 ui: ui_camera(camera_uniform, 1.0),
@@ -2662,6 +2740,7 @@ impl BatchRenderer {
             width,
             height,
             own_cover: false,
+            hd: None,
         }
     }
 
@@ -2899,6 +2978,7 @@ impl BatchRenderer {
             width,
             height,
             own_cover: false,
+            hd: None,
         }
     }
 
@@ -3066,6 +3146,7 @@ impl BatchRenderer {
                 width,
                 height,
                 own_cover: false,
+                hd: None,
             },
             indices,
         )
@@ -3099,6 +3180,7 @@ impl BatchRenderer {
             width,
             height,
             own_cover: false,
+            hd: None,
         }
     }
 
@@ -3205,28 +3287,141 @@ impl BatchRenderer {
         );
     }
 
+    /// The index plane of a page without one of its own: a single texel, 1.
+    pub fn lone_index(&self) -> &wgpu::TextureView {
+        &self.default_source_indices
+    }
+
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): an indexed SHP HD
     /// page's binding (`hd_art::ShpHd`): the atlas's `palette_rows` and the
-    /// page's 1x `indices` as an ordinary indexed page binds them, and its
-    /// premultiplied mipmapped 2x `twin` in the house layer's place, sampled
-    /// linearly between levels; the house ramps stay the 1x1 placeholder,
-    /// which tells `sprite_source.wgsl` (`source_shp_hd`) the twin is an SHP
-    /// one.
+    /// page's `indices` as an ordinary indexed page binds them, and its colours
+    /// (`twin`, the same size) in the house layer's place; the house ramps stay
+    /// the 1x1 placeholder, which tells `sprite_source.wgsl`
+    /// (`source_shp_hd_for`) the page is an SHP HD one. A page of shadows has
+    /// no indices, which binds [`Self::lone_index`] and tells it that `twin`
+    /// holds covers alone.
     pub fn create_shp_hd_binding(
         &self,
         device: &wgpu::Device,
         palette_rows: &wgpu::TextureView,
-        indices: &wgpu::TextureView,
+        indices: Option<&wgpu::TextureView>,
         twin: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
+        self.create_shp_hd_binding_scaled(device, palette_rows, indices, twin, 2)
+    }
+
+    /// [`Self::create_shp_hd_binding`] for an SHP HD page of `scale` (2 or 4).
+    pub fn create_shp_hd_binding_scaled(
+        &self,
+        device: &wgpu::Device,
+        palette_rows: &wgpu::TextureView,
+        indices: Option<&wgpu::TextureView>,
+        twin: &wgpu::TextureView,
+        scale: u32,
+    ) -> wgpu::BindGroup {
+        let ramps = if scale >= 4 {
+            &self.shp_hd_4x_ramps
+        } else {
+            &self.default_source_ramps
+        };
         self.hd_binding(
             device,
             "SHP HD binding",
             palette_rows,
-            indices,
+            indices.unwrap_or(self.lone_index()),
             twin,
+            ramps,
+        )
+    }
+
+    /// VERA's HD art: what the draws of a page of interface art bind to read
+    /// its HD `twin` (`fs_shell_hd`), beside the 1x `page`, whose size tells
+    /// the twin's scale.
+    pub fn create_hd_interface_binding(
+        &self,
+        device: &wgpu::Device,
+        twin: &wgpu::TextureView,
+        page: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        self.hd_binding(
+            device,
+            "HD interface binding",
+            twin,
+            &self.default_source_indices,
+            page,
             &self.default_source_ramps,
         )
+    }
+
+    /// Give `texture`, a page of interface art, its HD twin.
+    pub fn keep_hd_page(
+        &self,
+        texture: &mut BatchTexture,
+        page: Option<std::sync::Arc<crate::render::hd_interface::HdPage>>,
+    ) {
+        if let Some(page) = &page {
+            self.hd_pages
+                .borrow_mut()
+                .push(std::sync::Arc::downgrade(page));
+        }
+        texture.hd = page;
+    }
+
+    /// Called once a frame, before anything draws: while HD art is on
+    /// (`hd_switch::interface`), keep the HD twins of the interface's pages at
+    /// the window's size. With `wait` a page's first one is ready when this
+    /// returns.
+    pub fn follow_hd_interface(&self, gpu: &GpuContext, wait: bool) {
+        let mut pages = self.hd_pages.borrow_mut();
+        pages.retain(|page| page.strong_count() > 0);
+        if !crate::render::hd_switch::interface() {
+            return;
+        }
+        for page in pages.iter().filter_map(std::sync::Weak::upgrade) {
+            let height = gpu.config().height;
+            page.follow(gpu.device(), gpu.queue(), self, height, wait);
+        }
+    }
+
+    /// The binding of `texture`'s HD twin while HD art draws the interface.
+    fn hd_interface(&self, texture: &BatchTexture) -> Option<wgpu::BindGroup> {
+        let page = texture.hd.as_ref()?;
+        crate::render::hd_switch::interface()
+            .then(|| page.binding())
+            .flatten()
+    }
+
+    /// What a draw from `texture` binds now, to keep past this frame's draw.
+    pub fn page_art(&self, texture: &BatchTexture) -> PageArt {
+        let twin = self.hd_interface(texture);
+        PageArt {
+            hd: twin.is_some(),
+            binding: twin.unwrap_or_else(|| texture.bind_group.clone()),
+        }
+    }
+
+    /// Draw `instances` of `buffer` from `art` in submission order, straight
+    /// to the frame, with `camera`.
+    pub fn draw_page_art(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        art: &PageArt,
+        buffer: &wgpu::Buffer,
+        camera: &wgpu::BindGroup,
+        instances: std::ops::Range<u32>,
+    ) {
+        if instances.is_empty() {
+            return;
+        }
+        render_pass.set_pipeline(if art.hd {
+            &self.hd_chrome_pipeline
+        } else {
+            &self.overlay_passthrough_pipeline
+        });
+        render_pass.set_bind_group(0, camera, &[]);
+        render_pass.set_bind_group(1, &art.binding, &[]);
+        render_pass.set_vertex_buffer(0, buffer.slice(..));
+        render_pass.draw(0..6, instances);
     }
 
     fn hd_binding(
@@ -3432,8 +3627,7 @@ impl BatchRenderer {
             zoom,
             world_origin_y: depth_axis.origin_y,
             world_height: depth_axis.world_height.max(1.0),
-            _pad: debug_depth_view,
-
+            _pad: self.hd_edges.get().max(debug_depth_view),
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
             subpixel_offset,
@@ -3466,6 +3660,29 @@ impl BatchRenderer {
 
     pub fn camera_uniform(&self) -> CameraUniform {
         self.uploaded_camera.get().world
+    }
+
+    /// VERA-only (docs/en/hd-art.md): whether the world draws the soft edges
+    /// HD art has: on its vehicles' pictures, and on vehicle shadows, which
+    /// are stencils. The world camera carries it from now on.
+    pub fn set_hd_edges(&self, queue: &wgpu::Queue, on: bool) {
+        let mode = if on { HD_EDGES } else { 0.0 };
+        if self.hd_edges.replace(mode) == mode {
+            return;
+        }
+        let mut uploaded = self.uploaded_camera.get();
+        if uploaded.world._pad > 0.5 {
+            return;
+        }
+        uploaded.world._pad = mode;
+        self.uploaded_camera.set(uploaded);
+        let offset = std::mem::offset_of!(CameraUniform, _pad) as u64;
+        queue.write_buffer(&self.camera_buffer, offset, bytemuck::bytes_of(&mode));
+    }
+
+    /// [`Self::set_hd_edges`]'s mode.
+    pub fn hd_edges(&self) -> bool {
+        self.hd_edges.get() != 0.0
     }
 
     /// The UI camera's exact uploaded viewport, independent of world resolution.
@@ -3938,6 +4155,7 @@ impl BatchRenderer {
             width,
             height,
             own_cover: false,
+            hd: None,
         }
     }
 
@@ -4191,7 +4409,7 @@ impl BatchRenderer {
         count: u32,
         smooth: bool,
     ) {
-        if !smooth {
+        if !smooth || self.hd_interface(texture).is_some() {
             self.draw_with_buffer_passthrough(render_pass, texture, buffer, count);
             return;
         }
@@ -4584,13 +4802,8 @@ impl BatchRenderer {
         start: u32,
         count: u32,
     ) {
-        self.draw_passthrough_group(
-            render_pass,
-            &texture.bind_group,
-            buffer,
-            camera,
-            start..start + count,
-        );
+        let art = self.page_art(texture);
+        self.draw_page_art(render_pass, &art, buffer, camera, start..start + count);
     }
 
     /// Whether a client module layer can be drawn through the composition's
@@ -4625,25 +4838,28 @@ impl BatchRenderer {
         render_pass.set_vertex_buffer(0, buffer.slice(..));
         render_pass.draw(0..6, instances);
     }
+}
 
-    /// [`Self::draw_passthrough_range_bound`] with a texture's bind group.
-    pub fn draw_passthrough_group(
-        &self,
-        render_pass: &mut wgpu::RenderPass<'_>,
-        texture: &wgpu::BindGroup,
-        buffer: &wgpu::Buffer,
-        camera: &wgpu::BindGroup,
-        instances: std::ops::Range<u32>,
-    ) {
-        if instances.is_empty() {
-            return;
+/// Metal can accept the device and storage probe, then reject a particular
+/// render pipeline at link time (Radeon Pro 560X). wgpu 31 classifies that
+/// compiler failure as Internal even when its text starts with "Validation
+/// Error". Leave actual validation, device loss and OOM with their handlers.
+fn try_terrain_pipeline(
+    device: &wgpu::Device,
+    create: impl FnOnce(&wgpu::Device) -> wgpu::RenderPipeline,
+) -> Result<wgpu::RenderPipeline, wgpu::Error> {
+    #[cfg(target_os = "macos")]
+    if device.adapter_info().backend == wgpu::Backend::Metal {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let pipeline = create(device);
+        #[cfg(all(test, tests_render_a_r))]
+        tests::inject_terrain_failure(device);
+        if let Some(error) = crate::render::gpu::block_on(scope.pop()) {
+            return Err(error);
         }
-        render_pass.set_pipeline(&self.overlay_passthrough_pipeline);
-        render_pass.set_bind_group(0, camera, &[]);
-        render_pass.set_bind_group(1, texture, &[]);
-        render_pass.set_vertex_buffer(0, buffer.slice(..));
-        render_pass.draw(0..6, instances);
+        return Ok(pipeline);
     }
+    Ok(create(device))
 }
 
 /// A ground draw's pipeline: `shader`'s `vs_main` and `fs_main` over sprite
@@ -4857,6 +5073,59 @@ fn camera_group(
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simple_terrain_shader_validates() {
+        let source = crate::render::tactical_shader::world_source(SIMPLE_ZDEPTH_SHADER);
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    thread_local! {
+        static FAIL_TERRAIN_LINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn inject_terrain_failure(device: &wgpu::Device) {
+        if FAIL_TERRAIN_LINK.with(|fail| fail.replace(false)) {
+            device.as_core().unwrap().handle_error_nolabel(
+                wgpu::wgc::pipeline::CreatePipelineError::Internal {
+                    stage: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    message: "Injected Metal link failure".into(),
+                },
+                "Device::create_render_pipeline",
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires a Metal adapter"]
+    fn metal_link_failure_retries_tiles_and_skips_optional_materials() {
+        use wgpu::wgc::resource::Labeled;
+        let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+        let device = &gpu.device;
+        assert_eq!(device.adapter_info().backend, wgpu::Backend::Metal);
+        FAIL_TERRAIN_LINK.with(|fail| fail.set(true));
+        let batch =
+            BatchRenderer::new_with_device(device, &gpu.queue, wgpu::TextureFormat::Bgra8UnormSrgb);
+        assert_eq!(
+            batch.zdepth_pipeline.as_core().unwrap().label(),
+            "ZDepth (simple ice)"
+        );
+        // A rejected pipeline is unusable, even for a layout lookup.
+        let _ = batch.zdepth_pipeline.get_bind_group_layout(1);
+        FAIL_TERRAIN_LINK.with(|fail| fail.set(true));
+        assert!(batch.ground_pipeline_maker().make(device).is_none());
+        assert!(!FAIL_TERRAIN_LINK.with(|fail| fail.get()));
+    }
 
     #[test]
     fn horizon_uploads_cover_whole_rows_and_reject_short_levels() {

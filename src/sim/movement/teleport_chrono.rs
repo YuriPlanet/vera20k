@@ -103,7 +103,7 @@ use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::powered_unit::has_powered_center;
 use crate::sim::scenario_session::ScenarioSession;
@@ -154,7 +154,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         ) || crate::sim::superweapon::invulnerability::is_invulnerable(
-            actor.invulnerability(),
+            self.substrate.entities.invulnerability(id).as_ref(),
             self.session.binary_frame(),
         ) || actor.chrono_warp_latch()
             || status.is_warped_out()
@@ -362,13 +362,12 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         self.process_chrono_warp(id, rules, ctx)
     }
 
     /// The Teleport Process of an owner whose Teleport holds a Chronosphere
-    /// warp: the state it is in (module docs). Answers whether state 5's
-    /// `Per_Cell_Process(2)` changed a bridge's state. Each state is
+    /// warp: the state it is in (module docs). Each state is
     /// `TeleportLocomotionClass::Process @ 0x007192F0`'s own
     /// (`0x007197CC..0x00719BE2`), which stores the warp's state (`+0x38`),
     /// its timer and the Techno bytes.
@@ -377,9 +376,8 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         let registry = ctx.overlay_registry;
-        let mut bridge_state_changed = false;
         // The warp as this visit read it: the arms below write the live one
         // (`chrono_warp_mut`, the timer check) through `&mut self`.
         let Some(warp) = self
@@ -389,7 +387,7 @@ impl Simulation {
             .and_then(|entity| entity.chrono_warp())
             .copied()
         else {
-            return Ok(bridge_state_changed);
+            return Ok(());
         };
         let frame = self.session.binary_frame();
         // Reinforcement starts at a pending state 3 and never runs state 0's
@@ -401,13 +399,13 @@ impl Simulation {
         // the next visit runs state3. WarpingIn alone instead runs TimerCheck.
         if warp.state() == 0 && warp.warping_in() && warp.pending_state() == 0 {
             self.teleport_timer_check(id, rules, ctx);
-            return Ok(false);
+            return Ok(());
         }
         if warp.state() == 0 && warp.pending_state() != 0 {
             if let Some(active) = self.substrate.chrono_warp_mut(id) {
                 active.set_state(warp.pending_state());
             }
-            return Ok(false);
+            return Ok(());
         }
         match warp.state() {
             0 => {
@@ -598,9 +596,9 @@ impl Simulation {
                     self.chrono_post_warp_validation(id, marked, rules, registry, &mut ctx.effects);
                 }
                 if !chrono_owner_alive(&self.substrate.entities, id) {
-                    return Ok(bridge_state_changed);
+                    return Ok(());
                 }
-                bridge_state_changed |= self.per_cell_process(
+                self.per_cell_process(
                     id,
                     super::PerCellReason::Arrival,
                     rules,
@@ -612,6 +610,10 @@ impl Simulation {
                     // `0x00719AEE`/`0x00719AF7`: the drop and warp credits go.
                     entity.seldom.drop_credit.forget();
                     entity.set_archive_target(None);
+                }
+                // VERA-only: the move it was on ends here as well.
+                if let Some(batch) = self.path_batch.as_mut() {
+                    batch.cancel_arrival(id);
                 }
                 self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, &mut ctx.effects);
@@ -680,7 +682,7 @@ impl Simulation {
             }
             _ => {}
         }
-        Ok(bridge_state_changed)
+        Ok(())
     }
 }
 
@@ -1362,7 +1364,7 @@ fn ares_chrono_make_room(
                 Some(other),
                 entity.category().is_infantry(),
                 crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    entities.invulnerability(other).as_ref(),
                     frame,
                 ) || !crushable,
                 foot(entity.category()),
@@ -1417,8 +1419,10 @@ fn chrono_telefrag(
     let Some((entity, status)) = entities.get_with_status(other) else {
         return;
     };
-    let iron_curtained =
-        crate::sim::superweapon::invulnerability::is_invulnerable(entity.invulnerability(), frame);
+    let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
+        entities.invulnerability(other).as_ref(),
+        frame,
+    );
     if !iron_curtained && entity.category().is_infantry() && owner_infantry {
         let at = super::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
         if at == coord {
@@ -1600,9 +1604,9 @@ impl Simulation {
                 // (10037BC0, hook 0x7187DA) skips the warper itself.
                 if let CellObjectMember::Entity(other) = member
                     && !(rules.ares() && other == id)
-                    && self.substrate.entities.get(other).is_some_and(|entity| {
+                    && self.substrate.entities.get(other).is_some_and(|_| {
                         crate::sim::superweapon::invulnerability::is_invulnerable(
-                            entity.invulnerability(),
+                            self.substrate.entities.invulnerability(other).as_ref(),
                             frame,
                         )
                     })

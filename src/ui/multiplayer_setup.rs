@@ -64,6 +64,7 @@ pub const LAN_AI_FILE:u16=0x7F21;
 pub const LAN_AI_REVIEW:u16=0x7F22;
 pub const LAN_AI_ACCEPT:u16=0x7F23;
 pub const LAN_AI_OFF:u16=0x7F24;
+pub const COPY_ADDRESS: u16 = 0x7F25;
 pub const LAN_AI_CONTROLS:[u16;4]=[LAN_AI_FILE,LAN_AI_REVIEW,LAN_AI_ACCEPT,LAN_AI_OFF];
 /// VERA-only, in an online room: Lobby, to the public lobby while the room
 /// goes on hidden (docs/en/lobby-protocol.md "Visiting the lobby").
@@ -630,6 +631,10 @@ pub const VERA_PATHFINDING: u16 = 0x7F1D;
 pub const UNIT_REBALANCE: u16 = 0x7F20;
 /// The room's Dropships ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const DROPSHIP_LOADOUT: u16 = 0x7F26;
+/// The room's Computer Takeover
+/// ([`GameOptions`](crate::sim::game_options::GameOptions::computer_takeover)),
+/// where it can have it ([`SetupView::offers_takeover`]).
+pub const COMPUTER_TAKEOVER: u16 = 0x7F28;
 /// The room's Superweapon Limit, a trackbar in VERA's Game Options only
 /// ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const SUPERWEAPON_LIMIT: u16 = 0x7F14;
@@ -666,7 +671,7 @@ pub const SESSION_CHECKBOX_LABELS: [&str; 5] = {
         labels::NO_HARVESTER_AUTO_ATTACK_LABEL,
     ]
 };
-pub const ROOM_CHECKBOXES: [u16; 11] = [
+pub const ROOM_CHECKBOXES: [u16; 12] = [
     BRIDGES,
     ALLYING,
     NO_YURI,
@@ -678,6 +683,7 @@ pub const ROOM_CHECKBOXES: [u16; 11] = [
     FIX_ORIGINAL_BUGS,
     UNIT_REBALANCE,
     DROPSHIP_LOADOUT,
+    COMPUTER_TAKEOVER,
 ];
 /// Their labels in VERA's language files; the retail string table has none
 /// for them.
@@ -693,6 +699,7 @@ pub const ROOM_CHECKBOX_LABELS: [&str; ROOM_CHECKBOXES.len()] = [
     crate::ui::skirmish_shell::game_options::FIX_ORIGINAL_BUGS_LABEL,
     crate::ui::skirmish_shell::game_options::UNIT_REBALANCE_LABEL,
     crate::ui::skirmish_shell::game_options::DROPSHIP_LOADOUT_LABEL,
+    "VERA:ComputerTakeover",
 ];
 /// The trackbars VERA's room moves into Game Options; Difficulty stays.
 pub const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
@@ -701,6 +708,29 @@ pub const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
 pub const OPTION_CAPTIONS: [u16; 3] = [0x7F30, 0x7F31, 0x7F32];
 pub const SUPERWEAPON_LIMIT_CAPTION: u16 = 0x7F33;
 pub const TECH_LEVEL_CAPTION: u16 = 0x7F35;
+/// The room's crate and Tiberium economy trackbars, on Game Options' second
+/// page ([`HostRules`](crate::skirmish_launch::HostRules)).
+pub const CRATE_MAXIMUM: u16 = 0x7F2A;
+pub const CRATE_MINIMUM: u16 = 0x7F2B;
+pub const CRATE_REGEN: u16 = 0x7F2C;
+pub const TIBERIUM_VALUE_PERCENT: u16 = 0x7F2D;
+pub const TIBERIUM_GROWTH_PERCENT: u16 = 0x7F2E;
+pub const ECONOMY_TRACKBARS: [u16; 5] = [
+    CRATE_MAXIMUM,
+    CRATE_MINIMUM,
+    CRATE_REGEN,
+    TIBERIUM_VALUE_PERCENT,
+    TIBERIUM_GROWTH_PERCENT,
+];
+pub const ECONOMY_CAPTIONS: [u16; 5] = [0x7F3A, 0x7F3B, 0x7F3C, 0x7F3D, 0x7F3E];
+/// Their labels in VERA's language files, as Skirmish's economy page has them.
+pub const ECONOMY_CAPTION_LABELS: [&str; 5] = [
+    "VERA:CrateMaximum",
+    "VERA:CrateMinimum",
+    "VERA:CrateRegen",
+    "VERA:TiberiumValuePercent",
+    "VERA:TiberiumGrowthPercent",
+];
 /// [`CHECKBOXES`]' captions.
 const CHECKBOX_LABELS: [&str; 5] = [
     "GUI:ShortGame",
@@ -825,11 +855,16 @@ pub const WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
 /// it, C2's Page place on WOL.
 const GAME_OPTIONS_BUTTON: MenuPageButtonSpec =
     MenuPageButtonSpec::new(GAME_OPTIONS, 0, "GUI:GameOptions", "");
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+const COPY_ADDRESS_BUTTON: MenuPageButtonSpec =
+    MenuPageButtonSpec::new(COPY_ADDRESS, 0, "VERA:CopyAddress", "VERA:CopyAddressTooltip");
 const MODERN_HOST_PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
         HOST_PAGE.stacked[0],
         HOST_PAGE.stacked[1],
         GAME_OPTIONS_BUTTON.at(2 * HOST_PAGE.stacked[1].dlu_top - HOST_PAGE.stacked[0].dlu_top),
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        COPY_ADDRESS_BUTTON.at(3 * HOST_PAGE.stacked[1].dlu_top - 2 * HOST_PAGE.stacked[0].dlu_top),
     ],
     ..HOST_PAGE
 };
@@ -1193,6 +1228,7 @@ pub fn game_options_controls(page: RoomBox) -> Vec<u16> {
         RoomBox::MoreOptions => ROOM_CHECKBOXES
             .into_iter()
             .chain([SUPERWEAPON_LIMIT])
+            .chain(ECONOMY_TRACKBARS)
             .collect(),
     }
 }
@@ -1213,6 +1249,14 @@ fn on_game_options_page(view: &SetupView, page: RoomBox, id: u16) -> bool {
         SUPERWEAPON_LIMIT_CAPTION => {
             page == RoomBox::MoreOptions && view.trackbar_shows(SUPERWEAPON_LIMIT)
         }
+        id if ECONOMY_CAPTIONS.contains(&id) => {
+            page == RoomBox::MoreOptions
+                && view.trackbar_shows(ECONOMY_TRACKBARS[ECONOMY_CAPTIONS
+                    .iter()
+                    .position(|caption| *caption == id)
+                    .unwrap_or(0)])
+        }
+        COMPUTER_TAKEOVER if !view.offers_takeover => false,
         id => game_options_controls(page).contains(&id),
     }
 }
@@ -1269,6 +1313,9 @@ pub struct SetupView {
     /// [`ROOM_CHECKBOXES`]' states.
     pub room_checks: [bool; ROOM_CHECKBOXES.len()],
     pub vera_pathfinding: bool,
+    /// The room can have Computer Takeover: a local room, or one whose lobby
+    /// takes it.
+    pub offers_takeover: bool,
     /// Indexed by the row on the page, up to [`SetupDialog::rows_per_page`].
     pub row_icons: [Option<SetupRowIcon>; MODERN_SETUP_ROWS],
     /// VERA's header rows, by the row on the page.
@@ -1336,6 +1383,7 @@ impl SetupView {
         }
         match id {
             BACK | CHAT | CHAT_LOG | GAME_OPTIONS => true,
+            COPY_ADDRESS => self.dialog.host && self.dialog.modern && !self.dialog.wol(),
             LOBBY => self.lobby_enabled,
             START => self.dialog.host && self.start_rules_ready && self.players_ready,
             CHOOSE_MAP => self.dialog.host && (!self.campaign || self.dialog.wol()),
@@ -1361,6 +1409,7 @@ impl SetupView {
                     || self.row_icons[row].as_ref().is_some_and(|icon| icon.accepted)
             }),
             0x54E | BASES if self.short_game_locked => false,
+            COMPUTER_TAKEOVER if !self.offers_takeover => false,
             id if CHECKBOXES.contains(&id)
                 || id == VERA_PATHFINDING
                 || SESSION_CHECKBOXES.contains(&id)
@@ -1419,6 +1468,9 @@ pub enum SetupAction {
     /// VERA's Game Options box over the room opens on, or turns to, a page,
     /// or closes (`None`).
     GameOptions(Option<RoomBox>),
+    /// Copy the LAN host room's join address to the OS clipboard without
+    /// rendering it onscreen.
+    CopyAddress,
     /// Lobby in an online room: the public lobby, the room keeping this
     /// player's place.
     Lobby,
@@ -1803,6 +1855,10 @@ pub struct MultiplayerSetupLayout {
     pub tech_level_label: RectPx,
     /// [`SUPERWEAPON_LIMIT`]'s label, on Game Options' second page.
     pub superweapon_limit_label: RectPx,
+    /// [`ECONOMY_CAPTIONS`]' labels, on Game Options' second page.
+    pub economy_labels: [(&'static str, RectPx); ECONOMY_CAPTIONS.len()],
+    /// [`ECONOMY_TRACKBARS`]' rects, on Game Options' second page.
+    pub economy_trackbars: [(u16, RectPx); ECONOMY_TRACKBARS.len()],
     /// VERA's team bar under the roster, with the Teams count's label, the
     /// host's Room size's, and the host's Quick Team Setup, in a room with
     /// teams, and Bulk Seat Actions.
@@ -1813,7 +1869,7 @@ pub struct MultiplayerSetupLayout {
     pub seat_menu: Option<RectPx>,
     /// The team bar's Auto-ready checkbox, the host's, over its lists.
     pub auto_ready: Option<RectPx>,
-    pub trackbars: [(u16, RectPx); 8],
+    pub trackbars: [(u16, RectPx); 8 + ECONOMY_TRACKBARS.len()],
     pub labels: Vec<(&'static str, RectPx)>,
     pub option_labels: [(&'static str, RectPx); 3],
     pub game_options: Option<GameOptionsLayout>,
@@ -1923,6 +1979,8 @@ impl MultiplayerSetupLayout {
             room_checkboxes: [RectPx::new(0, 0, 0, 0); ROOM_CHECKBOXES.len()],
             tech_level_label: RectPx::new(0, 0, 0, 0),
             superweapon_limit_label: RectPx::new(0, 0, 0, 0),
+            economy_labels: [("", RectPx::new(0, 0, 0, 0)); ECONOMY_CAPTIONS.len()],
+            economy_trackbars: [(0, RectPx::new(0, 0, 0, 0)); ECONOMY_TRACKBARS.len()],
             team_bar: None,
             teams_label: RectPx::new(0, 0, 0, 0),
             room_size_label: RectPx::new(0, 0, 0, 0),
@@ -1938,6 +1996,11 @@ impl MultiplayerSetupLayout {
                 (SUPERWEAPON_LIMIT, RectPx::new(0, 0, 0, 0)),
                 (TECH_LEVEL, RectPx::new(0, 0, 0, 0)),
                 (ROOM_SIZE, RectPx::new(0, 0, 0, 0)),
+                (CRATE_MAXIMUM, RectPx::new(0, 0, 0, 0)),
+                (CRATE_MINIMUM, RectPx::new(0, 0, 0, 0)),
+                (CRATE_REGEN, RectPx::new(0, 0, 0, 0)),
+                (TIBERIUM_VALUE_PERCENT, RectPx::new(0, 0, 0, 0)),
+                (TIBERIUM_GROWTH_PERCENT, RectPx::new(0, 0, 0, 0)),
             ],
             labels: LABELS
                 .iter()
@@ -2142,6 +2205,33 @@ impl MultiplayerSetupLayout {
         }
         self.tech_level_label = scale.scale_rect(tech_level.0);
         self.superweapon_limit_label = scale.scale_rect(form_row(0).0);
+        // The five economy sliders share two compact columns below the room
+        // checkboxes, above the page and OK buttons.
+        let economy_slot = |index: usize| {
+            let (col, row) = match index {
+                0 => (0, 0),
+                1 => (1, 0),
+                2 => (0, 1),
+                3 => (1, 1),
+                _ => (0, 2),
+            };
+            let x = if col == 0 { 24 } else { 226 };
+            let y = 202 + 28 * row;
+            (popup(x, y + 2, 92, 17), popup(x + 96, y, 100, 21))
+        };
+        for (index, &id) in ECONOMY_TRACKBARS.iter().enumerate() {
+            let (label, track) = economy_slot(index);
+            self.economy_labels[index] = (ECONOMY_CAPTION_LABELS[index], label);
+            self.economy_trackbars[index] = (id, track);
+        }
+        let economy_rects = self.economy_trackbars;
+        for (id, bar) in &mut self.trackbars {
+            if ECONOMY_TRACKBARS.contains(id) {
+                if let Some((_, rect)) = economy_rects.iter().find(|(each, _)| each == id) {
+                    *bar = *rect;
+                }
+            }
+        }
         // Two columns of checkboxes on each page, the left one over the art.
         // The first page has the native five, then beside them the four
         // C2 keeps hidden, Bases next to Short Game, which it ties to it, and
@@ -2163,7 +2253,7 @@ impl MultiplayerSetupLayout {
         // The second page: Destroyable Bridges, In-game Allying, Terrain
         // Deformation, Building Production Queue, Unit Rebalance and
         // Dropships on the left, then the four bans and, in the wider column its label needs,
-        // Fix Original Gameplay Bugs on the right.
+        // Fix Original Gameplay Bugs on the right, over Computer Takeover.
         let more = |left, index| column(left, 70, index);
         self.room_checkboxes = [
             more(true, 0),
@@ -2177,6 +2267,7 @@ impl MultiplayerSetupLayout {
             more(false, 4),
             more(true, 4),
             more(true, 5),
+            more(false, 5),
         ];
         self.game_options = Some(GameOptionsLayout {
             dialog: popup(0, 0, options.w, options.h),
@@ -2623,6 +2714,13 @@ impl MultiplayerSetupLayout {
             VERA_PATHFINDING => self.game_options.map(|popup| popup.pathfinding),
             SUPERWEAPON_LIMIT_CAPTION => self.game_options.map(|_| self.superweapon_limit_label),
             TECH_LEVEL_CAPTION => self.game_options.map(|_| self.tech_level_label),
+            id if ECONOMY_CAPTIONS.contains(&id) => self.game_options.and_then(|_| {
+                ECONOMY_CAPTIONS
+                    .iter()
+                    .position(|caption| *caption == id)
+                    .and_then(|index| self.economy_labels.get(index))
+                    .map(|(_, rect)| *rect)
+            }),
             CAMPAIGN_SERIES => Some(self.mode_label),
             CAMPAIGN_STAGE => Some(self.map_label),
             TEAM_MENU => self.team_menu,
@@ -3103,7 +3201,8 @@ fn game_options_spec() -> NodeSpec {
         .chain(ROOM_CHECKBOXES);
     let trackbars = OPTION_TRACKBARS
         .into_iter()
-        .chain([TECH_LEVEL, SUPERWEAPON_LIMIT]);
+        .chain([TECH_LEVEL, SUPERWEAPON_LIMIT])
+        .chain(ECONOMY_TRACKBARS);
     let caption = |id, key| {
         node(NodeKind::Text, id)
             .label(key)
@@ -3127,6 +3226,12 @@ fn game_options_spec() -> NodeSpec {
             SUPERWEAPON_LIMIT_CAPTION,
             labels::SUPERWEAPON_LIMIT_LABEL,
         ))
+        .children(
+            ECONOMY_CAPTIONS
+                .into_iter()
+                .zip(ECONOMY_CAPTION_LABELS)
+                .map(|(id, key)| caption(id, key)),
+        )
 }
 
 /// VERA's missing-map offer, in paint order: its text, Download (greyed
@@ -3683,6 +3788,7 @@ pub fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<Setup
             GAME_OPTIONS => SetupAction::GameOptions(Some(RoomBox::GameOptions)),
             GAME_OPTIONS_OK => SetupAction::GameOptions(None),
             GAME_OPTIONS_PAGE => SetupAction::GameOptions(Some(page.other_page())),
+            COPY_ADDRESS => SetupAction::CopyAddress,
             LOBBY => SetupAction::Lobby,
             MAP_OFFER_DOWNLOAD => SetupAction::MapOffer { download: true },
             MAP_OFFER_LEAVE => SetupAction::MapOffer { download: false },
@@ -3747,12 +3853,25 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
     if control == DROPSHIP_LOADOUT {
         return Some(game_options::DROPSHIP_LOADOUT_HELP.into());
     }
+    if control == COMPUTER_TAKEOVER {
+        return Some(
+            if dialog.wol() {
+                "VERA:ComputerTakeoverOnlineHelp"
+            } else {
+                "VERA:ComputerTakeoverHelp"
+            }
+            .into(),
+        );
+    }
     let host = dialog.host;
     if control == AUTO_READY {
         return Some("VERA:AutoReadyHelp".into());
     }
     if control == READY_STAR {
         return Some("VERA:ReadyStarHelp".into());
+    }
+    if control == COPY_ADDRESS {
+        return Some("VERA:CopyAddressTooltip".into());
     }
     if dialog.wol() {
         match control {

@@ -138,7 +138,8 @@ pub enum WallFamily {
 /// (0x0048055F and 0x004805BF), allowing `overlay_grid` to stay independent of
 /// `OccupancyGrid` and `EntityStore`.
 pub trait WallBuildingConnect {
-    fn connects(&self, cell: (u16, u16), family: WallFamily, east_west: bool) -> bool;
+    /// `family` is `None` for a wall gamemd joins to no building.
+    fn connects(&self, cell: (u16, u16), family: Option<WallFamily>, east_west: bool) -> bool;
 }
 
 /// `CellClass::IsWallConnectableInDirection @ 0x00480510..0x00480622` overlay prefix.

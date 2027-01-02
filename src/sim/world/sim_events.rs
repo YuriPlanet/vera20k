@@ -544,6 +544,14 @@ pub enum SimSoundEvent {
         /// cue carry the target cell's centre at Z 0, which nothing reads.
         world: crate::sim::anim_class::AnimWorldCoord,
     },
+    /// [`Self::SuperWeaponLaunched`] for a map trigger (Phobos action 506).
+    /// Launch then runs without its player tail, so the local selection and
+    /// the queued Ready line stay even when `owner` is the local player.
+    SuperWeaponLaunchedByTrigger {
+        owner: InternedId,
+        sw_type: InternedId,
+        world: crate::sim::anim_class::AnimWorldCoord,
+    },
     /// Stock nuclear Launch reached the PlayerPtr tail (6CDCB3 / 6CDE06).
     /// Its local targeting and Ready cleanup also runs when no silo was found.
     NuclearLaunchFinished {
@@ -664,10 +672,12 @@ pub enum SimSoundEvent {
     /// (10033153), which a handler's NoMessage Flag skips. `sw_type` is the
     /// type whose SWTypeExt the Launch read (a PostClick Super's source); a
     /// handler whose Flags hold both NoMessage and NoCleanup sends none.
+    /// A launch `by_trigger` leaves the Ready line queued.
     AresSuperWeaponFinished {
         owner: InternedId,
         sw_type: InternedId,
         message: bool,
+        by_trigger: bool,
     },
     /// Common Ares Launch10032FC3: every client plays `sw_type`'s
     /// `EVA_Activated` (the PostClick source's for a PostClick Super),
@@ -697,6 +707,20 @@ pub enum SimSoundEvent {
     /// Update10075DE0, the Ares Lightning Storm's start 10036B00): every
     /// client prints Message.Activate.
     AresSuperWeaponActivated {
+        owner: InternedId,
+        sw_type: InternedId,
+    },
+    /// Phobos `SWTypeExt::ApplyActivatedMessage`/`ApplyActivatedEva`: every
+    /// client chooses the Owner/Allies/Enemies message and EVA group by its
+    /// relation with the firing house.
+    PhobosSuperWeaponActivated {
+        owner: InternedId,
+        sw_type: InternedId,
+    },
+    /// Phobos `SWTypeExt::ApplyLinkedSW` changed at least one linked
+    /// superweapon (granted, readied or reset): the firing house's client
+    /// prints `Message.LinkedSWAcquired` and plays `EVA.LinkedSWAcquired`.
+    PhobosSuperWeaponLinkedAcquired {
         owner: InternedId,
         sw_type: InternedId,
     },

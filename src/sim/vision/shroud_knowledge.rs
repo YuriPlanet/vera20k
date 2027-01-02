@@ -39,6 +39,16 @@ impl Default for ShroudKnowledge {
     }
 }
 impl ShroudKnowledge {
+    /// Phobos `CreateGap` cell write (`Detonate.cpp:61..64`):
+    /// `ShroudCounter=1`, `GapsCoveringThisCell=0`, `Revealed` and `Clear`
+    /// cleared. Pending and friendly gap counters stay as they were.
+    pub(super) fn apply_create_gap(&mut self) {
+        self.counter = 1;
+        self.gap_counter = 0;
+        self.open = false;
+        self.transient_visible = false;
+    }
+
     /// The shroud counter: positive is shrouded, zero or negative mapped.
     pub fn counter(&self) -> i32 {
         self.counter

@@ -107,6 +107,7 @@ mod scatter;
 #[cfg(any(test, feature = "test-support"))]
 pub use infantry_scatter::answered_process;
 pub(crate) use scatter::{DamageRetaliation};
+pub(crate) use scatter::CellScatter;
 pub use scatter::ScatterFlags;
 mod burrowing;
 #[cfg(all(test, tests_sim_movement))]
@@ -165,6 +166,7 @@ pub use drive_locomotion::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 #[cfg(any(test, feature = "test-support"))]
 pub use foot_speed::owner_current_speed_from_fraction;
 pub use foot_speed::owner_speed_bonus;
+pub use foot_speed::phobos_speed_factor;
 pub use foot_speed::{SpeedRules, owner_current_speed, target_lead_speed};
 
 pub(crate) use foot_approach::approach_deploy_tail;

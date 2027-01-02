@@ -7,20 +7,14 @@ use super::*;
 impl Attachments {
     const EMPTY: Self = Self {
         emp: Sparse::EMPTY,
-        foot_air: None,
-        rare_links: Sparse::EMPTY,
         passenger_role: Sparse::EMPTY,
         pending_entry: crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
-        cloak: None,
         capture_manager: None,
-        parasite: FootParasite::UNLINKED,
-        invulnerability: None,
         flight_attitude: FlightAttitude::LEVEL,
         sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,
         lift: Sparse::EMPTY,
         temporal: Sparse::EMPTY,
-        kratos_aircraft_attitude: None,
     };
 }
 
@@ -32,9 +26,8 @@ impl Default for Attachments {
 
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
-    /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, cloak, passenger role, lift, temporal, EMP,
-    /// fall) is guaranteed to hold its default value.
+    /// When `false`, every attachment-backed state (sinking, passenger role,
+    /// lift, temporal, EMP, fall) is guaranteed to hold its default value.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
         self.attachments.is_some()
@@ -58,57 +51,6 @@ impl GameEntity {
 /// `*_if_stored_mut` lends it only once it exists, for a writer that leaves
 /// the default unchanged (a clear, a stop or a count-down).
 impl GameEntity {
-    /// The parasite fields ([`parasite`](crate::sim::combat::parasite)).
-    #[inline]
-    pub fn parasite(&self) -> &FootParasite {
-        &self.attachments().parasite
-    }
-
-    #[inline]
-    pub fn parasite_mut(&mut self) -> &mut FootParasite {
-        &mut self.attachments_mut().parasite
-    }
-
-    #[inline]
-    pub fn parasite_if_stored_mut(&mut self) -> Option<&mut FootParasite> {
-        self.attachments
-            .as_deref_mut()
-            .map(|fields| &mut fields.parasite)
-    }
-
-    /// The class this object owns as a parasite, if any. An object without
-    /// attachments owns none, so this never allocates.
-    #[inline]
-    pub fn parasite_class_mut(&mut self) -> Option<&mut ParasiteState> {
-        self.parasite_if_stored_mut()?.class_mut()
-    }
-
-    /// The curtain state ([`is_invulnerable`]).
-    ///
-    /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
-    #[inline]
-    pub fn invulnerability(&self) -> Option<&InvulnerabilityState> {
-        self.attachments.as_deref()?.invulnerability.as_ref()
-    }
-
-    #[inline]
-    pub fn invulnerability_mut(&mut self) -> Option<&mut InvulnerabilityState> {
-        self.attachments.as_deref_mut()?.invulnerability.as_mut()
-    }
-
-    /// Install or remove the curtain state. Removing it from an object
-    /// without attachments allocates nothing.
-    pub fn set_invulnerability(&mut self, state: Option<InvulnerabilityState>) {
-        if state.is_some() || self.attachments.is_some() {
-            self.attachments_mut().invulnerability = state;
-        }
-    }
-
-    /// The curtain slot itself, for a writer that installs a state in it.
-    pub fn invulnerability_slot_mut(&mut self) -> &mut Option<InvulnerabilityState> {
-        &mut self.attachments_mut().invulnerability
-    }
-
     /// The approach pitch.
     #[inline]
     pub fn flight_attitude(&self) -> &FlightAttitude {
@@ -125,45 +67,6 @@ impl GameEntity {
         self.attachments
             .as_deref_mut()
             .map(|fields| &mut fields.flight_attitude)
-    }
-
-    /// Kratos `AircraftAttitude` pitch in radians for presentation/GetFLH.
-    /// The simulation clears the stored state whenever the type, locomotor or
-    /// Kratos switch stops qualifying, so readers only gate the Kratos switch.
-    #[inline]
-    pub fn kratos_aircraft_pitch(&self) -> f32 {
-        self.kratos_aircraft_attitude()
-            .map_or(0.0, |state| state.pitch_radians())
-    }
-
-    /// Kratos `AircraftAttitude` runtime, absent while it is at rest.
-    #[inline]
-    pub fn kratos_aircraft_attitude(
-        &self,
-    ) -> Option<&crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
-        self.attachments
-            .as_deref()
-            .and_then(|fields| fields.kratos_aircraft_attitude.as_deref())
-    }
-
-    #[inline]
-    pub fn set_kratos_aircraft_attitude(
-        &mut self,
-        attitude: crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
-    ) {
-        let fields = self.attachments_mut();
-        if let Some(slot) = fields.kratos_aircraft_attitude.as_deref_mut() {
-            *slot = attitude;
-        } else {
-            fields.kratos_aircraft_attitude = Some(Box::new(attitude));
-        }
-    }
-
-    #[inline]
-    pub fn clear_kratos_aircraft_attitude(&mut self) {
-        if let Some(fields) = self.attachments.as_deref_mut() {
-            fields.kratos_aircraft_attitude = None;
-        }
     }
 
     /// The sinking lifetime and its sound edge.

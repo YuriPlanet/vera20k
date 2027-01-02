@@ -157,6 +157,8 @@ mod tests {
                     occupied: None,
                     bunkered: None,
                     open_topped: None,
+                    open_topped_phobos: None,
+                    open_topped_phobos_has_transporter: false,
                     ae_firepower: 1.0,
                 },
                 divisors: DefenceDivisors {

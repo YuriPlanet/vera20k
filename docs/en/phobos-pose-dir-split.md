@@ -120,10 +120,9 @@ Source: `src/Ext/Rules/Body.h`, `src/Ext/Rules/Body.cpp`,
 
 ## Residuals
 
-VERA20K still does not cover a spawnee's `SpawnOwner` facing. `LandingDir`,
-`AircraftDockingDir*` and the contact/dock branches are owned by the custom
-landing-directions feature in the flight update; this feature feeds their
-`PoseDir.Field` fallback.
+A spawnee's `SpawnOwner` facing, `LandingDir`, `AircraftDockingDir*` and the
+contact/dock branches are owned by the custom landing-directions feature in the
+flight update; this feature feeds their `PoseDir.Field` fallback.
 
 Factory exits and GrandOpening do not consult the aircraft's `LandingDir`: an
 explicit docking direction and `PoseDir.Production` are covered, but a type
