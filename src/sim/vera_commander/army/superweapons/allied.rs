@@ -428,6 +428,41 @@ pub(in crate::sim::vera_commander) fn cover_landings(
         orders.launch_super_weapon(curtain, center);
         spawned |= sim.apply_house_order_groups(orders.into_groups(), rules, effects);
     }
+    spawned | protect_launchers(sim, rules, effects)
+}
+
+// A protected volley can destroy the launcher between strategic thinks.
+// Check once after the shield comes up, when the attackers have targets.
+// The timer is only a wake-up signal. The view must confirm a live attack.
+fn protect_launchers(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    effects: &mut crate::sim::world::FrameEffects<'_>,
+) -> bool {
+    let frame = sim.session().binary_frame() as i32;
+    if frame <= 1 || !sim.super_weapons().values().any(|list| list.iter().any(|(id, sw)| {
+        sw.charge_start_tick() == frame - 1 && sw.is_active() && !sw.is_ready()
+            && rules.super_weapon(sim.interner().resolve(*id))
+                .is_some_and(|ty| ty.kind == SuperWeaponKind::IronCurtain)
+    })) {
+        return false;
+    }
+    let mut spawned = false;
+    for index in 0..sim.houses().order().len() {
+        let owner = sim.houses().order()[index];
+        let Some((shield, _)) = find_ready_super(sim, rules, owner, SuperWeaponKind::IronCurtain) else {
+            continue;
+        };
+        if !crate::sim::commander_bridge::plans_strikes(sim, rules, owner) {
+            continue;
+        }
+        let profiles = Profiles::new(sim.interner(), rules);
+        let Some(view) = View::read(sim, rules, &profiles, owner, true, true) else { continue };
+        let Some(cell) = counter::shield_site(sim, rules, &view, &profiles) else { continue };
+        let mut orders = Orders::new(owner, sim.session().tick(), view.frame);
+        orders.launch_super_weapon(shield, cell);
+        spawned |= sim.apply_house_order_groups(orders.into_groups(), rules, effects);
+    }
     spawned
 }
 
