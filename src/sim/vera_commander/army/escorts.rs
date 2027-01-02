@@ -1,7 +1,7 @@
 //! Keep the screen close to mobile batteries, including during approach.
 use super::*;
 
-pub(super) fn battery(p: &Profile) -> bool {
+pub(in super::super) fn battery(p: &Profile) -> bool {
     !p.flies
         && p.hits_land
         && !p.only_submerged
@@ -142,6 +142,7 @@ pub(super) fn advance(
             .collect();
         ready.sort_by_key(|(u, p, e)| {
             (
+                gun.kind == Kind::Vehicle && !p.hits_air(),
                 e.is_none(),
                 !p.hits_air(),
                 // Passing a ship a little closer must not swap the screen
@@ -261,6 +262,110 @@ pub(super) fn advance(
 
 /// A nearby unit across a channel or under a bridge cannot follow a gun
 /// just because the two are close on the map.
+pub(in super::super) fn mobile_cover(p: &Profile, airborne: bool) -> bool {
+    p.speed > 0 && p.hits_air() && p.air_range > 0 && p.repair_range == 0
+        && !p.naval && !p.airport_bound && !p.open_topped
+        && if airborne { p.flies } else { p.kind == Kind::Vehicle && !p.flies }
+}
+
+// One ground screen and one airborne patrol can support several guns.
+// A guard fires from station and never chases an aircraft past the guns.
+pub(super) fn column_cover(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, main: &[&Own],
+) -> BTreeSet<u64> {
+    let guns: Vec<_> = view.army().filter(|u| {
+        u.kind == Kind::Vehicle && !u.docked && !u.in_team
+            && profiles.get(u.type_id).is_some_and(battery)
+            && (state.wave.contains(&u.id)
+                || matches!(u.mission, Some(MissionType::Move | MissionType::Attack | MissionType::AttackMove)))
+    }).collect();
+    if guns.is_empty() { return BTreeSet::new(); }
+    let air: Vec<_> = view.contacts().filter(|e| e.hp > 0 && !e.invulnerable
+        && profiles.get(e.type_id).is_some_and(|p| p.flies && p.hits_land)).collect();
+    let mut guarding = BTreeSet::new();
+    let mut covered = Vec::new();
+    let fixed = tactics::ground_guns::FixedFire::new(view, profiles);
+    for gun in guns {
+        if covered.iter().any(|&at| distance_sq(at, gun.cell) <= 6 * 6) { continue; }
+        covered.push(gun.cell);
+        let engaged = sim.entities().attack_target_of(gun.id)
+            .and_then(|t| view.contact(t.object_id()?))
+            .filter(|e| !e.invulnerable && e.hp > 0 && distance_sq(e.cell, gun.cell) <= 12 * 12);
+        // Send nearby spare fliers to the same fight, without peeling
+        // the rest of the wing away from its own approach.
+        for role in 0..if engaged.is_some() { 4 } else { 2 } {
+            let flying = role != 0;
+            let guard = main.iter().copied().filter_map(|u| {
+                if u.docked || u.in_team || u.airborne != flying || u.cargo.iter().any(|&id| profiles.get(id).is_some_and(|p| p.spy)) || orders.held(u.id)
+                    || u.id == gun.id || guarding.contains(&u.id)
+                    || distance_sq(u.cell, gun.cell) > if role > 1 { 12 * 12 } else { 30 * 30 }
+                    || on_flank(state, u.id) || state.relief.contains(&u.id) || state.guard.contains(&u.id)
+                    || matches!(u.mission, Some(MissionType::Enter | MissionType::Unload))
+                { return None; }
+                let p = fighting_profile(profiles, u)?;
+                if !mobile_cover(p, flying)
+                    || (flying && sim.interner().object_type(u.type_id, rules).is_none_or(|ty| ty.ammo > 0))
+                    || (!flying && !can_follow(sim, profiles, u, gun))
+                    || !air.is_empty() && !air.iter().any(|e| profiles.get(e.type_id).is_some_and(|q| p.rate_vs(q) > 0))
+                { return None; }
+                let retained = state.orders.get(&u.id).is_some_and(|o| o.kind == MOVE
+                    && distance_sq(decode_cell_key(o.target), gun.cell) <= 25);
+                Some(((distance_sq(u.cell, gun.cell).saturating_sub(if retained { 25 } else { 0 }), u.id), u, p))
+            }).min_by_key(|(key, _, _)| *key);
+            let Some((_, u, p)) = guard else { continue };
+            let shot = air.iter().copied().filter_map(|e| {
+                if !orders.needs_fire(e) || distance_sq(e.cell, gun.cell) > 12 * 12 { return None; }
+                let distance = distance_sq(u.cell, e.cell);
+                let damage = objective::damage_in_reach(sim, u, p, e, profiles.get(e.type_id)?, distance);
+                (damage > 0 && distance <= p.air_range.min(64).pow(2)).then_some(((distance, e.id), e, damage))
+            }).min_by_key(|(key, _, _)| *key);
+            // Fire at aircraft first. Aid the guns against a ground target
+            // only from a safe firing cell. Never chase it past the column.
+            let assist = engaged.filter(|e| orders.needs_fire(e) && flying && p.hits_land
+                && profiles.get(e.type_id).is_some_and(|t| !t.flies && p.rate_vs(t) > 0));
+            let shot = shot.or_else(|| {
+                let e = assist?;
+                let distance = distance_sq(u.cell, e.cell);
+                let damage = objective::damage_in_reach(sim, u, p, e, profiles.get(e.type_id)?, distance);
+                (damage > 0).then_some(((distance, e.id), e, damage))
+            });
+            if let Some((_, target, damage)) = shot {
+                orders.assign_damage(target, damage);
+                orders.attack(state, &[u], target);
+            } else {
+                let aim = assist.map(|e| toward(e.cell, gun.cell, (p.ground_range - 1).clamp(1, 12)))
+                    .filter(|&at| distance_sq(at, gun.cell) <= 6 * 6);
+                if role > 1 && aim.is_none() { continue; }
+                let near = aim.map_or_else(|| distance_sq(u.cell, gun.cell) <= 3 * 3, |at| at == u.cell);
+                let post = if flying { aim.unwrap_or(gun.cell) } else {
+                    station(sim, profiles, u, gun, None, false).unwrap_or(u.cell)
+                };
+                if !near && post == u.cell { continue; }
+                if flying {
+                    let unsafe_leg = view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|q|
+                        q.hits_air() && q.rate_vs(p) > 0 && distance_to_way_sq(e.cell, u.cell, post)
+                            <= (q.air_range.clamp(1, 64) + 2).pow(2)));
+                    if unsafe_leg { continue; }
+                } else if !near && (fixed.covers(post) || orders.blocks_ground_cell(post, false)) {
+                    continue;
+                }
+                if !near {
+                    orders.move_to_exact(state, u, post);
+                } else if u.mission == Some(MissionType::Move) && state.orders.get(&u.id).is_some_and(|o|
+                    matches!(o.kind, MOVE | ATTACK_MOVE) && distance_sq(decode_cell_key(o.target), gun.cell) > 36)
+                {
+                    orders.push([Command::Stop { entity_id: u.id }]);
+                    state.orders.remove(&u.id);
+                }
+            }
+            orders.hold(u.id);
+            guarding.insert(u.id);
+        }
+    }
+    guarding
+}
+
 fn can_follow(sim: &Simulation, profiles: &Profiles, escort: &Own, gun: &Own) -> bool {
     if escort.kind != gun.kind {
         return false;
@@ -423,4 +528,23 @@ fn batteries_follow_weapon_profiles_on_land_and_water() {
             p.rate_vs_buildings()
         );
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn column_cover_uses_the_active_weapons_and_movement_type() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let profile = |id| Profile::of(rules.object(id).unwrap(), rules);
+    for (id, flying) in [("FV", false), ("JUMPJET", true)] {
+        let mut variant = profile(id);
+        assert!(mobile_cover(&variant, flying), "{id}");
+        assert!(!mobile_cover(&variant, !flying));
+        variant.repair_range = 3;
+        assert!(!mobile_cover(&variant, flying));
+        variant.repair_range = 0;
+        variant.hits_air = false;
+        assert!(!mobile_cover(&variant, flying));
+    }
+    assert!(!mobile_cover(&profile("AEGIS"), false));
 }

@@ -1066,6 +1066,46 @@ pub(crate) fn plan_with_roster(
         .iter()
         .filter_map(|name| sim.interner().get(name))
         .collect();
+    // A home patrol or a spy car cannot screen a distant battery.
+    // Limit requests to the number of actual groups and count orders in flight.
+    let mut short_cover = [false; 2];
+    if tuning.next_gen && tuning.multi_tactics && !tuning.turtle && situation.land_reach
+        && !situation.income_inactive && !situation.incoming_siege && !situation.wants_mcv
+        && !situation.save_for_mcv
+    {
+        let mut groups = Vec::new();
+        for gun in view.army().filter(|u| u.kind == Kind::Vehicle && !u.docked
+            && profiles.get(u.type_id).is_some_and(super::army::escorts::battery)) {
+            if !groups.iter().any(|&at| distance_sq(gun.cell, at) <= 6 * 6) {
+                groups.push(gun.cell);
+                if groups.len() == 3 { break; }
+            }
+        }
+        if !groups.is_empty() {
+            for flying in [false, true] {
+                let eligible = |p: &Profile| super::army::escorts::mobile_cover(p, flying);
+                let mut total = 0;
+                let mut nearby = 0;
+                for u in view.army().filter(|u| !u.docked && !u.in_team
+                    && !u.cargo.iter().any(|&id| profiles.get(id).is_some_and(|p| p.spy))
+                    && super::army::fighting_profile(profiles, u).is_some_and(eligible)) {
+                    total += 1;
+                    nearby += usize::from(groups.iter().any(|&at| distance_sq(at, u.cell) <= 12 * 12));
+                }
+                let queued = super::supply::pending(sim, view)
+                    .filter(|&id| profiles.get(id).is_some_and(eligible)).count();
+                // A funded army can also keep a small strike flight. A
+                // guarded column does not consume the independent raid budget.
+                let wing = if flying && armor >= 5 && (open_sky || build_wing)
+                    && money.saturating_sub(situation.building_reserve) >= 6000 {
+                    (armor as usize / 2).clamp(3, 6)
+                } else { 0 };
+                short_cover[usize::from(flying)] = (nearby + queued < groups.len()
+                    && total + queued < groups.len() + 1)
+                    || (wing > 0 && total + queued < groups.len() + wing);
+            }
+        }
+    }
     let mut best_vehicle: i128 = 0;
     let mut best_vehicle_saving_cost: i32 = 0;
     // `SaveForBest=`: not while defending, making a last stand, or without
@@ -1180,6 +1220,7 @@ pub(crate) fn plan_with_roster(
         let mut transport = None;
         let mut lift = None;
         let mut raid_carrier = None;
+        let mut flying_guard = None;
         let mut mcv = None;
         let mut mcv_price = i32::MAX;
         let type_ids = rules.type_array_ids(category);
@@ -1201,6 +1242,14 @@ pub(crate) fn plan_with_roster(
                 && can_build_obj(object)
             {
                 raid_carrier = Some(index as i32);
+                continue;
+            }
+            if short_cover[1] && flying_guard.is_none() && profile.flies && object.ammo <= 0
+                && super::army::escorts::mobile_cover(profile, true) && can_build_obj(object)
+                && money.saturating_sub(situation.building_reserve)
+                    >= 1500i32.saturating_add(cost_of(sim.interner(), sim.houses(), owner, object, rules))
+            {
+                flying_guard = Some(index as i32);
                 continue;
             }
             if profile.kind == Kind::Engineer {
@@ -1527,6 +1576,11 @@ pub(crate) fn plan_with_roster(
                     }
                 }
             }
+            if short_cover[0] && super::army::escorts::mobile_cover(profile, false)
+                && (needs_cover || carriers * 4 < armor)
+            {
+                entry.0 = entry.0.saturating_mul(2);
+            }
             scored.push(entry);
         }
         // A line of deployed weapons can stall short-range armor even
@@ -1744,6 +1798,7 @@ pub(crate) fn plan_with_roster(
             .chain(field_guard)
             .chain(line_guard)
             .chain(repairer)
+            .chain(flying_guard)
             .chain(transport)
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)

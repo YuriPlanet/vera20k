@@ -74,7 +74,7 @@ mod liquidation;
 pub(super) mod strategy;
 mod objective;
 mod intercept;
-mod escorts;
+pub(super) mod escorts;
 
 /// A deployed infantry weapon is a fixed firing position only while
 /// its crew is actually deployed and can fire on land.
@@ -2350,9 +2350,18 @@ pub(crate) fn think_keeping(
 
     // Anti-aircraft units keep to the base while it remembers enemy
     // aircraft (`AirGuardPercent=`); they leave the army meanwhile.
-    let air_guard = post_air_guard(
-        sim, view, memory, profiles, tuning, state, orders, &land, &defenders, log,
+    let cover = if tuning.next_gen && tuning.multi_tactics && !tuning.turtle && state.mode != Mode::Retreat {
+        let free: Vec<_> = land.iter().copied().filter(|u| !orders.held(u.id)
+            && !defenders.iter().any(|d| d.id == u.id)
+            && !insertion::reserved(state, u.id)
+            && !state.boarding.values().any(|&(id, _)| id == u.id)).collect();
+        escorts::column_cover(sim, rules, view, profiles, state, orders, &free)
+    } else { BTreeSet::new() };
+    let home_posts: Vec<_> = land.iter().copied().filter(|u| !cover.contains(&u.id)).collect();
+    let mut air_guard = post_air_guard(
+        sim, view, memory, profiles, tuning, state, orders, &home_posts, &defenders, log,
     );
+    air_guard.extend(cover);
 
     // Assign spare responders only after base defense and allied relief.
     if tuning.next_gen && state.mode != Mode::Retreat {
