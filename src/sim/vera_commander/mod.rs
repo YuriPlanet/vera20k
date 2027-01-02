@@ -2723,7 +2723,8 @@ fn think_with_cache(
         race_reserve = army::superweapons::strike::payload_cost(sim, rules, &view, profiles, gun);
     }
     if race_reserve > 0 {
-        army::superweapons::strike::optional_orders(sim, rules, owner, &mut plan, money, race_reserve);
+        let gun = state.army.warp_plan.filter(|_| staging).and_then(|p| p.striker);
+        army::superweapons::strike::optional_orders(sim, rules, owner, &mut plan, money, race_reserve, gun);
     }
     let tops = |plan: &Plan| {
         (

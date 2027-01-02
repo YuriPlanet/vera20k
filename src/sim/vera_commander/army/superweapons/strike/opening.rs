@@ -35,6 +35,68 @@ pub(super) fn committed(sim: &Simulation, owner: InternedId, weapon: &ObjectType
     })
 }
 
+fn remainder(online: bool, balance: Option<i32>, price: i32) -> i32 {
+    if online {
+        0
+    } else {
+        balance.unwrap_or(price).max(0)
+    }
+}
+
+// Estimate the same unpaid bill for the sender and for its partner.
+// Recheck the remaining balance, even while the building is in production.
+pub(super) fn reserve(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    launcher: &ObjectType,
+    payload: i32,
+) -> i32 {
+    let Some(house) = sim.houses().get(&owner) else {
+        return i32::MAX;
+    };
+    let masks =
+        CountryBuildMasks::for_country(rules, sim.interner().resolve(house.house_type_id()));
+    let owing = |list: &[String]| {
+        let has = |id| list.iter().any(|name| sim.interner().get(name) == Some(id));
+        let online = list
+            .iter()
+            .filter_map(|name| sim.interner().get(name))
+            .any(|id| house.tracking().active_count(EntityCategory::Structure, id) > 0);
+        let balance = sim
+            .production()
+            .factories()
+            .holders_insertion_ordered()
+            .filter(|(_, f)| f.owner() == owner && f.object().is_some_and(|o| has(o.type_id)))
+            .map(|(_, f)| f.balance())
+            .min();
+        let price = list
+            .iter()
+            .filter_map(|name| rules.object(name))
+            .find(|ty| candidate_allowed(ty, masks, house.side_index(), true, rules))
+            .map_or(0, |ty| sim.cost_of(owner, ty, rules));
+        remainder(online, balance, price)
+    };
+    // Allow another launcher's worth for power and a cash cushion.
+    sim.cost_of(owner, launcher, rules)
+        .max(1)
+        .saturating_mul(2)
+        .saturating_add(owing(&rules.build_radar_types))
+        .saturating_add(owing(&rules.build_tech_types))
+        .saturating_add(payload)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn building_installments_do_not_raise_the_cash_threshold() {
+    let price = 2000;
+    for paid in [0, 500, 1750, 2000] {
+        assert_eq!(price, paid + remainder(false, Some(price - paid), price));
+    }
+    assert_eq!(remainder(true, None, price), 0);
+    assert_eq!(remainder(false, None, price), price);
+}
+
 pub(super) fn race(
     sim: &Simulation,
     rules: &RuleSet,
@@ -89,7 +151,17 @@ pub(super) fn race(
         + i64::from(cost(weapon));
     let seat = sim.houses().order().iter().position(|&id| id == owner)?;
     let spare = i64::from(sim.session().game_options().starting_credits) - setup - 5000;
-    prefers_race(sim.session().seed(), seat, paired, spare, i64::from(price)).then_some(price)
+    if !prefers_race(sim.session().seed(), seat, paired, spare, i64::from(price)) {
+        return None;
+    }
+    let bill = reserve(
+        sim,
+        rules,
+        owner,
+        weapon,
+        price.saturating_mul(MIN_GUNS as i32),
+    );
+    (crate::sim::credit_income::available_money(sim.houses(), owner) >= bill).then_some(bill)
 }
 
 // After the launcher starts, its purchase no longer appears in the
@@ -138,11 +210,36 @@ pub(in crate::sim::vera_commander) fn optional_orders(
     plan: &mut Plan,
     money: i32,
     reserve: i32,
+    gun: Option<InternedId>,
 ) {
-    if reserve <= plan.reserve {
-        return;
+    // Already budgeted vehicles and essential requests keep their places.
+    // Account for each priority line before allocating cash to optional ones.
+    let mut surplus = money.saturating_sub(reserve.max(plan.reserve));
+    let covered = |slot: usize, index: i32| {
+        slot == 0
+            && gun.is_some()
+            && rules
+                .type_array_at(ObjectCategory::Vehicle, index)
+                .and_then(|ty| sim.interner().get(&ty.id))
+                == gun
+    };
+    for (slot, category) in [
+        ObjectCategory::Vehicle,
+        ObjectCategory::Vehicle,
+        ObjectCategory::Infantry,
+        ObjectCategory::Aircraft,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if plan.lead[slot] > 0
+            && let Some(&index) = plan.choices_for_slot(slot).first()
+            && !covered(slot, index)
+            && let Some(ty) = rules.type_array_at(category, index)
+        {
+            surplus = surplus.saturating_sub(sim.cost_of(owner, ty, rules).max(0));
+        }
     }
-    let mut surplus = money.saturating_sub(reserve);
     for (slot, list, category) in [
         (0, &mut plan.unit, ObjectCategory::Vehicle),
         (2, &mut plan.infantry, ObjectCategory::Infantry),
@@ -161,7 +258,7 @@ pub(in crate::sim::vera_commander) fn optional_orders(
         let mut kept = 0;
         let mut seen = 0;
         list.retain(|&idx| {
-            let accept = cost(idx) <= surplus;
+            let accept = covered(slot, idx) || cost(idx) <= surplus;
             kept += usize::from(accept && seen < near);
             seen += 1;
             accept
@@ -170,7 +267,7 @@ pub(in crate::sim::vera_commander) fn optional_orders(
         let most = list
             .iter()
             .take(kept.max(1))
-            .map(|&idx| cost(idx))
+            .map(|&idx| if covered(slot, idx) { 0 } else { cost(idx) })
             .max()
             .unwrap_or(0);
         surplus = surplus.saturating_sub(most);
@@ -218,17 +315,27 @@ fn surplus_can_fund_independent_lines_without_blocking_priority_orders() {
         ..Plan::default()
     };
     let mut rich = base.clone();
-    optional_orders(&sim, &rules, owner, &mut rich, 20000, 10000);
+    optional_orders(&sim, &rules, owner, &mut rich, 20000, 10000, None);
     assert_eq!(rich, base);
     let mut tight = base.clone();
-    optional_orders(&sim, &rules, owner, &mut tight, 11000, 10000);
+    optional_orders(&sim, &rules, owner, &mut tight, 11000, 10000, None);
     assert_eq!(tight.infantry, base.infantry);
     assert_eq!(tight.unit, base.unit);
     assert_eq!(tight.near, [1, 0, 1, 0]);
     assert!(tight.naval.is_empty() && tight.aircraft.is_empty());
+    let mut protected = base.clone();
+    let gun = sim.interner().get("Armor").unwrap();
+    optional_orders(&sim, &rules, owner, &mut protected, 5500, 10000, Some(gun));
+    assert_eq!(protected.unit, base.unit);
+    assert!(protected.infantry.is_empty());
+    let mut priority = base.clone();
+    priority.lead[1] = 1;
+    optional_orders(&sim, &rules, owner, &mut priority, 11000, 10000, None);
+    assert!(priority.unit.is_empty() && priority.infantry.is_empty());
+    assert_eq!(priority.naval, base.naval);
     let mut emergency = base;
     emergency.lead[1] = 1;
-    optional_orders(&sim, &rules, owner, &mut emergency, 5500, 10000);
+    optional_orders(&sim, &rules, owner, &mut emergency, 5500, 10000, None);
     assert_eq!(emergency.naval, vec![1]);
     assert!(emergency.infantry.is_empty() && emergency.unit.is_empty());
 }

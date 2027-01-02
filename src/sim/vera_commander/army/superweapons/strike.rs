@@ -109,40 +109,19 @@ pub(in crate::sim::vera_commander) fn launcher(
     })?;
     let mut reserve = 0;
     if !established {
-        let launch = sim.cost_of(view.owner, ty, rules).max(1);
         if !roster.prerequisites_can_unlock(sim, rules, ty) {
             return None;
         }
-        let payload = if sw.kind == SuperWeaponKind::ChronoSphere {
+        reserve = if sw.kind == SuperWeaponKind::ChronoSphere {
             let paired = strike_partners(sim, rules, view.owner).into_iter().any(|id| {
                 let ally = PlayerBuildRoster::of(sim, rules, id);
                 powers().any(|(_, t, s)| s.kind == SuperWeaponKind::IronCurtain
                     && (opening::committed(sim, id, t) || ally.permitted_in_match(sim, rules, t)))
             });
             opening::race(sim, rules, profiles, view.owner, roster, ty, paired, true)?
-                .saturating_mul(MIN_GUNS as i32)
-        } else { 0 };
-        // Subtract completed prerequisites from the remaining bill. Buying
-        // the radar or lab should not itself end a funded opening.
-        let missing = [&rules.build_radar_types, &rules.build_tech_types]
-            .into_iter()
-            .filter(|list| {
-                !view.own.iter().any(|u| {
-                    list.iter()
-                        .any(|name| sim.interner().get(name) == Some(u.type_id))
-                })
-            })
-            .filter_map(|list| {
-                list.iter()
-                    .filter_map(|name| rules.object(name))
-                    .find(|ty| allowed(ty))
-            })
-            .map(|ty| sim.cost_of(view.owner, ty, rules).max(0))
-            .fold(0i32, i32::saturating_add);
-        // Recheck remaining expenses, not the cost of tech already paid
-        // for. A moderate start can finish the launcher and four guns
-        // without having to pay for a second refinery mid-build.
-        reserve = launch.saturating_mul(2).saturating_add(missing).saturating_add(payload);
+        } else {
+            opening::reserve(sim, rules, view.owner, ty, 0)
+        };
         if money < reserve { return None; }
     }
     if roster.can_build(sim, rules, ty) {
