@@ -14,6 +14,7 @@
 //! - `.aud` — Audio files (IMA ADPCM compressed)
 //! - `.bik` — Bink 1 video (BIKi / BIKk revisions) from RA2/YR MOVIES mixes
 //! - `.webm` — AV1 + Opus movie replacements for `.bik` (VERA extension)
+//! - `.mp4` — H.264 + AAC movie replacements on desktop (VERA extension)
 //!
 //! ## Dependency rules
 //! - assets/ has NO dependencies on other game modules.

@@ -85,4 +85,8 @@ pub enum AssetError {
     /// A WebM (AV1 + Opus) movie replacement is malformed or undecodable.
     #[error("WebM movie error: {reason}")]
     WebmMovieError { reason: String },
+
+    /// An MP4 (H.264 + AAC) movie replacement is malformed or undecodable.
+    #[error("MP4 movie error: {reason}")]
+    Mp4MovieError { reason: String },
 }
