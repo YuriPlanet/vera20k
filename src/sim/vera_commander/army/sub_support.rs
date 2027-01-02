@@ -166,14 +166,11 @@ pub(super) fn rescue(
         return;
     }
     let mut threats = vec![];
-    let mut guns = vec![];
+    let guns: Vec<_> = air_screen::air_defenses(view, profiles).collect();
     for e in view.contacts().filter(|e| e.hp > 0) {
         let Some(gun) = profiles.get(e.type_id) else {
             continue;
         };
-        if gun.hits_air() && gun.air_range > 0 {
-            guns.push((e.cell, gun));
-        }
         if e.invulnerable || !(e.kind == Kind::Naval || gun.flies) || !orders.needs_fire(e) {
             continue;
         }
@@ -259,10 +256,10 @@ pub(super) fn rescue(
         }
         let incoming: i64 = guns
             .iter()
-            .map(|&(at, aa)| {
+            .map(|&(e, _, aa, range)| {
                 team.iter()
                     .filter(|(u, _, to)| {
-                        distance_to_way_sq(at, u.cell, *to) <= (aa.air_range.min(64) + 1).pow(2)
+                        distance_to_way_sq(e.cell, u.cell, *to) <= (range + 1).pow(2)
                     })
                     .map(|(_, p, _)| aa.rate_vs(p))
                     .max()

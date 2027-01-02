@@ -79,6 +79,7 @@ pub(crate) struct Profile {
     pub ground_range: i32,
     /// The farthest reach of its weapons that hit aircraft, in cells.
     pub air_range: i32,
+    pub high_air_bonus: i32,
     /// The widest splash of its weapons that hit the ground, in cells,
     /// rounded up (`CellSpread=`).
     pub splash: i32,
@@ -639,6 +640,7 @@ impl Profile {
             range: 0,
             ground_range: 0,
             air_range: 0,
+            high_air_bonus: object.air_range_bonus.map_or(0, |v| v.to_num::<i32>()),
             splash: 0,
             air_splash: 0,
             vs_ground: [0; ARMORS],
@@ -1734,6 +1736,29 @@ impl Profiles {
                 (idx != MISSING_PROFILE).then_some(idx)
             }
         }
+    }
+
+    /// The active gunner replaces the hull weapon. Open-topped passengers
+    /// contribute separately. High-altitude range belongs to the platform.
+    pub(crate) fn mounted_weapons<'a>(
+        &'a self,
+        id: InternedId,
+        hull: &'a Profile,
+        cargo: &'a [InternedId],
+    ) -> impl Iterator<Item = (&'a Profile, i32)> + 'a {
+        let primary = cargo.first().filter(|_| hull.gunner)
+            .and_then(|&gunner| self.part(Part::Gunner(id, gunner)))
+            .unwrap_or(hull);
+        let passengers = cargo.iter().filter(|_| hull.occupy_fire || hull.open_topped)
+            .filter_map(move |&rider| self.part(Part::Rider(id, rider)));
+        std::iter::once(primary).chain(passengers).map(|gun| {
+            let reach = if gun.air_range > 0 {
+                gun.air_range.saturating_add(hull.high_air_bonus).clamp(0, 128)
+            } else {
+                0
+            };
+            (gun, reach)
+        })
     }
 
     /// The profile `part` fights with.

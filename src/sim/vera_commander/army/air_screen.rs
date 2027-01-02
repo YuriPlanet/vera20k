@@ -27,14 +27,23 @@ pub(crate) fn raiders<'a>(
     })
 }
 
+pub(super) fn air_defenses<'a>(
+    view: &'a View, profiles: &'a Profiles,
+) -> impl Iterator<Item = (&'a Seen, &'a Profile, &'a Profile, i32)> {
+    view.contacts().filter(|e| e.hp > 0)
+        .filter_map(|e| Some((e, profiles.get(e.type_id)?)))
+        .flat_map(|(e, hull)| {
+            profiles.mounted_weapons(e.type_id, hull, &e.cargo)
+                .filter(|(gun, range)| *range > 0 && gun.hits_air())
+                .map(move |(gun, range)| (e, hull, gun, range))
+        })
+}
+
 /// Include ships and vehicles even on the last leg of an air mission.
 pub(super) fn arcs(view: &View, profiles: &Profiles, flier: &Profile) -> Vec<((u16, u16), i32)> {
-    view.contacts()
-        .filter_map(|e| {
-            let gun = profiles.get(e.type_id)?;
-            (gun.air_range > 0 && gun.hits_air() && gun.rate_vs(flier) > 0)
-                .then_some((e.cell, gun.air_range.min(64) + 3))
-        })
+    air_defenses(view, profiles)
+        .filter(|(_, _, gun, _)| gun.rate_vs(flier) > 0)
+        .map(|(e, _, _, range)| (e.cell, range + 3))
         .collect()
 }
 
@@ -88,19 +97,14 @@ pub(super) fn relieve(
     if wing.len() < 3 {
         return;
     }
-    let mut guns: Vec<_> = view
-        .contacts()
-        .filter_map(|e| {
-            let p = profiles.get(e.type_id)?;
-            if !p.hits_air() || p.air_range <= 0 || e.hp <= 0 {
-                return None;
-            }
+    let mut guns: Vec<_> = air_defenses(view, profiles)
+        .filter_map(|(e, hull, p, reach)| {
             let distance = wing
                 .iter()
                 .filter(|(_, f)| p.rate_vs(f) > 0)
                 .map(|(u, _)| distance_sq(e.cell, u.cell))
                 .min()?;
-            (distance <= (p.air_range.min(64) + 10).pow(2)).then_some((distance, e, p))
+            (distance <= (reach + 10).pow(2)).then_some((distance, e, hull, p, reach))
         })
         .collect();
     // Favor an ongoing suppression run over a marginally nearer gun.
@@ -112,14 +116,14 @@ pub(super) fn relieve(
             focused.insert(id);
         }
     }
-    guns.sort_by_key(|&(d, e, p)| {
-        (d > p.air_range.min(64).pow(2), !focused.contains(&e.id), d, e.hp, e.id)
+    guns.sort_by_key(|&(d, e, _, _, reach)| {
+        (d > reach.pow(2), !focused.contains(&e.id), d, e.hp, e.id)
     });
-    for &(d, e, gun) in &guns {
+    for &(d, e, gun, _, reach) in &guns {
         if e.invulnerable
             || sim.interner().object_type(e.type_id, rules)
                 .is_none_or(|ty| ty.spawned || ty.missile_spawn)
-            || d > (gun.air_range.min(64) + 3).pow(2)
+            || d > (reach + 3).pow(2)
             || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
         {
             continue;
@@ -172,10 +176,10 @@ pub(super) fn relieve(
         }
         let incoming = guns
             .iter()
-            .map(|&(_, other, aa)| {
+            .map(|&(_, other, _, aa, range)| {
                 wave.iter()
                     .filter(|(u, _, at)| {
-                        distance_to_way_sq(other.cell, u.cell, *at) <= (aa.air_range.min(64) + 1).pow(2)
+                        distance_to_way_sq(other.cell, u.cell, *at) <= (range + 1).pow(2)
                     })
                     .map(|(_, f, _)| aa.rate_vs(f))
                     .max()
@@ -246,22 +250,16 @@ pub(super) fn evade(
             continue;
         }
         let p = profiles.get(unit.type_id).unwrap();
-        let close: Vec<_> = view
-            .contacts()
-            .filter_map(|e| {
-                let gun = profiles.get(e.type_id)?;
-                (gun.hits_air()
-                    && gun.air_range > 0
-                    && gun.rate_vs(p) > 0
-                    && distance_sq(unit.cell, e.cell) <= (gun.air_range.min(64) + 3).pow(2))
-                .then_some((e, gun))
+        let close: Vec<_> = air_defenses(view, profiles)
+            .filter(|(e, _, gun, range)| {
+                gun.rate_vs(p) > 0 && distance_sq(unit.cell, e.cell) <= (range + 3).pow(2)
             })
             .collect();
-        if !close.iter().any(|(e, _)| !e.kind.building()) {
+        if !close.iter().any(|(e, ..)| !e.kind.building()) {
             continue;
         }
-        let incoming: i64 = close.iter().map(|(_, gun)| gun.rate_vs(p)).sum();
-        let winning = unit.hp > p.hp*2/5 && close.iter().any(|&(e, gun)| {
+        let incoming: i64 = close.iter().map(|(_, _, gun, _)| gun.rate_vs(p)).sum();
+        let winning = unit.hp > p.hp*2/5 && close.iter().any(|&(e, gun, ..)| {
             if e.invulnerable
                 || e.kind.building()
                 || p.rate_vs(gun) <= 0
@@ -471,6 +469,30 @@ fn airborne_patrol_needs_both_a_surface_weapon_and_air_defence() {
     changed.hits_ships = true;
     changed.air_range = 0;
     assert!(!patrol(&changed, sub));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn an_anti_air_arc_uses_the_current_gunner_and_the_carriers_altitude_bonus() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    let profiles = Profiles::new(sim.interner(), rules);
+    let key = |name| sim.interner().get(name).unwrap();
+    let mut view = super::tests::huts_view(90, vec![], vec![]);
+    view.seen.push(Seen {
+        id: 3, type_id: key("FV"), kind: Kind::Vehicle, owner: key("Russians"),
+        cell: (31, 41), hp: 200, cargo: vec![], invulnerable: false, on_bridge: false,
+    });
+    let flier = profiles.get(key("DISK")).unwrap();
+    let covered = |v: &View| arcs(v, &profiles, flier).iter()
+        .any(|&(at, reach)| distance_sq(at, (40, 40)) <= reach * reach);
+    assert!(covered(&view));
+    view.seen[0].cargo.push(key("ENGINEER"));
+    assert!(!covered(&view));
 }
 
 #[cfg(all(test, tests_sim_commander))]
