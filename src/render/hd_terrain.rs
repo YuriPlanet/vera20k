@@ -861,7 +861,7 @@ pub(crate) struct OverlayHd4x<K, E> {
     entries: crate::util::lookup_hash::LookupMap<K, E>,
 }
 
-impl<K: std::hash::Hash + Eq + Clone, E: Clone> OverlayHd4x<K, E> {
+impl<K: std::hash::Hash + Eq + Clone + Ord, E: Clone> OverlayHd4x<K, E> {
     /// Create a lazy 4x page holder for `candidates` whose hashes exist in
     /// `objects/`. Returns `None` when `objects/` or `candidates` is empty.
     pub fn new(candidates: Vec<Overlay4xCandidate<K, E>>, debug: [u8; 3]) -> Option<Self> {
@@ -1039,8 +1039,10 @@ impl<K: std::hash::Hash + Eq + Clone, E: Clone> OverlayHd4x<K, E> {
         if matched.is_empty() {
             return;
         }
-        // Sort tallest first for tight shelf packing.
-        matched.sort_by(|a, b| b.size[1].cmp(&a.size[1]).then(b.size[0].cmp(&a.size[0])));
+        // Sort tallest first for tight shelf packing, breaking ties by hash
+        // and key so equal-size (and even identical-hash) sprites pack
+        // independently of `LookupMap` iteration order.
+        sort_4x_candidates(&mut matched);
         let align_up = |v: u32| v.div_ceil(ALIGN) * ALIGN;
         let total_area: u64 = matched
             .iter()
@@ -1200,6 +1202,19 @@ pub(crate) fn pack_object_names() -> std::collections::HashSet<u64> {
     super::hd_art::pack_subdir("objects")
         .map(|dir| object_names(&dir))
         .unwrap_or_default()
+}
+
+/// Sort matched 4x candidates tallest-first, breaking equal-size ties by
+/// content hash and key for a deterministic total order independent of map
+/// iteration.
+fn sort_4x_candidates<K: Ord, E>(matched: &mut [Overlay4xCandidate<K, E>]) {
+    matched.sort_by(|a, b| {
+        b.size[1]
+            .cmp(&a.size[1])
+            .then(b.size[0].cmp(&a.size[0]))
+            .then(a.hash.cmp(&b.hash))
+            .then_with(|| a.key.cmp(&b.key))
+    });
 }
 
 #[cfg(all(test, tests_render_a_r))]
@@ -1489,5 +1504,33 @@ mod tests {
             assert_eq!(&chain_down[0..4], &[180, 120, 60, 255]);
         }
         assert_eq!(&chain_down[2 * 4..3 * 4], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn overlay_4x_candidates_sort_deterministically_for_equal_sizes() {
+        let make = |id: u8, size: [u32; 2], hash: u64| Overlay4xCandidate {
+            key: id,
+            entry: id,
+            hash,
+            size,
+            indices: Vec::new(),
+        };
+        let items = || {
+            vec![
+                make(1, [60, 30], 0x30),
+                make(5, [60, 30], 0x10),
+                make(2, [60, 30], 0x10),
+                make(3, [60, 30], 0x20),
+                make(4, [40, 50], 0x99),
+            ]
+        };
+        let mut forward = items();
+        let mut reversed = items();
+        reversed.reverse();
+        sort_4x_candidates(&mut forward);
+        sort_4x_candidates(&mut reversed);
+        let order = |v: &[Overlay4xCandidate<u8, u8>]| v.iter().map(|c| c.key).collect::<Vec<_>>();
+        assert_eq!(order(&forward), vec![4, 2, 5, 3, 1]);
+        assert_eq!(order(&reversed), order(&forward));
     }
 }

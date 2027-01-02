@@ -58,9 +58,16 @@ impl super::Orders<'_> {
 fn a_job_can_renew_but_cannot_steal_another_units_assignment() {
     use Job::*;
     let mut jobs = Jobs::default();
-    for (id, job) in [(1, Raid), (2, Conversion), (3, Recycling), (4, Service), (5, Rescue)] {
+    for (id, job) in [
+        (1, Raid),
+        (2, Conversion),
+        (3, Power),
+        (4, Recycling),
+        (5, Service),
+        (6, Rescue),
+    ] {
         assert!(jobs.claim(id, job));
-        for other in [Raid, Conversion, Recycling, Service, Rescue] {
+        for other in [Raid, Conversion, Power, Recycling, Service, Rescue] {
             assert_eq!(jobs.accepts(id, other), job == other);
             assert_eq!(jobs.claim(id, other), job == other);
         }
