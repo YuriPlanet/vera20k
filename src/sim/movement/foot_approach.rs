@@ -641,6 +641,136 @@ pub(super) fn foot_target_weapon<'r>(
     )
 }
 
+/// Once a bomber has turned aside from a claimed centre, let it finish
+/// that move and keep bombing. A vertical bomb falls where it is dropped,
+/// so weapon range alone does not make a good hover position.
+fn shared_bombing_position(
+    entities: &EntityStore,
+    slots: &crate::sim::occupancy::AirSlotGrid,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    world: &WeaponSelectionWorld<'_>,
+    map: &WorldMap,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Option<NavTargetRef> {
+    use super::jumpjet_movement::jumpjet_flight::{STATE_HOLD, STATE_TRANSLATE};
+    use super::locomotor::MovementLayer;
+
+    let actor = entities.get(id)?;
+    let flight = actor.locomotor.as_ref()?.jumpjet_runtime()?;
+    if !actor.category().is_unit() || !matches!(flight.phase(), STATE_HOLD | STATE_TRANSLATE) {
+        return None;
+    }
+    let NavTargetRef::Cell { rx, ry } = actor.navigation.nav_com()? else {
+        return None;
+    };
+    let target @ TargetKind::Entity(building) = entities.attack_target_of(id)? else {
+        return None;
+    };
+    let structure = entities
+        .get(building)
+        .filter(|e| e.category().is_structure())?;
+    let terrain = map.resolved_terrain.as_ref()?;
+    let center = super::ground_pose::object_get_coords(structure, false, Some(terrain));
+    let (cx, cy) = coord_cell(center);
+    let heading = (rx as i16, ry as i16);
+    // The turn starts from the last cell before the snap, which can
+    // put its neighbour two cells from the centre of an even footprint.
+    let here = coord_cell(super::ground_pose::position_world_coord(&actor.position));
+    if heading == (cx, cy)
+        || chebyshev(heading, (cx, cy)) > 2
+        || chebyshev(here, (cx, cy)) > 2
+        || heading != coord_cell(flight.destination())
+        || slots.holder(cx as u16, cy as u16)? == id
+    {
+        return None;
+    }
+    let object = interner
+        .object_type(actor.type_ref(), rules)
+        .filter(|o| o.balloon_hover)?;
+    let occupancy = world.occupancy?;
+    let (_, selected) = foot_target_weapon(
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        Some(world),
+        Some(terrain),
+        map.overlay_grid.as_ref(),
+        binary_frame,
+        actor,
+        object,
+        target,
+        rules,
+    )?;
+    let selected = selected?;
+    balloon_hover_destination(Some(selected.weapon), target, rules)?;
+
+    // Prefer a direct hit. If the footprint is full, a bomb with
+    // sufficient splash can still reach the occupied centre cell.
+    let cells = NativeCellQuery::canonical(terrain);
+    let impact = super::navcom::retained_cell_coord(cx as u16, cy as u16, Some(&cells));
+    let spread = combat::cell_spread::splash_threshold_leptons(selected.warhead.cell_spread_f64);
+    let mut memo = in_range::RangeMemo::default();
+    let ground = |x, y| occupancy.first_building_on_layer(x, y, MovementLayer::Ground);
+    let mut splash = None;
+    // The outer columns of a War Factory are two cells from its centre.
+    let neighbours = combat::cell_spread::sweep(2)
+        .iter()
+        .map(|&(dx, dy)| (cx.wrapping_add(dx), cy.wrapping_add(dy)));
+    for (x, y) in std::iter::once(heading).chain(neighbours) {
+        let (x, y) = (x as u16, y as u16);
+        if slots.holder(x, y).is_some_and(|holder| holder != id) || terrain.cell(x, y).is_none() {
+            continue;
+        }
+        let mut point = super::navcom::retained_cell_coord(x, y, Some(&cells));
+        let direct = ground(x, y) == Some(building);
+        if !direct
+            && (splash.is_some()
+                || ground(x, y).is_some()
+                || ground(cx as u16, cy as u16) != Some(building)
+                || i64::from(distance_3d_leptons(
+                    [point.x, point.y, point.z],
+                    [impact.x, impact.y, impact.z],
+                )) >= spread)
+        {
+            continue;
+        }
+        // High fliers measure their firing range at the target's height.
+        point.z = center.z;
+        if approach_accepts(
+            occupancy,
+            entities,
+            interner,
+            terrain_objects,
+            alliances,
+            Some(terrain),
+            map.overlay_grid.as_ref(),
+            id,
+            point,
+            &target,
+            Some(selected.weapon),
+            None,
+            rules,
+            registry,
+            &mut memo,
+        )
+        .ok()?
+        {
+            let destination = NavTargetRef::cell(x, y);
+            if direct {
+                return Some(destination);
+            }
+            splash = Some(destination);
+        }
+    }
+    splash
+}
+
 impl Simulation {
     /// Approach (vt+0x53C) with no-move 0, as Mission_Attack (`0x004D4E6A`),
     /// Mission_Hunt (`0x004D54E3`, `0x004D54D2`), Mission_AreaGuard
@@ -730,6 +860,29 @@ impl Simulation {
                     }
                 }
             }
+            return;
+        }
+        if rules.general.astar_corridor
+            && let Some(cell) = shared_bombing_position(
+                &self.substrate.entities,
+                &self.substrate.air_slots,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &WeaponSelectionWorld {
+                    houses: &self.houses,
+                    bombs: &self.bombs,
+                    occupancy: Some(&self.substrate.occupancy),
+                },
+                &self.map,
+                self.session.binary_frame(),
+                id,
+                rules,
+                registry,
+            )
+        {
+            self.assign_destination_represented(id, Some(cell), rules, frame_effects)
+                .expect("shared bombing position");
             return;
         }
         let headed = approach_unit_head(
