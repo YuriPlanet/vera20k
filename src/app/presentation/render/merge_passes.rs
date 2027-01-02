@@ -1145,7 +1145,9 @@ fn restarts_shadow_count(
         )
         && instance.alpha == 1.0
         && instance.draw_state.native_selector_bits() == 0
-        && instance.draw_state.fx_flags & !crate::render::draw_state::FX_EDGE == 0
+        && instance.draw_state.fx_flags
+            & !(crate::render::draw_state::FX_EDGE | crate::render::draw_state::FX_SUBPIXEL)
+            == 0
         && instance.draw_state.fx_params[0] == 1.0
         && instance.palette_light.0[0] >> 24 != 0
 }
@@ -1164,7 +1166,9 @@ fn copies_opaquely(instance: &crate::render::batch::SpriteInstance) -> bool {
     instance.draw_state.native_selector_bits() == 0
         && instance.alpha == 1.0
         && instance.draw_state.fx_params[0] == 1.0
-        && instance.draw_state.fx_flags & !crate::render::draw_state::FX_SINKING_CLIP == 0
+        && instance.draw_state.fx_flags
+            & !(crate::render::draw_state::FX_SINKING_CLIP | crate::render::draw_state::FX_SUBPIXEL)
+            == 0
         && instance.palette_light.0[0] >> 24 != 0
 }
 

@@ -787,12 +787,75 @@ pub(crate) fn launch_from_trigger(
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) {
+    launch_from_trigger_impl(
+        sim,
+        rules,
+        owner,
+        index,
+        cell,
+        overlay_registry,
+        frame_effects,
+        false,
+        true,
+    );
+}
+
+/// Phobos `SpyEffect.VictimSuperWeapon=` / `InfiltratorSuperWeapon=`: the
+/// house's Super exists even when its grant was never earned, so create the
+/// dormant instance the native `Supers.Items` array always holds before the
+/// same readiness/launch/reset/recharge sequence as action 506. This is a
+/// direct `SuperClass::Launch`, not action 506, so it does not set the
+/// trigger-launch marker.
+pub(crate) fn launch_named_from_trigger(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    name: &str,
+    cell: (u16, u16),
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    let Some(index) = rules
+        .super_weapon_order
+        .iter()
+        .position(|candidate| candidate.eq_ignore_ascii_case(name))
+    else {
+        return;
+    };
+    launch_from_trigger_impl(
+        sim,
+        rules,
+        owner,
+        index,
+        cell,
+        overlay_registry,
+        frame_effects,
+        true,
+        false,
+    );
+}
+
+fn launch_from_trigger_impl(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    index: usize,
+    cell: (u16, u16),
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+    ensure_instance: bool,
+    mark_trigger: bool,
+) {
     let Some(name) = rules.super_weapon_order.get(index) else {
         return;
     };
     let (Some(id), Some(sw)) = (sim.interner.get(name), rules.super_weapon(name)) else {
         return;
     };
+    if ensure_instance && sim.super_weapons.instance_mut(&owner, &id).is_none() {
+        let frame = sim.session.binary_frame() as i32;
+        sim.super_weapons.ensure_house_instance(owner, id, frame);
+    }
     let Some(instance) = sim.super_weapons.instance_mut(&owner, &id) else {
         return;
     };
@@ -801,7 +864,7 @@ pub(crate) fn launch_from_trigger(
     // not ask for the grant.
     instance.is_ready = true;
     // What the launch hits can spring another such trigger.
-    let outer = sim.super_weapons.trigger_launch.replace((owner, id));
+    let outer = mark_trigger.then(|| sim.super_weapons.trigger_launch.replace((owner, id)));
     dispatch_launch(
         sim,
         rules,
@@ -815,7 +878,9 @@ pub(crate) fn launch_from_trigger(
         true,
         0,
     );
-    sim.super_weapons.trigger_launch = outer;
+    if let Some(outer) = outer {
+        sim.super_weapons.trigger_launch = outer;
+    }
     super::reset_super(
         &sim.interner,
         &sim.session,

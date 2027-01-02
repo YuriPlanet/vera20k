@@ -6,7 +6,10 @@
 //! PowersUpBuilding460E17..460E65, PowersUpToLevel460E6C..460E80, then
 //! Upgrades464727..46473D after the intervening fixed-ART animation reads.
 
+use std::hash::{Hash, Hasher};
+
 use crate::rules::ini_parser::IniSection;
+use crate::rules::phobos_shields::{AffectedHouse, read_affected_house};
 
 /// BuildingType F4C +44*slot. Constructor45E3BE..45E414 clears names and
 /// coordinates;4647CD..464912 retains empty names and current integer defaults.
@@ -60,6 +63,21 @@ impl BuildingPowerUpArt {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BuildingUpgradeRules {
     host: String,
+    /// The stock `PowersUpBuilding=` text before Phobos folds
+    /// `PowersUp.Buildings` into `host`, retained so disabling Phobos can
+    /// restore the stock host answer.
+    #[serde(default)]
+    legacy_host: String,
+    /// All host BuildingType IDs (`PowersUp.Buildings`, with the legacy
+    /// `PowersUpBuilding` host folded in as Phobos does).
+    #[serde(default)]
+    hosts: Vec<String>,
+    /// Whether `PowersUp.Buildings` was authored in any processed layer.
+    #[serde(default)]
+    hosts_explicit: bool,
+    /// Phobos `PowersUp.Owner=`, default `owner/self`.
+    #[serde(default = "default_powers_up_owner")]
+    owner: AffectedHouse,
     level: i32,
     slots: i32,
     /// One authority for both fixed-ART reads and installation's name writes.
@@ -71,6 +89,10 @@ impl Default for BuildingUpgradeRules {
     fn default() -> Self {
         Self {
             host: String::new(),
+            legacy_host: String::new(),
+            hosts: Vec::new(),
+            hosts_explicit: false,
+            owner: AffectedHouse::OWNER,
             level: -1,
             slots: 0,
             power_up_art: Default::default(),
@@ -78,9 +100,91 @@ impl Default for BuildingUpgradeRules {
     }
 }
 
+fn default_powers_up_owner() -> AffectedHouse {
+    AffectedHouse::OWNER
+}
+
 impl BuildingUpgradeRules {
     pub fn host(&self) -> Option<&str> {
         (!self.host.is_empty()).then_some(self.host.as_str())
+    }
+
+    /// Folds the stock upgrade fields into the inline rules digest in their
+    /// old order. The Phobos-added fields enter the digest through their
+    /// later part instead, so stock rules keep their previous digest.
+    pub(crate) fn hash_stock_config<H: Hasher>(&self, state: &mut H) {
+        self.legacy_host.hash(state);
+        self.level.hash(state);
+        self.slots.hash(state);
+        self.power_up_art.hash(state);
+    }
+
+    pub fn hosts(&self) -> &[String] {
+        &self.hosts
+    }
+
+    pub const fn hosts_explicit(&self) -> bool {
+        self.hosts_explicit
+    }
+
+    /// Complete the host fields after every rules layer has been read.
+    ///
+    /// Phobos reads `PowersUp.Buildings` through
+    /// `ValueableVector<BuildingTypeClass*>`: every authored token stays in
+    /// the list (unknown names allocate placeholders that match no real
+    /// BuildingType), and only an otherwise empty `PowersUpBuilding` receives
+    /// the first token, without validating it. A save from before these
+    /// fields stored only the stock `host`, so recover `legacy_host` and the
+    /// known legacy host entry from it.
+    pub(crate) fn finish_host_fields(&mut self, exists: impl Fn(&str) -> bool) {
+        if self.legacy_host.is_empty() && !self.host.is_empty() && self.hosts.is_empty() {
+            self.legacy_host = self.host.clone();
+            if exists(&self.host) {
+                self.hosts.push(self.host.clone());
+            }
+        }
+        if self.host.is_empty() {
+            if !self.legacy_host.is_empty() {
+                self.host = self.legacy_host.clone();
+            } else if let Some(first) = self.hosts.first() {
+                self.host = first.clone();
+            }
+        }
+        if !self.legacy_host.is_empty()
+            && exists(&self.legacy_host)
+            && !self
+                .hosts
+                .iter()
+                .any(|host| host.eq_ignore_ascii_case(&self.legacy_host))
+        {
+            self.hosts.push(self.legacy_host.clone());
+        }
+        if !self.hosts_explicit {
+            self.hosts.retain(|host| exists(host));
+        }
+    }
+
+    pub const fn owner(&self) -> AffectedHouse {
+        self.owner
+    }
+
+    pub fn matches_host(&self, name: &str) -> bool {
+        self.hosts
+            .iter()
+            .any(|host| host.eq_ignore_ascii_case(name))
+    }
+
+    /// Undo the Phobos-only `PowersUp.Owner` / `PowersUp.Buildings` state
+    /// when the rule switch leaves Phobos off: the stock `PowersUpBuilding`
+    /// host and own-house rule remain.
+    pub(crate) fn clear_phobos_extensions(&mut self) {
+        self.hosts_explicit = false;
+        self.owner = AffectedHouse::OWNER;
+        self.host = self.legacy_host.clone();
+        self.hosts.clear();
+        if !self.host.is_empty() {
+            self.hosts.push(self.host.clone());
+        }
     }
 
     /// Signed PowersUpToLevel, without a reader-side clamp.
@@ -114,7 +218,24 @@ impl BuildingUpgradeRules {
         // retains the previous field; `none` is literal text, not a factory.
         let host = section.read_string("PowersUpBuilding", "", 0x18);
         if !host.is_empty() {
-            self.host = host;
+            self.host = host.clone();
+            self.legacy_host = host;
+        }
+        crate::rules::phobos_switch::phobos_read(|| {
+            self.owner = read_affected_house(section, "PowersUp.Owner", self.owner);
+            if let Some(tokens) = section.read_list("PowersUp.Buildings", 0x800) {
+                self.hosts = tokens.into_iter().map(str::to_owned).collect();
+                self.hosts_explicit = true;
+            }
+        });
+        // Phobos copies the first PowersUp.Buildings host into the legacy
+        // PowersUpBuilding when it is empty. The reverse append runs after
+        // every rules layer, in `finish_host_fields`, where the legacy host
+        // is checked against the registered BuildingTypes (Phobos `Find`).
+        if self.host.is_empty() {
+            if let Some(first) = self.hosts.first() {
+                self.host = first.clone();
+            }
         }
         self.level = section.read_int("PowersUpToLevel", self.level);
         self.slots = section.read_int("Upgrades", self.slots);
@@ -373,6 +494,45 @@ mod tests {
         let host = rules.object("HOST").unwrap();
         assert_eq!(host.power, 0);
         assert_eq!(host.building_upgrade().slots(), 0);
+    }
+
+    #[test]
+    fn phobos_host_list_keeps_unknown_tokens_and_folds_first_raw_host() {
+        let layers = RulesLayerStack::new(IniFile::from_str(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n1=LIST\n2=LEGACY\n3=MIXED\n4=SAME\n\
+             [HOST]\nStrength=100\n\
+             [LIST]\nStrength=100\nPowersUp.Buildings=NO_SUCH_HOST,HOST\n\
+             [LEGACY]\nStrength=100\nPowersUpBuilding=NO_SUCH_LEGACY\nPowersUp.Buildings=HOST\n\
+             [MIXED]\nStrength=100\nPowersUp.Buildings=NO_SUCH_A,NO_SUCH_B,HOST\n\
+             [SAME]\nStrength=100\nPowersUpBuilding=NO_SUCH_SAME\nPowersUp.Buildings=NO_SUCH_SAME,HOST\n",
+        ));
+        let rules = RuleSet::from_rules_layers(&layers).unwrap();
+
+        let listed = rules.object("LIST").unwrap().building_upgrade();
+        assert_eq!(listed.host(), Some("NO_SUCH_HOST"));
+        assert_eq!(listed.hosts(), ["NO_SUCH_HOST", "HOST"]);
+        assert!(listed.matches_host("HOST"));
+
+        let legacy = rules.object("LEGACY").unwrap().building_upgrade();
+        assert_eq!(legacy.host(), Some("NO_SUCH_LEGACY"));
+        assert_eq!(
+            legacy.hosts(),
+            ["HOST"],
+            "an invalid legacy host is not appended to the host list"
+        );
+        assert!(legacy.matches_host("HOST"));
+
+        let mixed = rules.object("MIXED").unwrap().building_upgrade();
+        assert_eq!(mixed.host(), Some("NO_SUCH_A"));
+        assert_eq!(mixed.hosts(), ["NO_SUCH_A", "NO_SUCH_B", "HOST"]);
+
+        let same = rules.object("SAME").unwrap().building_upgrade();
+        assert_eq!(same.host(), Some("NO_SUCH_SAME"));
+        assert_eq!(
+            same.hosts(),
+            ["NO_SUCH_SAME", "HOST"],
+            "an unknown token authored by PowersUp.Buildings is kept once"
+        );
     }
 
     #[test]

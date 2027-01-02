@@ -38,6 +38,7 @@ struct BulletGeometry {
 
 /// Full original draw-call arguments are pinned in bridge_render.json.
 /// Raw Z is in leptons, and OnBridge is independent of structural Cell flags.
+#[cfg(test)]
 fn geometry(
     coord: ProjectileCoord,
     ground_z: i32,
@@ -46,22 +47,45 @@ fn geometry(
     shadow: bool,
 ) -> BulletGeometry {
     let (x, y) = absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+    geometry_at(
+        [x, y],
+        coord.z,
+        ground_z,
+        structural_deck_z,
+        on_bridge,
+        shadow,
+        None::<fn(i32) -> [f32; 2]>,
+    )
+}
+
+fn geometry_at(
+    point: [f32; 2],
+    z: i32,
+    ground_z: i32,
+    structural_deck_z: Option<i32>,
+    on_bridge: bool,
+    shadow: bool,
+    shadow_point: Option<impl FnOnce(i32) -> [f32; 2]>,
+) -> BulletGeometry {
     let body = BulletPieceGeometry {
-        point: [x, y],
-        z_adjust: (-30i32).wrapping_sub(adjust_for_z_standard(coord.z)),
+        point,
+        z_adjust: (-30i32).wrapping_sub(adjust_for_z_standard(z)),
     };
     let deck = structural_deck_z
         .unwrap_or_else(|| ground_z.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS));
-    let height_surface = if on_bridge || structural_deck_z.is_some() && coord.z >= deck {
+    let height_surface = if on_bridge || structural_deck_z.is_some() && z >= deck {
         deck
     } else {
         ground_z
     };
-    let height = coord.z.wrapping_sub(height_surface);
+    let height = z.wrapping_sub(height_surface);
     // Bullet468090 keeps the floor for the shadow Z argument on its OnBridge arm.
     let surface_z = if on_bridge { ground_z } else { height_surface };
     let shadow = (shadow && height > 0).then(|| BulletPieceGeometry {
-        point: [x, y + adjust_for_z_standard(height) as f32],
+        point: shadow_point.map_or_else(
+            || [point[0], point[1] + adjust_for_z_standard(height) as f32],
+            |project| project(height_surface),
+        ),
         z_adjust: (-10i32).wrapping_sub(adjust_for_z_standard(surface_z)),
     });
     BulletGeometry { body, shadow }
@@ -115,6 +139,12 @@ pub(crate) fn projectile_visitor<'a>(
         .effects().lighting()
         .grid()
         .color_scheme_rgb();
+    let unit_motion = match_state
+        .match_presentation
+        .effects()
+        .unit_motion()
+        .sampling()
+        .then_some(match_state.match_presentation.effects().unit_motion());
     // Each firer's scheme, looked up once per draw.
     let mut firer_schemes: crate::util::lookup_hash::LookupMap<
         crate::sim::intern::InternedId,
@@ -184,6 +214,7 @@ pub(crate) fn projectile_visitor<'a>(
                 admission,
                 axis,
                 order,
+                unit_motion,
                 objects,
                 // Bullet46B0C0 draws uncached in the style 0xB43180 holds.
                 |image, matrix| {
@@ -254,6 +285,7 @@ pub(crate) fn projectile_draw_instance(
         LocalTacticalView::from_corner_size(camera, viewport),
         axis,
         order,
+        None,
         &mut objects,
         |image, matrix| {
             render_voxel(image, matrix)
@@ -289,6 +321,7 @@ pub(crate) fn projectile_draw_instance_for_frame(
     admission: LocalTacticalView,
     axis: DepthAxis,
     order: &NativeDisplayOrder,
+    unit_motion: Option<&crate::app::presentation::unit_motion::UnitMotion>,
     objects: &mut PlannedObjects,
     render_voxel: impl FnOnce(
         &str,
@@ -311,10 +344,37 @@ pub(crate) fn projectile_draw_instance_for_frame(
         return None;
     }
     let position = projectile.position();
-    let (x, y) = absolute_leptons_to_screen(position.x, position.y, position.z);
-    let point = [x, y];
+    let preview = unit_motion.and_then(|motion| {
+        motion.preview_projectile(projectile.id(), [position.x, position.y, position.z])
+    });
+    let (point, coord, subpixel) = preview.map_or_else(
+        || {
+            let (x, y) = absolute_leptons_to_screen(position.x, position.y, position.z);
+            ([x, y], [position.x, position.y, position.z], false)
+        },
+        |p| (p.point, p.coord, p.subpixel),
+    );
+    let subpixel_flags = if subpixel {
+        crate::render::draw_state::FX_SUBPIXEL
+    } else {
+        0
+    };
+    let (view_corner, view_size) = admission.corner_and_size();
+    let piece_visible = |p: &ObjectPieceInstance| {
+        super::helpers::in_view(
+            p.instance.position[0],
+            p.instance.position[1],
+            p.instance.size[0],
+            p.instance.size[1],
+            view_corner[0],
+            view_corner[1],
+            view_size[0],
+            view_size[1],
+            0.0,
+        )
+    };
     let depth = crate::render::native_z::depth_for_row(
-        point[1] + adjust_for_z_standard(position.z) as f32,
+        point[1] + adjust_for_z_standard(coord[2]) as f32,
         axis.origin_y,
         axis.world_height,
     );
@@ -365,6 +425,7 @@ pub(crate) fn projectile_draw_instance_for_frame(
                 alpha: 1.0,
                 draw_state: crate::render::draw_state::DrawState {
                     remap_row,
+                    fx_flags: subpixel_flags,
                     ..Default::default()
                 },
                 z_adjust,
@@ -372,50 +433,76 @@ pub(crate) fn projectile_draw_instance_for_frame(
                 ..Default::default()
             },
         };
+        if let (Some(motion), Some(preview)) = (unit_motion, preview.as_ref())
+            && piece_visible(&piece)
+        {
+            motion.drawn_projectile(projectile.id(), preview);
+        }
         objects.object(parent, [piece]);
         return Some(());
     }
     let frame = crate::sim::projectile::projectile_shp_frame(projectile, kind, logic_frame, ares);
     let entry = atlas?.projectile_sprite(type_id, kind, frame, scheme)?;
-    let (ground_z, deck_z) = super::foot_depth::floor_probe(terrain, position.x, position.y)?;
-    let geometry = geometry(
-        position,
+    let (ground_z, deck_z) = super::foot_depth::floor_probe(terrain, coord[0], coord[1])
+        .or_else(|| super::foot_depth::floor_probe(terrain, position.x, position.y))?;
+    let shadow_projector = unit_motion
+        .zip(preview)
+        .map(|(motion, preview)| move |surface_z| motion.projectile_shadow_point(&preview, surface_z));
+    let geometry = geometry_at(
+        point,
+        coord[2],
         ground_z,
         deck_z,
         projectile.on_bridge(),
         kind.shadow,
+        shadow_projector,
     );
-    let pieces = geometry
+    let mut visible = false;
+    let pieces: Vec<ObjectPieceInstance> = geometry
         .shadow
         .map(|shadow| (TerrainPiece::Shadow, shadow))
         .into_iter()
         .chain(std::iter::once((TerrainPiece::Body, geometry.body)))
-        .map(|(piece, geometry)| ObjectPieceInstance {
-            target: ObjectTexture::SpriteAtlasEdit(entry.page as usize, piece),
-            render_z: RenderZPolicy::ReadOnly,
-            instance: SpriteInstance {
-                position: [
-                    geometry.point[0] + entry.offset_x,
-                    geometry.point[1] + entry.offset_y,
-                ],
-                size: entry.pixel_size,
-                uv_origin: entry.uv_origin,
-                uv_size: entry.uv_size,
-                source_palette: entry.source_palette,
-                depth,
-                tint: crate::map::lighting::DEFAULT_TINT,
-                // The shadow darkens through the theater Convert (`0x00468308..
-                // 0x00468374`); only the body takes the type's Convert.
-                palette_light: match piece {
-                    TerrainPiece::Shadow => PaletteLight::plain(53, 1000),
-                    _ => bullet_shp_palette_light(kind, scheme_rgb),
+        .map(|(piece, geometry)| {
+            let built = ObjectPieceInstance {
+                target: ObjectTexture::SpriteAtlasEdit(entry.page as usize, piece),
+                render_z: RenderZPolicy::ReadOnly,
+                instance: SpriteInstance {
+                    position: [
+                        geometry.point[0] + entry.offset_x,
+                        geometry.point[1] + entry.offset_y,
+                    ],
+                    size: entry.pixel_size,
+                    uv_origin: entry.uv_origin,
+                    uv_size: entry.uv_size,
+                    source_palette: entry.source_palette,
+                    depth,
+                    tint: crate::map::lighting::DEFAULT_TINT,
+                    // The shadow darkens through the theater Convert (`0x00468308..
+                    // 0x00468374`); only the body takes the type's Convert.
+                    palette_light: match piece {
+                        TerrainPiece::Shadow => PaletteLight::plain(53, 1000),
+                        _ => bullet_shp_palette_light(kind, scheme_rgb),
+                    },
+                    alpha: 1.0,
+                    draw_state: crate::render::draw_state::DrawState {
+                        fx_flags: subpixel_flags,
+                        ..Default::default()
+                    },
+                    z_adjust: geometry.z_adjust as f32,
+                    z_gradient: 0,
+                    ..Default::default()
                 },
-                alpha: 1.0,
-                z_adjust: geometry.z_adjust as f32,
-                z_gradient: 0,
-                ..Default::default()
-            },
-        });
+            };
+            visible |= piece_visible(&built);
+            built
+        })
+        .collect();
+    if let (Some(motion), Some(preview)) = (unit_motion, preview.as_ref())
+        && visible
+    {
+        motion.drawn_projectile(projectile.id(), preview);
+    }
     objects.object(parent, pieces);
     Some(())
 }

@@ -666,11 +666,13 @@ fn missing_construction_yard_emits_building_placement_refused() {
         .collect();
     assert_eq!(
         refused,
-        vec![crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
-            owner: americans,
-            category: ProductionCategory::Building,
-            cell: (12, 10),
-        }]
+        vec![
+            crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                owner: americans,
+                category: ProductionCategory::Building,
+                cell: (12, 10),
+            }
+        ]
     );
     assert!(
         sim.production
@@ -879,7 +881,10 @@ fn refinery_refund_warning_names_a_repeated_house_by_its_stored_name() {
         .expect("refused free unit must log its refund");
     assert!(warning.contains("refunded"), "{warning}");
     assert!(warning.contains("to RefundOwner"), "{warning}");
-    assert!(!warning.contains("HOUSE:") && !warning.contains('\0'), "{warning}");
+    assert!(
+        !warning.contains("HOUSE:") && !warning.contains('\0'),
+        "{warning}"
+    );
     assert_eq!(sim.house_display_name(duplicate), "RefundOwner");
 }
 
@@ -939,7 +944,10 @@ fn build_area_origin_cells_match_the_placement_proximity_query() {
         .into_iter()
         .collect();
     assert!(origins.contains(&(12, 10)), "overlapping areas merge");
-    assert!(!origins.contains(&(10, 10)), "the provider footprint is excluded");
+    assert!(
+        !origins.contains(&(10, 10)),
+        "the provider footprint is excluded"
+    );
     assert!(!origins.contains(&(20, 10)));
     for ry in 4..=22 {
         for rx in 4..=24 {
@@ -1187,7 +1195,10 @@ fn base_normal_false_structures_do_not_extend_build_area() {
         .into_iter()
         .collect();
     assert!(!origins.contains(&(12, 10)), "BaseNormal=no lends no area");
-    assert!(origins.contains(&(52, 50)), "the real yard still lends area");
+    assert!(
+        origins.contains(&(52, 50)),
+        "the real yard still lends area"
+    );
     ready_building(&mut sim, &rules, "Americans", "GAPOWR");
 
     let preview = preview_at(&sim, &rules, "Americans", "GAPOWR", (12, 10), None);
@@ -1374,7 +1385,10 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
                 0x0200
             };
             assert_eq!(
-                sim.substrate.entities.body_facing_current(plane.stable_id(), sim.session.binary_frame()).unwrap(),
+                sim.substrate
+                    .entities
+                    .body_facing_current(plane.stable_id(), sim.session.binary_frame())
+                    .unwrap(),
                 expected_body,
                 "slot {slot}: dock direction precedes Primary production default"
             );
@@ -1407,7 +1421,15 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
                 Some(airfield),
                 "+0x6CC"
             );
-            assert_eq!(sim.substrate.entities.mission(plane.stable_id()).unwrap().current().known(), Some(MissionType::Guard));
+            assert_eq!(
+                sim.substrate
+                    .entities
+                    .mission(plane.stable_id())
+                    .unwrap()
+                    .current()
+                    .known(),
+                Some(MissionType::Guard)
+            );
             let pad = sim.substrate.entities.get(airfield).unwrap();
             assert_eq!(pad.seldom.radio_contacts.slot(slot), Some(built));
         }
@@ -1544,7 +1566,10 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
         .expect("one PadAircraft");
     assert_eq!(sim.interner.resolve(plane.type_ref()), "ORCA");
     assert_eq!(
-        sim.substrate.entities.body_facing_current(plane.stable_id(), sim.session.binary_frame()).unwrap(),
+        sim.substrate
+            .entities
+            .body_facing_current(plane.stable_id(), sim.session.binary_frame())
+            .unwrap(),
         0x2000,
         "AircraftDockingDir reaches PrimaryFacing before PoseDir.Production"
     );
@@ -1557,7 +1582,15 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
         0x2000,
         "AircraftDockingDir reaches SecondaryFacing before PoseDir.Production"
     );
-    assert_eq!(sim.substrate.entities.mission(plane.stable_id()).unwrap().current().known(), Some(MissionType::Guard));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .mission(plane.stable_id())
+            .unwrap()
+            .current()
+            .known(),
+        Some(MissionType::Guard)
+    );
     assert_eq!(
         sim.substrate
             .entities
@@ -1898,5 +1931,488 @@ fn kratos_mobile_provider_joins_batched_build_area_and_respects_bounds() {
     assert!(
         !excluded.admits(obj, 13, 10),
         "a mobile provider outside provider_bounds is not collected"
+    );
+}
+
+#[test]
+fn phobos_adjacent_prohibit_is_not_short_circuited_by_an_allowed_provider() {
+    use crate::sim::production::{
+        BuildAreaProviderSnapshot, build_area_origin_cells_from_snapshots,
+    };
+
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n1=CAND\n2=OTHER\n\
+         [HOST]\nStrength=100\n[CAND]\nStrength=100\nAdjacent=1\n\
+         Adjacent.Disallowed=HOST\nAdjacent.Disallowed.Prohibit=yes\n\
+         [OTHER]\nStrength=100\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str("[CAND]\nFoundation=1x1\n"),
+    )
+    .unwrap();
+    let candidate = rules.object("CAND").unwrap();
+    let allowed = BuildAreaProviderSnapshot {
+        cells: vec![(8, 8)],
+        type_id: Some("OTHER".to_owned()),
+        own: true,
+    };
+    let prohibited = BuildAreaProviderSnapshot {
+        cells: vec![(8, 8)],
+        type_id: Some("HOST".to_owned()),
+        own: true,
+    };
+    assert!(
+        !build_area_origin_cells_from_snapshots(candidate, &[allowed.clone()], 16, 16).is_empty()
+    );
+    assert!(
+        build_area_origin_cells_from_snapshots(candidate, &[allowed, prohibited], 16, 16)
+            .is_empty(),
+        "a prohibited provider must reject every origin even when an allowed provider comes first"
+    );
+}
+
+#[test]
+fn destroyable_obstacle_footprint_removal_restores_every_cell_zone() {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[Countries]\n0=Americans\n[BuildingTypes]\n0=OBST\n\
+         [Clear]\nBuildable=yes\n\
+         [OBST]\nOwner=Americans\nStrength=1000\nArmor=concrete\nFoundation=2x1\n\
+         IsDestroyableObstacle=yes\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str("[OBST]\nFoundation=2x1\n"),
+    )
+    .expect("destroyable obstacle fixture should parse");
+    let mut sim = placement_sim();
+    // A two-cell footprint along the top map edge: the first removed cell scans
+    // its sibling obstacle cell before external ground, while no later cell
+    // reaches the four-transition full rebuild. Both cells must still rejoin
+    // the surrounding ground zone after removal.
+    spawn_structure(&mut sim, &rules, 1, "Americans", "OBST", 10, 0);
+    let terrain = sim.resolved_terrain().expect("terrain");
+    for (x, y) in [(10, 0), (11, 0)] {
+        assert_eq!(
+            terrain.cell(x, y).expect("obstacle cell").zone_type,
+            crate::map::resolved_terrain::zone_class::WALL
+        );
+    }
+
+    assert!(sim.unmark_entity_remove(1, crate::sim::world::UninitContext::new(&rules)));
+    let terrain = sim.resolved_terrain().expect("terrain");
+    let zones = sim.map.zone_grid.as_ref().expect("zone grid");
+    let normal = zones
+        .map_for(crate::rules::locomotor_type::MovementZone::Normal)
+        .expect("normal movement zone map");
+    let neighbor_zone = normal.zone_at(
+        12,
+        0,
+        crate::sim::movement::locomotor::MovementLayer::Ground,
+    );
+    assert_ne!(neighbor_zone, crate::sim::pathfinding::zone::ZONE_INVALID);
+    for (x, y) in [(10, 0), (11, 0)] {
+        assert_eq!(
+            terrain.cell(x, y).expect("obstacle cell").zone_type,
+            crate::map::resolved_terrain::zone_class::GROUND
+        );
+        assert_eq!(
+            normal.zone_at(x, y, crate::sim::movement::locomotor::MovementLayer::Ground),
+            neighbor_zone,
+            "cell ({x}, {y}) must rejoin the surrounding ground zone"
+        );
+    }
+}
+
+fn phobos_adjacent_rules() -> RuleSet {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[Countries]\n0=Americans\n[InfantryTypes]\n\
+         [VehicleTypes]\n[AircraftTypes]\n\
+         [BuildingTypes]\n\
+         0=GACNST\n1=HOST\n2=OTHER\n3=CAND_ALLOW\n4=CAND_DISALLOW\n\
+         5=CAND_PROHIBIT\n6=CAND_PROHIBIT_DIST\n7=CAND_NO_BUILDUP\n\
+         [GACNST]\nFactory=BuildingType\nStrength=1000\nArmor=wood\n\
+         Owner=Americans\nFoundation=2x2\nBaseNormal=yes\nCost=3000\nTechLevel=1\n\
+         [HOST]\nStrength=100\nOwner=Americans\nFoundation=1x1\nBaseNormal=yes\n\
+         NoBuildAreaOnBuildup=yes\n\
+         [OTHER]\nStrength=100\nOwner=Americans\nFoundation=1x1\nBaseNormal=yes\n\
+         [CAND_ALLOW]\nStrength=100\nOwner=Americans\nFoundation=1x1\n\
+         Adjacent=0\nAdjacent.Allowed=HOST\nCost=100\nTechLevel=1\n\
+         [CAND_DISALLOW]\nStrength=100\nOwner=Americans\nFoundation=1x1\n\
+         Adjacent=0\nAdjacent.Disallowed=HOST\nCost=100\nTechLevel=1\n\
+         [CAND_PROHIBIT]\nStrength=100\nOwner=Americans\nFoundation=1x1\n\
+         Adjacent=0\nAdjacent.Disallowed=HOST\nAdjacent.Disallowed.Prohibit=yes\n\
+         Cost=100\nTechLevel=1\n\
+         [CAND_PROHIBIT_DIST]\nStrength=100\nOwner=Americans\nFoundation=1x1\n\
+         Adjacent=0\nAdjacent.Disallowed=HOST\nAdjacent.Disallowed.Prohibit=yes\n\
+         Adjacent.Disallowed.ProhibitDistance=2\nCost=100\nTechLevel=1\n\
+         [CAND_NO_BUILDUP]\nStrength=100\nOwner=Americans\nFoundation=1x1\n\
+         Adjacent=0\nCost=100\nTechLevel=1\n\
+         [Clear]\nBuildable=yes\n",
+    );
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str(
+            "[GACNST]\nFoundation=2x2\n[HOST]\nFoundation=1x1\n\
+             [OTHER]\nFoundation=1x1\n[CAND_ALLOW]\nFoundation=1x1\n\
+             [CAND_DISALLOW]\nFoundation=1x1\n[CAND_PROHIBIT]\nFoundation=1x1\n\
+             [CAND_PROHIBIT_DIST]\nFoundation=1x1\n\
+             [CAND_NO_BUILDUP]\nFoundation=1x1\n",
+        ),
+    )
+    .expect("adjacent rules should parse")
+}
+
+fn adjacent_world(providers: &[(&str, u16, u16)]) -> (Simulation, RuleSet) {
+    let rules = phobos_adjacent_rules();
+    let mut sim = placement_sim();
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 4, 4);
+    for (index, (kind, x, y)) in providers.iter().enumerate() {
+        spawn_structure(
+            &mut sim,
+            &rules,
+            2 + index as u64,
+            "Americans",
+            kind,
+            *x,
+            *y,
+        );
+    }
+    (sim, rules)
+}
+
+fn within_build_area(sim: &Simulation, rules: &RuleSet, kind: &str, x: u16, y: u16) -> bool {
+    sim.is_within_build_area(rules, "Americans", rules.object(kind).unwrap(), x, y)
+}
+
+fn set_host_mission(sim: &mut Simulation, id: u64, mission: crate::sim::mission::MissionType) {
+    let (_, mut hot) = sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(id)
+        .expect("host hot slot");
+    hot.mission_mut()
+        .set_current_for_test(crate::sim::mission::MissionId::from_known(mission), 0);
+}
+
+#[test]
+fn phobos_adjacent_filters_control_runtime_build_area() {
+    let (sim, rules) = adjacent_world(&[("HOST", 8, 8)]);
+    assert!(within_build_area(&sim, &rules, "CAND_ALLOW", 9, 8));
+    assert!(!within_build_area(&sim, &rules, "CAND_ALLOW", 10, 8));
+    assert!(
+        !within_build_area(&sim, &rules, "CAND_DISALLOW", 9, 8),
+        "Adjacent.Disallowed without Prohibit skips the only provider"
+    );
+    assert!(!within_build_area(&sim, &rules, "CAND_PROHIBIT", 9, 8));
+
+    let (sim, rules) = adjacent_world(&[("HOST", 8, 8), ("OTHER", 11, 10)]);
+    assert!(
+        !within_build_area(&sim, &rules, "CAND_ALLOW", 10, 10),
+        "Adjacent.Allowed only admits HOST; OTHER is skipped"
+    );
+    assert!(within_build_area(&sim, &rules, "CAND_ALLOW", 9, 8));
+    assert!(within_build_area(&sim, &rules, "CAND_DISALLOW", 12, 10));
+    assert!(within_build_area(&sim, &rules, "CAND_PROHIBIT", 10, 10));
+    assert!(
+        !within_build_area(&sim, &rules, "CAND_PROHIBIT_DIST", 10, 10),
+        "ProhibitDistance=2 forbids building within two cells of HOST"
+    );
+    assert!(within_build_area(
+        &sim,
+        &rules,
+        "CAND_PROHIBIT_DIST",
+        12,
+        10
+    ));
+
+    let (mut sim, rules) = adjacent_world(&[("HOST", 8, 8)]);
+    set_host_mission(&mut sim, 2, crate::sim::mission::MissionType::Guard);
+    assert!(within_build_area(&sim, &rules, "CAND_NO_BUILDUP", 9, 8));
+    set_host_mission(&mut sim, 2, crate::sim::mission::MissionType::Construction);
+    assert!(
+        !within_build_area(&sim, &rules, "CAND_NO_BUILDUP", 9, 8),
+        "NoBuildAreaOnBuildup hides the host while it plays its buildup"
+    );
+}
+
+#[test]
+fn phobos_adjacent_filters_gate_real_building_placement() {
+    let (mut sim, rules) = adjacent_world(&[("HOST", 8, 8)]);
+    ready_building(&mut sim, &rules, "Americans", "CAND_ALLOW");
+    assert!(place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "CAND_ALLOW",
+        (9, 8),
+        None
+    ));
+
+    let (mut sim, rules) = adjacent_world(&[("HOST", 8, 8)]);
+    ready_building(&mut sim, &rules, "Americans", "CAND_DISALLOW");
+    assert!(!place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "CAND_DISALLOW",
+        (9, 8),
+        None
+    ));
+
+    let (mut sim, rules) = adjacent_world(&[("HOST", 8, 8), ("OTHER", 11, 10)]);
+    ready_building(&mut sim, &rules, "Americans", "CAND_PROHIBIT_DIST");
+    assert!(!place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "CAND_PROHIBIT_DIST",
+        (10, 10),
+        None
+    ));
+
+    let (mut sim, rules) = adjacent_world(&[("HOST", 8, 8), ("OTHER", 11, 10)]);
+    ready_building(&mut sim, &rules, "Americans", "CAND_DISALLOW");
+    assert!(place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "CAND_DISALLOW",
+        (10, 10),
+        None
+    ));
+
+    let (mut sim, rules) = adjacent_world(&[("HOST", 8, 8)]);
+    set_host_mission(&mut sim, 2, crate::sim::mission::MissionType::Construction);
+    ready_building(&mut sim, &rules, "Americans", "CAND_NO_BUILDUP");
+    assert!(!place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "CAND_NO_BUILDUP",
+        (9, 8),
+        None
+    ));
+
+    let (mut sim, rules) = adjacent_world(&[("HOST", 8, 8)]);
+    set_host_mission(&mut sim, 2, crate::sim::mission::MissionType::Guard);
+    ready_building(&mut sim, &rules, "Americans", "CAND_NO_BUILDUP");
+    assert!(place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "CAND_NO_BUILDUP",
+        (9, 8),
+        None
+    ));
+}
+fn destroyable_obstacle_rules(phobos: bool) -> RuleSet {
+    let phobos_value = if phobos { "yes" } else { "no" };
+    let ini = IniFile::from_str(&format!(
+        "[General]\nPhobos={phobos_value}\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=OBST\n1=PLAIN_OBST\n\
+         [InfantryTypes]\n0=ARMED_I\n1=UNARMED_I\n\
+         [VehicleTypes]\n0=ARMED_V\n1=UNARMED_V\n\
+         [OBST]\nOwner=Americans,Russians\nStrength=300\nArmor=concrete\n\
+         Foundation=1x1\nIsDestroyableObstacle=yes\n\
+         [PLAIN_OBST]\nOwner=Americans,Russians\nStrength=300\nArmor=concrete\n\
+         Foundation=1x1\nIsDestroyableObstacle=no\n\
+         [ARMED_I]\nStrength=100\nSpeedType=Foot\nPrimary=GUN\n\
+         MovementZone=InfantryDestroyer\n\
+         Locomotor={{4A582744-9839-11d1-B709-00A024DDAFD1}}\n\
+         [UNARMED_I]\nStrength=100\nSpeedType=Foot\n\
+         MovementZone=InfantryDestroyer\n\
+         Locomotor={{4A582744-9839-11d1-B709-00A024DDAFD1}}\n\
+         [ARMED_V]\nStrength=100\nSpeedType=Track\nPrimary=GUN\n\
+         MovementZone=AmphibiousDestroyer\n\
+         Locomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\n\
+         [UNARMED_V]\nStrength=100\nSpeedType=Track\n\
+         MovementZone=AmphibiousDestroyer\n\
+         Locomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\n\
+         [GUN]\nDamage=10\nROF=20\nRange=5\nProjectile=TESTPROJ\nWarhead=WH\n\
+         [TESTPROJ]\nAG=yes\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Clear]\nBuildable=yes\n"
+    ));
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str("[OBST]\nFoundation=1x1\n[PLAIN_OBST]\nFoundation=1x1\n"),
+    )
+    .expect("destroyable obstacle rules should parse")
+}
+
+fn register_house(sim: &mut Simulation, name: &str) -> crate::sim::intern::InternedId {
+    let id = sim.interner.intern(name);
+    sim.houses.get_or_register_for_test(id, || {
+        crate::sim::house_state::HouseState::new(id, 0, None, true, 50_000, 10)
+    });
+    id
+}
+
+fn add_entry_mover(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    name: &str,
+    category: crate::map::entities::EntityCategory,
+    kind: crate::rules::locomotor_type::LocomotorKind,
+) {
+    let owner = sim.interner.intern("Americans");
+    let mut mover =
+        crate::sim::game_entity::GameEntity::test_default(id, name, "Americans", 18, 20);
+    mover.set_owner_for_test(owner);
+    mover.set_type_ref_for_test(sim.interner.intern(name));
+    mover.set_category_for_test(category);
+    mover.locomotor = Some(crate::sim::movement::locomotor::LocomotorState::for_test_kind(kind));
+    sim.test_parts_mut().substrate.entities.insert(mover);
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .set_in_playfield_for_test(true);
+    let _ = rules;
+}
+
+fn obstacle_entry(
+    sim: &Simulation,
+    rules: &RuleSet,
+    id: u64,
+    cell: (i16, i16),
+) -> Result<u8, String> {
+    let identity = sim
+        .test_parts()
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .native_cell_identity(cell);
+    sim.entry_reads(rules).foot_can_enter(
+        id,
+        identity,
+        crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+    )
+}
+
+#[test]
+fn destroyable_obstacle_marks_footprint_wall_and_connects_destroyer_zones() {
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::sim::movement::locomotor::MovementLayer;
+
+    let rules = destroyable_obstacle_rules(true);
+    let mut sim = placement_sim();
+    register_house(&mut sim, "Americans");
+    register_house(&mut sim, "Russians");
+    spawn_structure(&mut sim, &rules, 1, "Russians", "OBST", 20, 20);
+    spawn_structure(&mut sim, &rules, 2, "Americans", "OBST", 22, 20);
+    spawn_structure(&mut sim, &rules, 3, "Russians", "PLAIN_OBST", 24, 20);
+    let terrain = sim.resolved_terrain().expect("terrain");
+    assert_eq!(
+        terrain.cell(20, 20).unwrap().zone_type,
+        crate::map::resolved_terrain::zone_class::WALL
+    );
+    assert_eq!(
+        terrain.cell(22, 20).unwrap().zone_type,
+        crate::map::resolved_terrain::zone_class::WALL
+    );
+    assert_eq!(
+        terrain.cell(24, 20).unwrap().zone_type,
+        crate::map::resolved_terrain::zone_class::GROUND,
+        "IsDestroyableObstacle=no keeps the stock building zone"
+    );
+    let grid = crate::sim::pathfinding::PathGrid::from_resolved_terrain(
+        sim.resolved_terrain().expect("terrain"),
+    );
+    sim.rebuild_zone_grid(&grid);
+    let zones = sim.map.zone_grid.as_ref().expect("zone grid");
+    let normal = zones.map_for(MovementZone::Normal).unwrap();
+    assert_ne!(
+        normal.zone_at(20, 20, MovementLayer::Ground),
+        normal.zone_at(19, 20, MovementLayer::Ground),
+        "Normal cannot enter the WALL-classified building cell"
+    );
+    for mz in [
+        MovementZone::Destroyer,
+        MovementZone::InfantryDestroyer,
+        MovementZone::AmphibiousDestroyer,
+    ] {
+        let map = zones.map_for(mz).unwrap();
+        assert_eq!(
+            map.zone_at(20, 20, MovementLayer::Ground),
+            map.zone_at(19, 20, MovementLayer::Ground),
+            "{mz:?} keeps the obstacle cell in the ground zone"
+        );
+    }
+}
+
+#[test]
+fn destroyable_obstacle_requires_a_phobos_game() {
+    let rules = destroyable_obstacle_rules(false);
+    let mut sim = placement_sim();
+    register_house(&mut sim, "Americans");
+    register_house(&mut sim, "Russians");
+    spawn_structure(&mut sim, &rules, 1, "Russians", "OBST", 20, 20);
+    let zone = sim
+        .resolved_terrain()
+        .unwrap()
+        .cell(20, 20)
+        .unwrap()
+        .zone_type;
+    assert_ne!(zone, crate::map::resolved_terrain::zone_class::WALL);
+}
+
+#[test]
+fn destroyable_obstacle_can_enter_requires_an_armed_enemy_mover() {
+    use crate::map::entities::EntityCategory;
+    use crate::rules::locomotor_type::LocomotorKind;
+
+    let rules = destroyable_obstacle_rules(true);
+    let mut sim = placement_sim();
+    register_house(&mut sim, "Americans");
+    register_house(&mut sim, "Russians");
+    spawn_structure(&mut sim, &rules, 1, "Russians", "OBST", 20, 20);
+    spawn_structure(&mut sim, &rules, 2, "Americans", "OBST", 22, 20);
+    add_entry_mover(
+        &mut sim,
+        &rules,
+        90,
+        "ARMED_I",
+        EntityCategory::Infantry,
+        LocomotorKind::Walk,
+    );
+    add_entry_mover(
+        &mut sim,
+        &rules,
+        91,
+        "UNARMED_I",
+        EntityCategory::Infantry,
+        LocomotorKind::Walk,
+    );
+    add_entry_mover(
+        &mut sim,
+        &rules,
+        92,
+        "ARMED_V",
+        EntityCategory::Unit,
+        LocomotorKind::Drive,
+    );
+    add_entry_mover(
+        &mut sim,
+        &rules,
+        93,
+        "UNARMED_V",
+        EntityCategory::Unit,
+        LocomotorKind::Drive,
+    );
+    assert_eq!(obstacle_entry(&sim, &rules, 90, (20, 20)), Ok(5));
+    assert_eq!(obstacle_entry(&sim, &rules, 91, (20, 20)), Ok(7));
+    assert_eq!(obstacle_entry(&sim, &rules, 92, (20, 20)), Ok(5));
+    assert_eq!(obstacle_entry(&sim, &rules, 93, (20, 20)), Ok(7));
+    assert_eq!(
+        obstacle_entry(&sim, &rules, 90, (22, 20)),
+        Ok(7),
+        "an allied obstacle still refuses entry"
     );
 }

@@ -154,6 +154,26 @@ impl ProcessedRulesLayers {
             .map(|member| (member.native_stored_id.as_str(), &member.building_upgrade))
     }
 
+    /// BuildingType's retained Phobos SpyEffect superweapon references after
+    /// the last reached Rules body.
+    pub(crate) fn building_spy_effect_super_weapon_states(
+        &self,
+    ) -> impl Iterator<Item = (&str, &Option<String>, &Option<String>)> {
+        self.native_type_construction_trace
+            .registry_state()
+            .families
+            .get(&RulesTypeFamily::Building)
+            .into_iter()
+            .flatten()
+            .map(|member| {
+                (
+                    member.native_stored_id.as_str(),
+                    &member.phobos_spy_effect_victim_super_weapon,
+                    &member.phobos_spy_effect_infiltrator_super_weapon,
+                )
+            })
+    }
+
     /// BuildingType+EE8/+EEC after the last reached Rules body.
     pub(crate) fn building_extra_power_states(
         &self,

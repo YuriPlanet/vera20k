@@ -78,6 +78,7 @@ fn shadow(z: i32, bridges: &[((u16, u16), u32)]) -> Option<ObjectPieceInstance> 
         None,
         [100.0, 50.0],
         0.25,
+        false,
     )
 }
 

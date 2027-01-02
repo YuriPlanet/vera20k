@@ -283,6 +283,7 @@ fn naval_choice_runs_the_shared_harvester_branch_without_a_shipyard() {
         &rules,
         owner,
         None,
+        Some(&sim.house_alliances),
     );
     let choices = sim.houses[&owner].ai_unit_choices();
     assert_eq!(choices.get(UnitChoiceKind::Unit), -1);
@@ -345,6 +346,7 @@ fn chooser_block_unit_choice(rules: &RuleSet, frame: u32, harvesters: i32) -> i3
         rules,
         owner,
         None,
+        Some(&sim.house_alliances),
     );
     sim.houses[&owner]
         .ai_unit_choices()
@@ -804,9 +806,18 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
     {
         use crate::sim::production::ProductionCategory::Vehicle;
         let mut fleet = sim.clone();
-        fleet.spawn_object("DOCK", "Russians", 24, 12, 0, &rules).unwrap();
-        let boat = rules.type_array_index(ObjectCategory::Vehicle, "BOAT").unwrap();
-        let plan = fleet.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap()
+        fleet
+            .spawn_object("DOCK", "Russians", 24, 12, 0, &rules)
+            .unwrap();
+        let boat = rules
+            .type_array_index(ObjectCategory::Vehicle, "BOAT")
+            .unwrap();
+        let plan = fleet
+            .houses
+            .get_mut(&owner)
+            .unwrap()
+            .vera_commander_mut()
+            .unwrap()
             .plan_mut_for_test();
         plan.naval = vec![boat];
         let mcv = fleet.interner.get("RIG").unwrap();
@@ -819,8 +830,14 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
         assert_eq!(pick(&mut fleet, 1350, boat), boat);
 
         // The queued MCV has not received any payments yet.
-        queued.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap()
-            .plan_mut_for_test().reserve = 3000;
+        queued
+            .houses
+            .get_mut(&owner)
+            .unwrap()
+            .vera_commander_mut()
+            .unwrap()
+            .plan_mut_for_test()
+            .reserve = 3000;
         let factories = queued.production_mut_for_test().factories_mut();
         assert!(factories.test_enqueue_kernel(owner, Vehicle, worker, 1, 350));
         assert!(!factories.test_enqueue_kernel(owner, Vehicle, mcv, 2, 3000));
@@ -856,8 +873,14 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
 
 #[test]
 fn use_the_other_line_only_when_exactly_one_factory_is_working() {
-    assert_eq!(idle_line(Some(710), None), Some((UnitChoiceKind::NavalUnit, 710)));
-    assert_eq!(idle_line(None, Some(400)), Some((UnitChoiceKind::Unit, 400)));
+    assert_eq!(
+        idle_line(Some(710), None),
+        Some((UnitChoiceKind::NavalUnit, 710))
+    );
+    assert_eq!(
+        idle_line(None, Some(400)),
+        Some((UnitChoiceKind::Unit, 400))
+    );
     assert_eq!(idle_line(Some(300), Some(0)), None);
     assert_eq!(idle_line(None, None), None);
 }

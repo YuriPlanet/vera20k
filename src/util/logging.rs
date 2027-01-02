@@ -46,7 +46,6 @@ use log::{Level, LevelFilter, Log, Metadata, Record};
 /// guard so one stuck panic cannot disable the 5-second flush timeout for
 /// another thread's panic.
 static PANIC_ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
-/// Only the first panic writes the retail-compatible root `except.txt`.
 /// On Horizon (Switch), verbose SD-card info logging and periodic diagnostic
 /// scans default to off to avoid SD I/O jitter; players can enable them in
 /// Options -> Experimental (`[VERA] DiagnosticLogs=yes`). Warnings and errors
@@ -64,6 +63,7 @@ pub fn horizon_diagnostic_logs_enabled() -> bool {
     HORIZON_DIAGNOSTIC_LOGS.load(Ordering::Relaxed)
 }
 
+/// Only the first panic writes the retail-compatible root `except.txt`.
 static FIRST_PANIC_CLAIMED: AtomicBool = AtomicBool::new(false);
 /// Held by the main game once it takes `ra2.lock`; cleared before a restart
 /// spawns the next copy.

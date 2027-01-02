@@ -151,6 +151,7 @@ impl RuleSet {
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
                 object.build_limit_group = Default::default();
+                object.clear_phobos_building_extensions();
             }
             // `Jumpjet*=` warhead overrides and `SuppressRevengeWeapons*`
             // only apply while Phobos is on; with the switch off the target's
@@ -927,8 +928,20 @@ impl RuleSet {
         }
         for (name, upgrade) in processed.building_upgrade_states() {
             if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let mut upgrade = upgrade.clone();
+                upgrade.finish_host_fields(|host| {
+                    self.type_handle_in_category(ObjectCategory::Building, host)
+                        .is_some()
+                });
                 let building = &mut self.object_list[handle.0 as usize];
-                building.project_building_upgrade(upgrade.clone());
+                building.project_building_upgrade(upgrade);
+            }
+        }
+        for (name, victim, infiltrator) in processed.building_spy_effect_super_weapon_states() {
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let building = &mut self.object_list[handle.0 as usize];
+                building
+                    .project_phobos_spy_effect_super_weapons(victim.clone(), infiltrator.clone());
             }
         }
         for (name, extra_power) in processed.building_extra_power_states() {

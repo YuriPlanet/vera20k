@@ -552,6 +552,7 @@ impl Simulation {
                     rules,
                     owner,
                     registry,
+                    Some(&sim.house_alliances),
                 );
             });
             generated.extend(self.recheck_house_tech_tree(owner, rules, frame_effects));
@@ -700,9 +701,7 @@ pub(crate) fn house_holds_nothing(
     if house.is_defeated() || house.multiplay_passive() {
         return false;
     }
-    if crate::sim::house_tracking::phobos_limbo_keep_alive_count(
-        houses, owner, interner, rules,
-    ) > 0
+    if crate::sim::house_tracking::phobos_limbo_keep_alive_count(houses, owner, interner, rules) > 0
     {
         return false;
     }

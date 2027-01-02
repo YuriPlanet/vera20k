@@ -624,7 +624,7 @@ impl VehicleGeometry {
         let native_air = AirPose {
             body_offset_y: aircraft_body_offset_y(frame, entity, rules, object),
             ground_y: if (air || surface_vehicle) && motion.is_some() {
-                crate::util::lepton::absolute_leptons_to_screen(xyz[0], xyz[1], 0).1
+                crate::util::lepton::absolute_leptons_to_screen_continuous(xyz[0], xyz[1], 0).1
             } else {
                 0.0
             },
@@ -1215,7 +1215,14 @@ pub(crate) fn unit_visitor<'a>(
                     ramp_row(slope, phobos)
                 };
                 let interp_z = pos.z();
-                let draw_state = draw_decision.state;
+                let mut draw_state = draw_decision.state;
+                let subpixel = geometry
+                    .sample
+                    .is_some_and(|sample| sample.is_translating())
+                    && motion.uses_subpixel();
+                if subpixel {
+                    draw_state.fx_flags |= crate::render::draw_state::FX_SUBPIXEL;
+                }
                 // A carried cargo has its Carryall's Location (AircraftClass::
                 // AI, SetLocation vt+0x1B4 at `0x004151AA`), so it is lit
                 // where its Carryall is drawn.
@@ -1472,7 +1479,7 @@ pub(crate) fn unit_visitor<'a>(
                     && !entity.place.airstrike_tint_active
                     && carried.is_none()
                     && entity.miner.is_none()
-                    && draw_state.fx_flags == 0
+                    && draw_state.fx_flags & !crate::render::draw_state::FX_SUBPIXEL == 0
                     && draw_state.native_selector_bits() == 0
                     && let Some(pages) = depth_pages.as_deref_mut()
                     && let Some(light) = page_body_light(
@@ -1532,7 +1539,7 @@ pub(crate) fn unit_visitor<'a>(
                 if carried.is_none()
                     && entity.miner.is_some()
                     && let Some(overlay) = harvest_overlay(rules, sim, entity)
-                    && let Some((page, instance)) = emit_harvest_overlay(
+                    && let Some((page, mut instance)) = emit_harvest_overlay(
                         scene,
                         entity,
                         &overlay,
@@ -1549,6 +1556,9 @@ pub(crate) fn unit_visitor<'a>(
                         geometry.depth_xyz,
                     )
                 {
+                    if subpixel {
+                        instance.draw_state.fx_flags |= crate::render::draw_state::FX_SUBPIXEL;
+                    }
                     pieces.push(ObjectPieceInstance {
                         target: ObjectTexture::ShpPage(page),
                         render_z: RenderZPolicy::ReadOnly,
@@ -2070,6 +2080,18 @@ pub(crate) fn unit_visitor<'a>(
                             },
                             cargo,
                         );
+                    }
+                }
+                if drawn.sample.is_some()
+                    && match_state
+                        .match_presentation
+                        .effects()
+                        .unit_motion()
+                        .uses_subpixel()
+                {
+                    for piece in &mut cargo_pieces {
+                        piece.instance.draw_state.fx_flags |=
+                            crate::render::draw_state::FX_SUBPIXEL;
                     }
                 }
             }
@@ -3076,9 +3098,11 @@ fn composite_draw_bounds(
         top = top.min(anchor[1] + entry.offset_y);
         bottom = bottom.max(anchor[1] + entry.offset_y + entry.pixel_size[1]);
         if let Some(mut bounds) = entry.native_draw_bounds {
-            // Draw anchors are integer pixels in the native cached blit.
-            bounds[0] += anchor[0] as i32;
-            bounds[1] += anchor[1] as i32;
+            // Draw anchors are integer pixels in the native cached blit;
+            // use floor(v + 0.5) so individual and grouped voxel bounds match
+            // on half-pixel ties.
+            bounds[0] += (anchor[0] + 0.5).floor() as i32;
+            bounds[1] += (anchor[1] + 0.5).floor() as i32;
             crate::util::rect::union_native_draw_bounds(&mut native, bounds);
         } else {
             all_native = false;

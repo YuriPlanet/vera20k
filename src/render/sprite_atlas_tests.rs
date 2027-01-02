@@ -2686,10 +2686,16 @@ fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
 
 #[test]
 fn new_sprite_pages_use_short_bands_until_demand_grows() {
-    assert_eq!(growth_page_rows(60, 4096), 256);
-    assert_eq!(growth_page_rows(256, 4096), 256);
-    assert_eq!(growth_page_rows(257, 4096), 512);
-    assert_eq!(growth_page_rows(513, 4096), 1024);
+    assert_eq!(growth_page_rows(60, 4096), GROWTH_PAGE_MIN_ROWS);
+    assert_eq!(
+        growth_page_rows(GROWTH_PAGE_MIN_ROWS, 4096),
+        GROWTH_PAGE_MIN_ROWS
+    );
+    assert_eq!(
+        growth_page_rows(GROWTH_PAGE_MIN_ROWS + 1, 4096),
+        (GROWTH_PAGE_MIN_ROWS * 2).min(4096)
+    );
+    assert_eq!(growth_page_rows(513, 4096), 1024.max(GROWTH_PAGE_MIN_ROWS));
     assert_eq!(growth_page_rows(4015, 4096), 4096);
     assert_eq!(growth_page_rows(10, 3000), 3000);
     assert_eq!(growth_page_rows(6000, 6000), 6000);
@@ -2722,9 +2728,9 @@ fn small_sprite_refresh_preserves_pixels_and_aliases_across_sustained_growth() {
         key
     };
     let first = add(&mut atlas, "FIRST", 1);
-    assert_eq!(atlas.pages[0].height, 256);
+    assert_eq!(atlas.pages[0].height, GROWTH_PAGE_MIN_ROWS);
     let second = add(&mut atlas, "SECOND", 2);
-    assert_eq!(atlas.pages[0].height, 512);
+    assert_eq!(atlas.pages[0].height, 512.max(GROWTH_PAGE_MIN_ROWS));
     let alias = add(&mut atlas, "ALIAS", 2);
     for value in 3..=16 {
         add(&mut atlas, &format!("FRAME{value}"), value);
@@ -2748,5 +2754,5 @@ fn small_sprite_refresh_preserves_pixels_and_aliases_across_sustained_growth() {
     assert_eq!(gpu.read_uint_texels(view, [0, 4014], [4, 1]), [16; 4]);
     let overflow = add(&mut atlas, "NEXT", 17);
     assert_eq!(atlas.get(&overflow).unwrap().page, 1);
-    assert_eq!(atlas.pages[1].height, 256);
+    assert_eq!(atlas.pages[1].height, GROWTH_PAGE_MIN_ROWS);
 }

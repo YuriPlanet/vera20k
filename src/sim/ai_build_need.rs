@@ -73,7 +73,7 @@ use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_base_building::{
-    building_needs_power_splice, choose_building, find_node, node_building, node_satisfied,
+    building_needs_power_splice, choose_building_with_alliances, node_building, node_satisfied,
 };
 use crate::sim::ai_buildable::{
     first_buildable_from_array, first_owner_compatible, first_owner_compatible_harvester,
@@ -1071,7 +1071,7 @@ fn remove_node(houses: &mut Houses, owner: InternedId, index: usize, sale: &mut 
 /// choices cleared (`+0x564C..+0x5658`). A harvester becomes the Unit choice
 /// in production mode 2. A building takes a new node (no cell) at the first
 /// open node ([`find_node`]), or at 1 without one, and the house, in mode 1,
-/// makes its building choice ([`choose_building`]). Returns false when the
+/// makes its building choice ([`choose_building_with_alliances`]). Returns false when the
 /// first open node is the first node (`0x004FE143`, `0x004FE2CB`), where
 /// native sends everything to hunt and stops.
 fn restart_production(
@@ -1123,7 +1123,7 @@ fn plan_rebuild(
     slot_zero: Option<BasePlanNode>,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
-    let index = match find_node(
+    let index = match crate::sim::ai_base_building::find_node_with(
         &sim.substrate,
         &sim.interner,
         &sim.session,
@@ -1133,6 +1133,8 @@ fn plan_rebuild(
         owner,
         -1,
         registry,
+        None,
+        Some(&sim.house_alliances),
     ) {
         Some(0) => return false,
         Some(index) => index,
@@ -1175,7 +1177,7 @@ fn plan_rebuild(
             .choose_building(node.type_or_control);
         return true;
     }
-    choose_building(
+    choose_building_with_alliances(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         sim.object_placement_scope_depth(),
@@ -1198,6 +1200,7 @@ fn plan_rebuild(
         rules,
         owner,
         registry,
+        &sim.house_alliances,
     );
     true
 }

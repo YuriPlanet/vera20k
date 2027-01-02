@@ -78,6 +78,23 @@ pub(crate) fn grant_factory_plans(
     id: u64,
     rules: &RuleSet,
 ) {
+    let Some(owner) = entities.get(id).map(|building| building.owner()) else {
+        return;
+    };
+    grant_factory_plans_for_owner(entities, interner, houses, id, owner, rules);
+}
+
+/// [`grant_factory_plans`] for a Phobos upgrade installed on a host of
+/// another owner: the plan belongs to the host's owner, not the limbo
+/// upgrade's original owner.
+pub(crate) fn grant_factory_plans_for_owner(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &mut Houses,
+    id: u64,
+    house_owner: crate::sim::intern::InternedId,
+    rules: &RuleSet,
+) {
     let Some(building) = entities.get(id) else {
         return;
     };
@@ -101,7 +118,7 @@ pub(crate) fn grant_factory_plans(
                 .object_type(type_id, rules)
                 .is_some_and(ObjectType::factory_owners_permanent)
         });
-    if grants && let Some(house) = houses.get_mut(&building.owner()) {
+    if grants && let Some(house) = houses.get_mut(&house_owner) {
         house.acquire_factory_plan(country);
     }
 }

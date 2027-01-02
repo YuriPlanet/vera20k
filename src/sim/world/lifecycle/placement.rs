@@ -111,24 +111,23 @@ impl Simulation {
         houses: &mut Houses,
         stable_id: u64,
     ) {
-        let Some((owner, type_index, packed_cell, is_base_defense, in_limbo)) =
-            substrate
-                .entities
-                .get_with_status(stable_id)
-                .and_then(|(entity, status)| {
-                    (entity.category().is_structure()
-                        && entity.seldom.type_facts.base_plan_type_index() >= 0)
-                        .then_some((
-                            entity.owner(),
-                            entity.seldom.type_facts.base_plan_type_index(),
-                            crate::sim::base_plan::pack_base_plan_cell(
-                                i32::from(entity.position.rx()),
-                                i32::from(entity.position.ry()),
-                            ),
-                            entity.seldom.type_facts.base_plan_is_defense(),
-                            status.in_limbo(),
-                        ))
-                })
+        let Some((owner, type_index, packed_cell, is_base_defense, in_limbo)) = substrate
+            .entities
+            .get_with_status(stable_id)
+            .and_then(|(entity, status)| {
+                (entity.category().is_structure()
+                    && entity.seldom.type_facts.base_plan_type_index() >= 0)
+                    .then_some((
+                        entity.owner(),
+                        entity.seldom.type_facts.base_plan_type_index(),
+                        crate::sim::base_plan::pack_base_plan_cell(
+                            i32::from(entity.position.rx()),
+                            i32::from(entity.position.ry()),
+                        ),
+                        entity.seldom.type_facts.base_plan_is_defense(),
+                        status.in_limbo(),
+                    ))
+            })
         else {
             return;
         };
@@ -319,7 +318,7 @@ impl Simulation {
             &mut self.map.zone_grid,
             &mut self.map.path_grid,
             &mut self.map.structure_navigation_cells,
-            self.map.resolved_terrain.as_ref(),
+            &mut self.map.resolved_terrain,
             self.map.bridge_state.as_ref(),
             self.map.overlay_grid.as_ref(),
             &mut self.map.smudge_grid,
@@ -328,6 +327,110 @@ impl Simulation {
             put,
             context,
         )
+    }
+}
+
+/// Phobos `BuildingClass::Unlimbo` hook 0x440D01 for `IsDestroyableObstacle`:
+/// the marked foundation classifies its cells as Wall (RecalcZoneType 0x483D8E)
+/// before the cell publication rebuilds path/zone caches.
+fn set_destroyable_obstacle_cells_on_put(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    stable_id: u64,
+    cells: &[(u16, u16)],
+) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
+    let Some(object) = entities
+        .get(stable_id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+    else {
+        return false;
+    };
+    if !object.is_destroyable_obstacle() {
+        return false;
+    }
+    let Some(terrain) = resolved_terrain.as_mut() else {
+        return false;
+    };
+    for &cell in cells {
+        terrain.recalc_destroyable_obstacle_at(cell, true);
+    }
+    true
+}
+
+fn repair_destroyable_obstacle_zones(
+    playfield_bounds: Option<PlayfieldBounds>,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    cells: &[(u16, u16)],
+) {
+    let (Some(terrain), Some(path)) = (resolved_terrain, path_grid) else {
+        return;
+    };
+    crate::sim::world::rebuild_zone_after_batch_recalc(
+        zone_grid_slot,
+        path,
+        terrain,
+        bridge_state,
+        playfield_bounds,
+        cells,
+    );
+}
+
+/// Phobos `BuildingClass::Limbo` hook 0x445D87: recalculate the foundation
+/// cells, keeping Wall when another marked destroyable-obstacle building still
+/// occupies the cell.
+fn restore_destroyable_obstacle_cells(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    cells: &[(u16, u16)],
+) {
+    if !rules.phobos() {
+        return;
+    }
+    let Some(terrain) = resolved_terrain.as_mut() else {
+        return;
+    };
+    for &(rx, ry) in cells {
+        let mut occupied_by_obstacle = false;
+        for member in substrate
+            .occupancy
+            .get(rx, ry)
+            .into_iter()
+            .flat_map(|occupants| {
+                occupants.iter_layer(crate::sim::movement::locomotor::MovementLayer::Ground)
+            })
+        {
+            if !member.is_building {
+                continue;
+            }
+            let Some(entity) = substrate.entities.get(member.entity_id) else {
+                continue;
+            };
+            if !substrate
+                .entities
+                .status(member.entity_id)
+                .is_some_and(|status| status.cell_marked())
+            {
+                continue;
+            }
+            if interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| object.is_destroyable_obstacle())
+            {
+                occupied_by_obstacle = true;
+                break;
+            }
+        }
+        terrain.recalc_destroyable_obstacle_at((rx, ry), occupied_by_obstacle);
     }
 }
 
@@ -430,7 +533,7 @@ pub(crate) fn mark_entity_put_leaving_discovery(
         &mut *zone_grid_slot,
         &mut *path_grid_slot,
         &mut *structure_navigation_cells,
-        resolved_terrain.as_ref(),
+        resolved_terrain,
         bridge_state,
         overlay_grid.as_ref(),
         &mut *smudge_grid_slot,
@@ -457,7 +560,7 @@ fn finish_building_put(
     zone_grid_slot: &mut Option<ZoneGrid>,
     path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
     structure_navigation_cells: &mut StructureNavigationCells,
-    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     bridge_state: Option<&BridgeRuntimeState>,
     overlays: Option<&OverlayGrid>,
     smudge_grid_slot: &mut Option<SmudgeGrid>,
@@ -478,6 +581,14 @@ fn finish_building_put(
         height,
         ..
     } = put;
+    let obstacle = set_destroyable_obstacle_cells_on_put(
+        &*entities,
+        interner,
+        context.rules(),
+        resolved_terrain,
+        stable_id,
+        &cells,
+    );
     if let Some(layer) = layer {
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
@@ -525,7 +636,7 @@ fn finish_building_put(
         &mut *zone_grid_slot,
         &mut *path_grid_slot,
         &mut *structure_navigation_cells,
-        resolved_terrain,
+        resolved_terrain.as_ref(),
         bridge_state,
         overlays,
         context.rules(),
@@ -539,11 +650,11 @@ fn finish_building_put(
         interner,
         building_upgrade_art_names,
         session,
-        resolved_terrain,
+        resolved_terrain.as_ref(),
         stable_id,
         context.rules(),
     );
-    if let (Some(grid), Some(terrain)) = (smudge_grid_slot.as_mut(), resolved_terrain) {
+    if let (Some(grid), Some(terrain)) = (smudge_grid_slot.as_mut(), resolved_terrain.as_ref()) {
         // BuildingMark43F79B..43F91E follows PlaceDown, visits the full
         // rectangle (including refinery holes), and clears by current
         // SmudgeData/Width rather than a placement-time origin cache.
@@ -577,9 +688,20 @@ fn finish_building_put(
             }
         }
     }
-    entities
+    let finished = entities
         .status(stable_id)
-        .is_some_and(|status| status.cell_marked())
+        .is_some_and(|status| status.cell_marked());
+    if finished && obstacle {
+        repair_destroyable_obstacle_zones(
+            playfield_bounds,
+            zone_grid_slot,
+            path_grid_slot.as_deref(),
+            resolved_terrain.as_ref(),
+            bridge_state,
+            &cells,
+        );
+    }
+    finished
 }
 
 /// Outcome of [`begin_mark_entity_put`].
@@ -1002,6 +1124,10 @@ pub(crate) fn unmark_entity_remove(
     if !status.cell_marked() {
         return false;
     }
+    let was_destroyable_obstacle = context.rules.phobos()
+        && interner
+            .object_type(entity.type_ref(), context.rules)
+            .is_some_and(|object| object.is_destroyable_obstacle());
     status.lifecycle_mut().replace_cell_marked(false);
     let cells = entity_occupancy_cells(entity);
     let layer = cell_list_layer_for_entity(entity, *status, resolved_terrain.as_ref());
@@ -1050,6 +1176,15 @@ pub(crate) fn unmark_entity_remove(
             );
         }
     }
+    if was_destroyable_obstacle {
+        restore_destroyable_obstacle_cells(
+            substrate,
+            interner,
+            context.rules(),
+            resolved_terrain,
+            &cells,
+        );
+    }
     // Building Mark43F180 -> PlaceUp5687F0 unlinks each Cell47EA90,
     // clears occupation453DC0 and recalculates47D2B0 before Conceal
     // resumes at5F4D73. Fatal Bullet receivers can remove Logic here,
@@ -1071,6 +1206,16 @@ pub(crate) fn unmark_entity_remove(
         context.rules(),
         &cells,
     );
+    if was_destroyable_obstacle {
+        repair_destroyable_obstacle_zones(
+            playfield_bounds,
+            zone_grid_slot,
+            path_grid_slot.as_deref(),
+            resolved_terrain.as_ref(),
+            bridge_state,
+            &cells,
+        );
+    }
     true
 }
 

@@ -56,7 +56,7 @@ mod emp_pulse;
 #[cfg(all(test, tests_sim_superweapon))]
 mod emp_pulse_tests;
 mod fire;
-pub(crate) use fire::launch_from_trigger;
+pub(crate) use fire::{launch_from_trigger, launch_named_from_trigger};
 mod firewall;
 #[cfg(all(test, tests_sim_superweapon))]
 mod firewall_tests;
@@ -4034,8 +4034,13 @@ impl crate::sim::world::Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn construct_house_supers_for_test(&mut self, rules: &RuleSet, owner: InternedId) {
         construct_house_supers(
-            &mut self.interner, &mut self.native_unique_ids, &mut self.super_weapons,
-            self.session.binary_frame(), rules, owner, false,
+            &mut self.interner,
+            &mut self.native_unique_ids,
+            &mut self.super_weapons,
+            self.session.binary_frame(),
+            rules,
+            owner,
+            false,
         );
     }
 

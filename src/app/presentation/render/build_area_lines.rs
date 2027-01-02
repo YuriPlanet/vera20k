@@ -57,9 +57,9 @@ pub(super) fn build(
     let (map_width, map_height) = sim
         .resolved_terrain()
         .map_or((0, 0), |terrain| (terrain.width(), terrain.height()));
-    let geometry = match_presentation.build_perimeter_geometry(
+    let geometry = match_presentation.build_perimeter_geometry_with_providers(
         obj,
-        frame.build_area_provider_cells(owner),
+        frame.build_area_providers(owner),
         map_width,
         map_height,
     );

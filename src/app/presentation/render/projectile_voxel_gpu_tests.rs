@@ -473,6 +473,7 @@ fn kirov_voxel_pose_upload_and_retained_replay_survive_a_changed_second_frame() 
                 ),
                 DepthAxis::NONE,
                 &order,
+                None,
                 &mut planned,
                 |image, matrix| {
                     cache

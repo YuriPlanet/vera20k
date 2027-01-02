@@ -907,10 +907,15 @@ pub(crate) fn main_tick_owns_audio_pump(
 
 /// `main_tick_pumps_audio` ([`main_tick_owns_audio_pump`]) runs the audio
 /// service at Main_Tick's own points instead of once per pass.
+/// When `prefer_inline_lightweight` is true, lightweight ticks (faster than
+/// half a picture interval and without replay hashing) finish inline so a
+/// post-VSync catch-up tick lands in the frame about to be drawn instead of
+/// delaying motion by a full refresh.
 pub(crate) fn advance_in_game_runtime(
     state: &mut AppState,
     now_ms: u64,
     main_tick_pumps_audio: bool,
+    prefer_inline_lightweight: bool,
 ) -> bool {
     let startup_admitted = state.match_state.startup.admits_ordinary_tick();
     if !startup_admitted {
@@ -926,6 +931,7 @@ pub(crate) fn advance_in_game_runtime(
         RuntimeAdvanceMode::WallClock { now_ms },
         startup_admitted,
         main_tick_pumps_audio,
+        prefer_inline_lightweight,
     )
 }
 
@@ -957,7 +963,7 @@ pub(crate) fn advance_in_game_runtime_exact_step(
         .map(|sim| (sim.session().tick(), sim.session().binary_frame()))
         .ok_or(ExactStepError::SimulationMissing)?;
 
-    advance_in_game_runtime_mode(state, RuntimeAdvanceMode::ExactOneStep, admitted, false);
+    advance_in_game_runtime_mode(state, RuntimeAdvanceMode::ExactOneStep, admitted, false, false);
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     state.platform.frame_pacer.reanchor(now_ms);
 
@@ -983,6 +989,7 @@ fn advance_in_game_runtime_mode(
     mode: RuntimeAdvanceMode,
     startup_admitted: bool,
     main_tick_pumps_audio: bool,
+    prefer_inline_lightweight: bool,
 ) -> bool {
     let replaying = state.match_state.match_diagnostics.is_replay_playback();
     state
@@ -1357,6 +1364,24 @@ fn advance_in_game_runtime_mode(
         sampled
     };
     if decision.run_sim {
+        if state.settings.render_interpolation()
+            && !state.match_state.sim_runtime.is_lent()
+            && let Some(rt) = state.match_state.sim_runtime.runtime()
+        {
+            let committed_frame = rt.simulation.session().binary_frame();
+            let unit_motion = state
+                .match_state
+                .match_presentation
+                .effects_mut()
+                .unit_motion_mut();
+            if unit_motion.needs_unpresented_bridge(committed_frame) {
+                unit_motion.advance_unpresented_frame(
+                    &rt.simulation,
+                    &rt.resources.rules,
+                    committed_frame,
+                );
+            }
+        }
         let tick_lane = decision.tick_lane;
         let resume = if resume_wait {
             FrameResume::NetworkWait
@@ -1428,10 +1453,15 @@ fn advance_in_game_runtime_mode(
                 false,
             ),
         };
+        let post_acquire_inline = prefer_inline_lightweight
+            && !hashes_state
+            && !super::sim_host::sim_thread_always()
+            && pacer.lightweight_inline_fits(state.platform.redraw_gate.picture_interval() / 2);
         let inline = frame_ticks_inline(
             frame_stepping
                 || matches!(mode, RuntimeAdvanceMode::ExactOneStep)
-                || watcher_catching_up,
+                || watcher_catching_up
+                || post_acquire_inline,
             super::sim_host::sim_thread_always(),
             hashes_state,
             another_pass_follows,

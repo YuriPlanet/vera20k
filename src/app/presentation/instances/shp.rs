@@ -186,8 +186,11 @@ impl ShpPlacement {
             crate::sim::world::display_layers::DisplayLayer::from_index(layer.0)?,
         )?;
         let committed = entity.hud.location;
-        let (_, ground_y) =
-            crate::util::lepton::absolute_leptons_to_screen(committed.x, committed.y, 0);
+        let (_, ground_y) = crate::util::lepton::absolute_leptons_to_screen_continuous(
+            committed.x,
+            committed.y,
+            0,
+        );
         let sample = motion.sample(
             entity,
             band,
@@ -684,6 +687,14 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // (`NormalZAdjust - AdjustForZ(Z)`), so its body, bib, anims and
         // turret sort and clip against the height they are drawn at.
         let lift_px = crate::render::locomotor_visual::screen_lift_px(entity, high_terrain);
+        let subpixel = placement
+            .as_ref()
+            .is_some_and(|p| p.sample.is_translating())
+            && input.motion.is_some_and(|motion| motion.uses_subpixel());
+        let mut draw_decision = draw_decision;
+        if subpixel {
+            draw_decision.state.fx_flags |= crate::render::draw_state::FX_SUBPIXEL;
+        }
         let draw_state = draw_decision.state;
         if entity.category().is_unit()
             && rules.is_some_and(|rules| {
@@ -1375,6 +1386,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                     placement.as_ref(),
                     [sx, sy],
                     depth,
+                    subpixel,
                 ),
                 EntityCategory::Unit if !ares_unit && turret_start.is_some() => {
                     stock_turreted_shp_shadow_piece(
@@ -1817,8 +1829,12 @@ fn shp_shadow_half(
     instance.uv_size = shadow_entry.uv_size;
     instance.source_palette = shadow_entry.source_palette;
     // Both ordinary shadow arms clear body translucency and use intensity
-    // 1000/colour word0 (706490..7064AC,706568..70657F).
-    instance.draw_state = DrawState::default();
+    // 1000/colour word0 (706490..7064AC,706568..70657F), while preserving
+    // subpixel placement so embedded shadows move in lockstep with the body.
+    instance.draw_state = DrawState {
+        fx_flags: body_instance.draw_state.fx_flags & crate::render::draw_state::FX_SUBPIXEL,
+        ..Default::default()
+    };
     instance.palette_light = instance
         .palette_light
         .with_brightness(1000)
@@ -2006,6 +2022,7 @@ fn infantry_air_shadow_piece(
     placement: Option<&ShpPlacement>,
     body_point: [f32; 2],
     depth: f32,
+    subpixel: bool,
 ) -> Option<ObjectPieceInstance> {
     use crate::map::bridge_facts::{BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL};
     use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
@@ -2068,6 +2085,14 @@ fn infantry_air_shadow_piece(
             tint: crate::map::lighting::DEFAULT_TINT,
             palette_light: crate::render::palette_light::PaletteLight::plain(53, 1000),
             alpha: 1.0,
+            draw_state: crate::render::draw_state::DrawState {
+                fx_flags: if subpixel {
+                    crate::render::draw_state::FX_SUBPIXEL
+                } else {
+                    0
+                },
+                ..Default::default()
+            },
             z_adjust: (-5i32).wrapping_sub(adjust_for_z_standard(location_z.wrapping_sub(height)))
                 as f32,
             z_gradient: pack_z_gradient(ZGradient::Flat, false),
