@@ -2362,7 +2362,7 @@ fn a_shorter_tower_can_pin_a_column_even_with_one_friendly_long_gun() {
         let mut state = ArmyState::default();
         state.rally = (6, 11);
         state.step = (28, 11);
-        tactics::ground_guns::breach(&f.sim, v, &f.profiles, &mut state, &mut orders, &group);
+        tactics::ground_guns::breach(f.sim.zone_grid(), f.sim.entities(), v, &f.profiles, &mut state, &mut orders, &group);
         tactics::ground_guns::screen_line(&f.sim, &f.rules, v, &f.profiles,
             &mut state, &mut orders, &group, (28, 11));
         state.orders
@@ -2404,18 +2404,18 @@ fn a_large_column_can_close_on_a_lone_long_range_defense() {
         let mut orders = Orders::new(v.owner,1,v.frame);
         let mut state = ArmyState::default();
         let group: Vec<_> = v.own.iter().collect();
-        tactics::ground_guns::breach(&f.sim,v,&f.profiles,&mut state,&mut orders,&group);
+        tactics::ground_guns::breach(f.sim.zone_grid(), f.sim.entities(),v,&f.profiles,&mut state,&mut orders,&group);
         group.iter().filter(|u| orders.held(u.id)).count()
     };
     assert_eq!(check(&view),10);
     let mut state=ArmyState::default();
     let group:Vec<_>=view.own.iter().collect();
     let mut initial=Orders::new(view.owner,1,view.frame);
-    tactics::ground_guns::breach(&f.sim,&view,&f.profiles,&mut state,&mut initial,&group);
+    tactics::ground_guns::breach(f.sim.zone_grid(), f.sim.entities(),&view,&f.profiles,&mut state,&mut initial,&group);
     let keep = |v:&View, state:&mut ArmyState| {
         let mut assigned=BTreeSet::new();
         let mut orders=Orders::new(v.owner,2,v.frame);
-        tactics::ground_guns::sustain(&f.sim,v,&f.profiles,state,&mut orders,&mut assigned);
+        tactics::ground_guns::sustain(f.sim.zone_grid(), f.sim.entities(),v,&f.profiles,state,&mut orders,&mut assigned);
         assigned.len()
     };
     view.frame+=30;
@@ -2423,6 +2423,13 @@ fn a_large_column_can_close_on_a_lone_long_range_defense() {
     view.seen.push(f.enemy(61, "BATTERY", (22, 12), 500));
     assert_eq!(check(&view),0);
     assert_eq!(keep(&view,&mut state),0);
+    view.own.extend((11..=20).map(|id| {
+        let mut tank = f.tank(id);
+        tank.cell = (14 + id as u16 % 3, 9 + (id as u16 - 11) / 3);
+        tank
+    }));
+    assert_eq!(check(&view), 20);
+    view.own.truncate(10);
     view.seen.pop();
     view.seen[0].type_id = f.key("TOWER");
     assert_eq!(check(&view),0);

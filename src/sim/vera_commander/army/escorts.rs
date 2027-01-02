@@ -177,7 +177,10 @@ pub(super) fn advance(
                 break;
             }
             let land = gun.kind == Kind::Vehicle;
-            if land && let Some(back) = fixed.withdraw(sim, profiles, orders, u, gun.cell) {
+            if land && let Some(back) = fixed.withdraw(
+                tactics::ground_guns::ColumnMap { grid: sim.zone_grid(), occupancy: sim.occupancy(), entities: sim.entities(), frame: sim.session().binary_frame() },
+                profiles, orders, u, gun.cell,
+            ) {
                 orders.move_to_exact(state, u, back);
                 orders.hold(u.id);
                 assigned += 1;

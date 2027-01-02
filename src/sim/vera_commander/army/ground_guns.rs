@@ -36,6 +36,14 @@ fn forward(from: Cell, goal: Cell, at: Cell) -> bool {
     dx * x + dy * y > (dx * y - dy * x).abs()
 }
 
+#[derive(Clone, Copy)]
+pub(in super::super) struct ColumnMap<'a> {
+    pub(in super::super) grid: Option<&'a ZoneGrid>,
+    pub(in super::super) occupancy: &'a crate::sim::occupancy::OccupancyGrid,
+    pub(in super::super) entities: &'a crate::sim::entity_store::EntityStore,
+    pub(in super::super) frame: u32,
+}
+
 struct Threat {
     at: Cell,
     range: i32,
@@ -66,7 +74,7 @@ impl FixedFire {
 
     pub(in super::super) fn withdraw(
         &self,
-        sim: &Simulation,
+        map: ColumnMap<'_>,
         profiles: &Profiles,
         orders: &Orders<'_>,
         u: &Own,
@@ -76,7 +84,7 @@ impl FixedFire {
             return None;
         }
         step(
-            sim.zone_grid(), sim.occupancy(), sim.entities(), sim.session().binary_frame(),
+            map.grid, map.occupancy, map.entities, map.frame,
             profiles, orders, u, gun, 0, &self.0, Step::Withdraw,
         )
     }
@@ -661,7 +669,10 @@ pub(in super::super) fn screen_line(
             continue;
         }
         let defenses = FixedFire(line);
-        if fixed && let Some(back) = defenses.withdraw(sim, profiles, orders, u, state.rally) {
+        if fixed && let Some(back) = defenses.withdraw(
+            ColumnMap { grid: sim.zone_grid(), occupancy: sim.occupancy(), entities: sim.entities(), frame: sim.session().binary_frame() },
+            profiles, orders, u, state.rally,
+        ) {
             orders.move_to_exact(state, u, back);
             orders.hold(u.id);
             continue;
@@ -736,7 +747,10 @@ pub(in super::super) fn screen_line(
                 continue;
             }
         }
-        if let Some(back) = defenses.withdraw(sim, profiles, orders, u, state.rally) {
+        if let Some(back) = defenses.withdraw(
+            ColumnMap { grid: sim.zone_grid(), occupancy: sim.occupancy(), entities: sim.entities(), frame: sim.session().binary_frame() },
+            profiles, orders, u, state.rally,
+        ) {
             orders.move_to_exact(state, u, back);
         } else if unsafe_order
             && matches!(
@@ -754,92 +768,304 @@ pub(in super::super) fn screen_line(
 // A screen cannot wait for a range advantage its guns do not have.
 // Only commit a local column when it can afford the approach and the fight.
 pub(in super::super) fn breach(
-    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState,
-    orders: &mut Orders<'_>, group: &[&Own],
+    grid: Option<&ZoneGrid>,
+    entities: &crate::sim::entity_store::EntityStore,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    group: &[&Own],
 ) {
-    try_breach(sim,view,profiles,state,orders,group,None);
+    try_breach(grid, entities, view, profiles, state, orders, group, None);
 }
 
+/// A direct ray can hit an inlet or cliff even though a nearby firing
+/// cell on this bank is reachable. Count only a short approach with a
+/// continuous leg. Do not count fire from behind a long detour.
+fn firing_steps(from: Cell, post: Cell, range: i32, open: impl Fn(Cell) -> bool) -> Option<i32> {
+    let distance = isqrt(distance_sq(from, post));
+    if distance_sq(from, post) <= range * range {
+        return Some(0);
+    }
+    let steps = (distance - range + 1).max(1);
+    let goal = toward(from, post, steps);
+    if distance_sq(goal, post) <= range * range && leg(from, goal, &open) {
+        return Some(steps);
+    }
+    let mut best = None;
+    for dx in -4i16..=4 {
+        for dy in -4i16..=4 {
+            let (Some(x), Some(y)) = (goal.0.checked_add_signed(dx), goal.1.checked_add_signed(dy))
+            else {
+                continue;
+            };
+            let at = (x, y);
+            if distance_sq(at, post) > range * range || !open(at) {
+                continue;
+            }
+            let cost = isqrt(distance_sq(from, at)) + 1;
+            if cost <= steps + 4 && best.is_none_or(|b| cost < b) && leg(from, at, &open) {
+                best = Some(cost);
+            }
+        }
+    }
+    if best.is_some() {
+        return best;
+    }
+    // The first few cells can be blocked by a corner even when the
+    // formation has an easy way around it. Bound the extra travel.
+    for offset in [1i16, 2, 4, 6] {
+        for &(x, y) in &[(offset, 0), (-offset, 0), (0, offset), (0, -offset)] {
+            for n in [steps / 3, steps * 2 / 3] {
+                let mid = toward(from, goal, n);
+                let (Some(a), Some(b)) = (mid.0.checked_add_signed(x), mid.1.checked_add_signed(y))
+                else {
+                    continue;
+                };
+                let via = (a, b);
+                let end = toward(
+                    via,
+                    post,
+                    (isqrt(distance_sq(via, post)) - range + 1).max(0),
+                );
+                let cost = isqrt(distance_sq(from, via)) + isqrt(distance_sq(via, end)) + 1;
+                if cost <= steps + 5
+                    && distance_sq(end, post) <= range * range
+                    && best.is_none_or(|b| cost < b)
+                    && leg(from, via, &open)
+                    && leg(via, end, &open)
+                {
+                    best = Some(cost);
+                }
+            }
+        }
+    }
+    best
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_column_can_fire_from_this_bank_but_cannot_count_tanks_across_an_inlet() {
+    let steps = |open: fn(Cell) -> bool| firing_steps((10, 10), (20, 10), 5, open);
+    assert!(steps(|at| at != (14, 10)).is_some());
+    assert_eq!(steps(|at| at.0 < 14), None);
+    assert_eq!(firing_steps((15, 10), (20, 10), 5, |_| false), Some(0));
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the active column, terrain and target under review"
+)]
 fn try_breach(
-    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState,
-    orders: &mut Orders<'_>, group: &[&Own], current: Option<u64>,
+    grid: Option<&ZoneGrid>,
+    entities: &crate::sim::entity_store::EntityStore,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    group: &[&Own],
+    current: Option<u64>,
 ) {
-    let Some(grid) = sim.zone_grid() else { return };
-    if group.len() < 3 { return; }
-    for post in view.contacts().filter(|e| e.kind.building() && !e.invulnerable && e.hp > 0) {
-        if current.is_some_and(|id| id != post.id) {continue;}
-        let Some(tower) = profiles.get(post.type_id) else { continue };
-        if !tower.hits_land || tower.occupy_fire || tower.ground_range <= 0 { continue; }
+    let Some(grid) = grid else { return };
+    if group.len() < 3 {
+        return;
+    }
+    for post in view
+        .contacts()
+        .filter(|e| e.kind.building() && !e.invulnerable && e.hp > 0)
+    {
+        if current.is_some_and(|id| id != post.id) {
+            continue;
+        }
+        let Some(tower) = profiles.get(post.type_id) else {
+            continue;
+        };
+        if !tower.hits_land || tower.occupy_fire || tower.ground_range <= 0 {
+            continue;
+        }
         let mut team = Vec::new();
-        let mut closing = 0;
+        let mut arrival = 0i64;
+        let mut retreat = 0i64;
         let mut hp = 0i64;
         let mut fire = 0i64;
         let mut committed = false;
         let mut blocked = false;
         for &u in group {
-            if u.kind != Kind::Vehicle || u.docked || u.deployed || u.deploy_transitioning
-                || orders.held(u.id) { continue; }
-            let Some(gun) = fighting_profile(profiles, u) else { continue };
+            if u.kind != Kind::Vehicle
+                || u.docked
+                || u.deployed
+                || u.deploy_transitioning
+                || orders.held(u.id)
+            {
+                continue;
+            }
+            let Some(gun) = fighting_profile(profiles, u) else {
+                continue;
+            };
             let distance = isqrt(distance_sq(u.cell, post.cell));
             let range = gun.damaging_range[tower.armor];
             let danger = tower.damaging_range[gun.armor];
-            if gun.flies || gun.naval || gun.repair_range > 0 || gun.speed <= 0
-                || gun.rate_vs(tower) <= 0 || range <= 0 || distance > danger.clamp(0,64) + 5
-            { continue; }
-            if danger <= 0 { continue; }
+            if gun.flies
+                || gun.naval
+                || gun.repair_range > 0
+                || gun.speed <= 0
+                || gun.rate_vs(tower) <= 0
+                || range <= 0
+                || distance > danger.clamp(0, 64) + 8
+            {
+                continue;
+            }
+            if danger <= 0 {
+                continue;
+            }
             // Leave standoff weapons to the battery controller. One such
             // gun cannot protect a column that is already taking fire.
-            if range > danger || escorts::battery(gun) || u.hp < gun.hp / 2 { continue; }
-            let Some(reach) = reach_in_grid(grid, profiles, u) else { continue };
-            let Some(map) = grid.map_for(reach.zone()) else { continue };
-            let steps = (distance - range + 1).max(0);
-            let at = toward(u.cell, post.cell, steps);
-            if !leg(u.cell, at, |c| reach.stands(map, c.0, c.1)) { continue; }
+            if range > danger || u.hp < gun.hp / 2 {
+                continue;
+            }
+            let Some(reach) = reach_in_grid(grid, profiles, u) else {
+                continue;
+            };
+            let Some(map) = grid.map_for(reach.zone()) else {
+                continue;
+            };
+            let Some(steps) = firing_steps(u.cell, post.cell, range.min(64), |c| {
+                reach.stands(map, c.0, c.1)
+            }) else {
+                continue;
+            };
             let pace = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(gun.speed);
-            if pace <= 0 { continue; }
-            closing = closing.max(steps.saturating_mul(256) / pace);
+            if pace <= 0 {
+                continue;
+            }
+            // Backing out also costs time under fire. Compare it with
+            // pressing on when the front rank is already inside the arc.
+            let exit = (danger.clamp(0, 64) + 1 - distance).max(0);
+            retreat += i64::from(exit * 256 / pace) * gun.rate_vs(tower);
+            arrival += i64::from(steps.saturating_mul(256) / pace) * gun.rate_vs(tower);
             hp += i64::from(u.hp);
             fire += gun.rate_vs(tower);
             // Decide at the same edge where screen_line would halt the
             // advance. Do not wait for a casualty before breaking through.
             let gap = distance_sq(u.cell, post.cell);
             let approach = (danger.clamp(0, 64) + 2).pow(2);
-            blocked |= range < danger && (gap <= danger.saturating_pow(2)
-                || (gap <= approach && forward(u.cell, state.step, post.cell))
-                || sim.entities().attack_target_of(post.id).and_then(|t| t.object_id()) == Some(u.id));
-            committed |= state.orders.get(&u.id).is_some_and(|o| o.kind == ATTACK && o.target == post.id);
+            blocked |= range < danger
+                && (gap <= danger.saturating_pow(2)
+                    || (gap <= approach && forward(u.cell, state.step, post.cell))
+                    || entities
+                        .attack_target_of(post.id)
+                        .and_then(|t| t.object_id())
+                        == Some(u.id));
+            committed |= state
+                .orders
+                .get(&u.id)
+                .is_some_and(|o| o.kind == ATTACK && o.target == post.id);
             team.push(u);
         }
-        if !(blocked || current.is_some()) || team.len() < if committed { 3 } else { 4 } { continue; }
-        let hulls: Vec<_> = team.iter().filter_map(|u| profiles.get(u.type_id)).collect();
+        if !(blocked || current.is_some()) || team.len() < if committed { 3 } else { 4 } {
+            continue;
+        }
+        // The leading ranks fire while later tanks close. Weight each
+        // arrival by its contribution instead of waiting for the last tank.
+        let closing = arrival / fire.max(1);
+        let escape = retreat / fire.max(1);
+        let hulls: Vec<_> = team
+            .iter()
+            .filter_map(|u| profiles.get(u.type_id))
+            .collect();
         let mut incoming = 0i64;
+        let mut leaving = 0i64;
+        let mut batteries = 1usize;
+        let duel = closing.min(60) + (i64::from(post.hp) * 1000 + fire - 1) / fire;
         for e in view.contacts() {
-            let Some(enemy) = profiles.get(e.type_id) else { continue };
-            let Some(range) = staging::contact_range(e, profiles, true, false) else { continue };
+            let Some(enemy) = profiles.get(e.type_id) else {
+                continue;
+            };
+            let Some(range) = staging::contact_range(e, profiles, true, false) else {
+                continue;
+            };
             let reach = (range + 2).clamp(1, 66);
-            if !team.iter().any(|u| distance_to_way_sq(e.cell,u.cell,post.cell) <= reach*reach) {continue;}
-            let weapon = e.cargo.first().filter(|_| enemy.gunner)
-                .and_then(|&id| profiles.part(Part::Gunner(e.type_id,id))).unwrap_or(enemy);
-            let rate = hulls.iter().map(|armor| {
-                let mut damage = weapon.rate_vs(armor);
-                if enemy.open_topped || enemy.occupy_fire {
-                    damage += e.cargo.iter().filter_map(|&id| profiles.part(Part::Rider(e.type_id,id)))
-                        .map(|p| p.rate_vs(armor)).sum::<i64>();
-                }
-                damage
-            }).max().unwrap_or(0);
+            if !team
+                .iter()
+                .any(|u| distance_to_way_sq(e.cell, u.cell, post.cell) <= reach * reach)
+            {
+                continue;
+            }
+            let weapon = e
+                .cargo
+                .first()
+                .filter(|_| enemy.gunner)
+                .and_then(|&id| profiles.part(Part::Gunner(e.type_id, id)))
+                .unwrap_or(enemy);
+            let rate = hulls
+                .iter()
+                .map(|armor| {
+                    let mut damage = weapon.rate_vs(armor);
+                    if enemy.open_topped || enemy.occupy_fire {
+                        damage += e
+                            .cargo
+                            .iter()
+                            .filter_map(|&id| profiles.part(Part::Rider(e.type_id, id)))
+                            .map(|p| p.rate_vs(armor))
+                            .sum::<i64>();
+                    }
+                    damage
+                })
+                .max()
+                .unwrap_or(0);
             // A second battery can cover the first through the whole charge.
             if e.id != post.id && e.kind.building() && range >= tower.ground_range - 2 && rate > 0 {
-                incoming = i64::MAX;
-                break;
+                batteries += 1;
             }
-            incoming = incoming.saturating_add(rate.max(0));
+            if rate <= 0 {
+                continue;
+            }
+            if e.id == post.id {
+                leaving = rate.saturating_mul(escape);
+            }
+            // A short-range defender on one flank cannot fire on the
+            // entire approach. Count its full rate during the duel and
+            // for the fraction of the approach covered by its weapon.
+            let arrival_shots = team
+                .iter()
+                .map(|u| {
+                    let gap = isqrt(distance_sq(u.cell, post.cell));
+                    let range = profiles
+                        .get(u.type_id)
+                        .map_or(0, |p| p.damaging_range[tower.armor]);
+                    let leg = (gap - range).max(0);
+                    (0..4)
+                        .filter(|i| {
+                            distance_sq(e.cell, toward(u.cell, post.cell, leg * (2 * i + 1) / 8))
+                                <= reach * reach
+                        })
+                        .count() as i64
+                })
+                .sum::<i64>();
+            let duration = duel + closing * arrival_shots / (4 * team.len() as i64);
+            incoming = incoming.saturating_add(rate.saturating_mul(duration));
         }
-        let frames = i64::from(closing) + 60 + (i64::from(post.hp)*1000 + fire - 1) / fire;
-        let budget = if current.is_some() { 400 } else { 300 };
-        if incoming.saturating_mul(frames) > hp * budget { continue; }
+        // Allow a concentrated column to break crossfire. Reserve enough
+        // hulls for each firing arc before comparing damage during the run.
+        if batteries > 1
+            && team.len() < batteries * if committed && current.is_some() { 6 } else { 7 }
+        {
+            continue;
+        }
+        let budget = if current.is_some() {
+            550
+        } else if batteries > 1 {
+            475
+        } else {
+            300
+        };
+        if incoming > hp * budget + leaving || incoming > hp * 650 {
+            continue;
+        }
         orders.attack(state, &team, post);
-        for u in team { orders.hold(u.id); }
+        for u in team {
+            orders.hold(u.id);
+        }
         return;
     }
 }
@@ -849,7 +1075,7 @@ fn try_breach(
 /// this unit cannot answer. Explicit assault and delivery jobs own their
 /// approach separately.
 pub(in super::super) fn pursuit(
-    sim: &Simulation,
+    map: ColumnMap<'_>,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
@@ -870,14 +1096,23 @@ pub(in super::super) fn pursuit(
         {
             continue;
         }
-        let Some(unit) = sim.entities().get(u.id) else { continue };
-        let target = sim.entities().attack_target_of(u.id).and_then(|t| view.contact(t.object_id()?));
-        let next = target.map(|e| e.cell).or_else(|| match unit.navigation.nav_com()? {
-            crate::sim::components::NavTargetRef::Cell { rx, ry } => Some((rx, ry)),
-            _ => None,
-        });
+        let Some(unit) = map.entities.get(u.id) else {
+            continue;
+        };
+        let target = map
+            .entities
+            .attack_target_of(u.id)
+            .and_then(|t| view.contact(t.object_id()?));
+        let next = target
+            .map(|e| e.cell)
+            .or_else(|| match unit.navigation.nav_com()? {
+                crate::sim::components::NavTargetRef::Cell { rx, ry } => Some((rx, ry)),
+                _ => None,
+            });
         let Some(next) = next else { continue };
-        let Some(gun) = fighting_profile(profiles, u) else { continue };
+        let Some(gun) = fighting_profile(profiles, u) else {
+            continue;
+        };
         if gun.speed <= 0
             || !gun.hits_ground()
             || gun.flies
@@ -911,7 +1146,9 @@ pub(in super::super) fn pursuit(
         });
         let mut fire = Vec::new();
         for e in index.within(u.cell, *radius) {
-            let Some(enemy) = profiles.get(e.type_id) else { continue };
+            let Some(enemy) = profiles.get(e.type_id) else {
+                continue;
+            };
             let r = enemy.damaging_range[gun.armor].clamp(0, 64);
             if e.hp <= 0
                 || r <= 0
@@ -919,13 +1156,18 @@ pub(in super::super) fn pursuit(
                 || enemy.flies
                 || distance_sq(step, e.cell) >= distance_sq(u.cell, e.cell)
                 || distance_sq(step, e.cell) > (r + 1) * (r + 1)
-                || (!e.invulnerable && gun.rate_vs(enemy) > 0 && gun.damaging_range[enemy.armor] >= r)
+                || (!e.invulnerable
+                    && gun.rate_vs(enemy) > 0
+                    && gun.damaging_range[enemy.armor] >= r)
             {
                 continue;
             }
-            fire.push(Threat { at: e.cell, range: r + 4 });
+            fire.push(Threat {
+                at: e.cell,
+                range: r + 4,
+            });
         }
-        if let Some(back) = FixedFire(fire).withdraw(sim, profiles, orders, u, view.base_center) {
+        if let Some(back) = FixedFire(fire).withdraw(map, profiles, orders, u, view.base_center) {
             orders.move_to_exact(state, u, back);
             orders.hold(u.id);
             assigned.insert(u.id);
@@ -936,7 +1178,8 @@ pub(in super::super) fn pursuit(
 /// Re-evaluate the units already attacking one defense before ordinary
 /// staging can split the group. New attacks still need the full column.
 pub(in super::super) fn sustain(
-    sim: &Simulation,
+    grid: Option<&ZoneGrid>,
+    entities: &crate::sim::entity_store::EntityStore,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
@@ -944,15 +1187,18 @@ pub(in super::super) fn sustain(
     assigned: &mut BTreeSet<u64>,
 ) {
     let mut teams = BTreeMap::<u64, Vec<&Own>>::new();
-    for u in view
-        .army()
-        .filter(|u| u.kind == Kind::Vehicle && !u.docked && !orders.held(u.id) && !assigned.contains(&u.id))
-    {
-        let Some(last) = state.orders.get(&u.id).filter(|o| o.kind == ATTACK) else { continue };
+    for u in view.army().filter(|u| {
+        u.kind == Kind::Vehicle && !u.docked && !orders.held(u.id) && !assigned.contains(&u.id)
+    }) {
+        let Some(last) = state.orders.get(&u.id).filter(|o| o.kind == ATTACK) else {
+            continue;
+        };
         if view.frame.saturating_sub(last.frame) > 600
             || !view.contact(last.target).is_some_and(|e| {
                 e.kind.building()
-                    && profiles.get(e.type_id).is_some_and(|p| p.hits_land && p.ground_range > 0)
+                    && profiles
+                        .get(e.type_id)
+                        .is_some_and(|p| p.hits_land && p.ground_range > 0)
             })
         {
             continue;
@@ -963,7 +1209,152 @@ pub(in super::super) fn sustain(
         if team.len() < 3 {
             continue;
         }
-        try_breach(sim, view, profiles, state, orders, &team, Some(site));
+        try_breach(
+            grid,
+            entities,
+            view,
+            profiles,
+            state,
+            orders,
+            &team,
+            Some(site),
+        );
         assigned.extend(team.iter().filter(|u| orders.held(u.id)).map(|u| u.id));
+    }
+}
+
+/// Check live movement before a rally or an attack-move carries the front
+/// rank into overlapping batteries. A delivery, recovery or explicit raid
+/// keeps its existing owner.
+pub(in super::super) fn approach(
+    map: ColumnMap<'_>,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    assigned: &mut BTreeSet<u64>,
+) {
+    let posts: Vec<_> = view
+        .contacts()
+        .filter_map(|e| {
+            if !e.kind.building() || e.hp <= 0 || e.invulnerable {
+                return None;
+            }
+            let tower = profiles.get(e.type_id)?;
+            (tower.hits_land && !tower.occupy_fire && tower.ground_range >= 8).then_some((e, tower))
+        })
+        .collect();
+    if posts.is_empty() {
+        return;
+    }
+    let mut exposed = Vec::new();
+    let mut column = Vec::new();
+    for u in view.army() {
+        if u.kind != Kind::Vehicle
+            || u.docked
+            || u.deployed
+            || u.deploy_transitioning
+            || u.in_team
+            || u.invulnerable
+            || u.airborne
+            || assigned.contains(&u.id)
+            || orders.held(u.id)
+            || !matches!(
+                u.mission,
+                Some(
+                    MissionType::AttackMove
+                        | MissionType::Attack
+                        | MissionType::Move
+                        | MissionType::AreaGuard
+                        | MissionType::Guard
+                )
+            )
+        {
+            continue;
+        }
+        let Some(gun) = fighting_profile(profiles, u) else {
+            continue;
+        };
+        if gun.speed <= 0
+            || gun.naval
+            || gun.flies
+            || gun.repairs()
+            || gun.parasite
+            || gun.gunner
+            || gun.passengers > 0 && !gun.open_topped
+            || !gun.hits_ground()
+        {
+            continue;
+        }
+        let last = state.orders.get(&u.id);
+        if last.is_some_and(|o| !matches!(o.kind, MOVE | ATTACK_MOVE | ATTACK)) {
+            continue;
+        }
+        let mut danger = Vec::new();
+        let mut close = false;
+        for &(post, tower) in &posts {
+            let r = tower.damaging_range[gun.armor].clamp(0, 64);
+            let d = distance_sq(u.cell, post.cell);
+            if r <= gun.damaging_range[tower.armor] || tower.rate_vs(gun) <= 0 || d > (r + 8).pow(2)
+            {
+                continue;
+            }
+            close = true;
+            if d <= (r + 2).pow(2) {
+                danger.push(Threat {
+                    at: post.cell,
+                    range: r + 2,
+                });
+            }
+        }
+        if !close {
+            continue;
+        }
+        column.push(u);
+        if !danger.is_empty() {
+            exposed.push((u, FixedFire(danger)));
+        }
+    }
+    if exposed.is_empty() {
+        return;
+    }
+    try_breach(
+        map.grid,
+        map.entities,
+        view,
+        profiles,
+        state,
+        orders,
+        &column,
+        None,
+    );
+    assigned.extend(column.iter().filter(|u| orders.held(u.id)).map(|u| u.id));
+    for (u, fire) in exposed {
+        if orders.held(u.id) {
+            continue;
+        }
+        // Keep finishing a defense that can already be hit.
+        if map
+            .entities
+            .attack_target_of(u.id)
+            .and_then(|t| t.object_id())
+            .is_some_and(|id| {
+                posts.iter().any(|(e, p)| {
+                    e.id == id
+                        && fighting_profile(profiles, u).is_some_and(|g| {
+                            g.rate_vs(p) > 0
+                                && distance_sq(u.cell, e.cell)
+                                    <= g.damaging_range[p.armor].clamp(0, 64).pow(2)
+                        })
+                })
+            })
+        {
+            continue;
+        }
+        if let Some(back) = fire.withdraw(map, profiles, orders, u, view.base_center) {
+            orders.move_to_exact(state, u, back);
+            orders.hold(u.id);
+            assigned.insert(u.id);
+        }
     }
 }

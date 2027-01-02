@@ -1517,8 +1517,10 @@ pub(crate) fn think_keeping(
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
-        tactics::ground_guns::sustain(sim, view, profiles, state, orders, &mut resting);
-        tactics::ground_guns::pursuit(sim, view, profiles, state, orders, &mut resting);
+        let terrain = tactics::ground_guns::ColumnMap { grid: sim.zone_grid(), occupancy: sim.occupancy(), entities: sim.entities(), frame: sim.session().binary_frame() };
+        tactics::ground_guns::sustain(terrain.grid, terrain.entities, view, profiles, state, orders, &mut resting);
+        tactics::ground_guns::approach(terrain, view, profiles, state, orders, &mut resting);
+        tactics::ground_guns::pursuit(terrain, view, profiles, state, orders, &mut resting);
         sniper::kite(sim, view, profiles, state, orders);
     }
     if tuning.next_gen && !tuning.turtle {
@@ -3882,7 +3884,7 @@ fn advance_with_team(
         return;
     }
     if tuning.next_gen && tuning.multi_tactics {
-        tactics::ground_guns::breach(sim, view, profiles, state, orders, &group);
+        tactics::ground_guns::breach(sim.zone_grid(), sim.entities(), view, profiles, state, orders, &group);
     }
     // The artillery can clear a defended position before the escorts move on.
     let firing = tactics::focus_siege_standoff(sim, rules, view, profiles, tuning, state, orders, &group);
