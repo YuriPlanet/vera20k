@@ -620,7 +620,12 @@ fn try_chronosphere(
     let demolition = tuning.next_gen && guns >= strike::MIN_GUNS;
     // Hold the alternate square only while it is safer to wait. A live
     // kill worth more than the raid is still available during the standoff.
-    if counterstrike && !demolition {
+    // A small raid on the yard alone need not consume a much stronger
+    // counterattack. Do clear a direct threat to the launcher immediately
+    // when we have no legal strike to compare with it.
+    let urgent_counter = counterstrike && (exposed || crew.len() < strike::MIN_GUNS
+        || state.warp_plan.is_none_or(|p| kill >= p.net));
+    if urgent_counter && !demolition {
         return remove_enemy(orders, log);
     }
     if !demolition && !counterstrike && (race || returning) && !exposed
@@ -628,16 +633,20 @@ fn try_chronosphere(
     {
         return remove_enemy(orders, log);
     }
-    if !counterstrike && race && !exposed && counter::screen(sim, rules, view, profiles, state, orders, &crew) {
+    if !urgent_counter && race && !exposed && counter::screen(sim, rules, view, profiles, state, orders, &crew) {
         return grid::assembling(&crew, state, orders);
     }
     // Four is a minimum. Wait for every reachable reinforcement still
     // closing on the square, unless the launcher will be lost first.
-    let at_risk = exposed || (!crew.is_empty() && view.enemies.iter().any(|&owner| imminent_sphere(sim, rules, owner)));
+    let rival = (!crew.is_empty()).then(|| {
+        view.enemies.iter().filter_map(|&owner| sphere_eta(sim, rules, owner)).min()
+    }).flatten();
+    let deadline = counter::window(pressure.remaining, rival);
+    let at_risk = deadline.is_some();
     let assembling = if let Some((cell, _, _)) = &drop {
-        guns < crew.len() && grid::can_grow(sim, view, profiles, state, &crew, *cell, pressure.remaining)
+        guns < crew.len() && grid::can_grow(sim, view, profiles, state, &crew, *cell, deadline)
     } else { returning };
-    if !counterstrike && assembling && crew.len() >= strike::MIN_GUNS
+    if !urgent_counter && assembling && crew.len() >= strike::MIN_GUNS
         && grid::gather(sim, view, profiles, state, orders, &crew, true)
     {
         return grid::assembling(&crew, state, orders);

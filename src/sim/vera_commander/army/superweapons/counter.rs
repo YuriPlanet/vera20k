@@ -97,6 +97,14 @@ pub(super) fn leaving_factory(
         })
 }
 
+// Limit the remaining travel of a reinforcement when the formed
+// square itself is exposed. Nearby moving guns can still fill all nine
+// cells. A distant gun must not hold a ready squad under a loaded sphere.
+pub(super) fn window(life: Option<i64>, enemy: Option<i32>) -> Option<i64> {
+    let danger = enemy.filter(|&eta| eta <= PREPARE).map(|eta| i64::from(eta + 2 * LEAD));
+    life.into_iter().chain(danger).min()
+}
+
 fn launcher(sim: &Simulation, rules: &RuleSet, id: InternedId) -> bool {
     sim.interner().object_type(id, rules).is_some_and(|ty| {
         ty.super_weapon
@@ -416,6 +424,9 @@ fn a_second_enemy_can_keep_the_source_open_but_not_forever() {
     assert!(!contest(0, None, 0));
     assert!(contest(0, [6000, 0].into_iter().min(), 30));
     assert!(!contest(0, Some(0), STANDOFF));
+    assert_eq!(window(None, None), None);
+    assert_eq!(window(Some(22), Some(0)), Some(22));
+    assert!(window(None, Some(0)).is_some_and(|limit| 2 * 25 + 30 < limit && 35 * 25 > limit));
     let points: Vec<_> = slots((40, 40)).collect();
     assert_eq!(points.len(), 9);
     for &s in &points {
