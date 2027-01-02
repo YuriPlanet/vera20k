@@ -16,7 +16,7 @@ fn review(plan: WarpPlan, eta: i32, frame: u32) -> bool {
     eta > plan.eta || frame >= plan.review
 }
 
-pub(in crate::sim::vera_commander::army) fn prepare<'a>(
+pub(in crate::sim::vera_commander) fn prepare(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
@@ -25,13 +25,7 @@ pub(in crate::sim::vera_commander::army) fn prepare<'a>(
     tuning: &BrainTuning,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
-    buildings: &[(u64, Cell, InternedId)],
-    walkers: &[&'a Own],
-) -> Vec<&'a Own> {
-    let active = tuning.next_gen
-        && tuning.multi_tactics
-        && !tuning.turtle
-        && sim.session().game_options().super_weapons;
+) {
     let building = || {
         let choice = sim.houses().get(&view.owner)?.ai_production().building_choice();
         let defense = sim.production().factories()
@@ -46,66 +40,23 @@ pub(in crate::sim::vera_commander::army) fn prepare<'a>(
             && (!rules.ares_form() || sw.money_amount == 0)
             && find_chrono_warp(sim, rules, sw).is_some()).then_some(sw.recharge_time_frames.max(1))
     };
-    let Some(eta) = active.then(|| sphere_eta(sim, rules, view.owner).or_else(building)).flatten() else {
+    let Some(eta) = sphere_eta(sim, rules, view.owner).or_else(building) else {
         state.warp_plan = None;
-        return Vec::new();
+        return;
     };
-    if module_claims(
-        sim.houses(),
-        sim.ext_modules(),
-        view.owner,
-        vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS,
-    ) {
-        state.warp_plan = None;
-        return Vec::new();
-    }
     // A restarted timer begins a fresh cycle. Revisit a failed plan if a
     // factory or prerequisite comes online during the charge.
     let mut plan = state.warp_plan.unwrap_or_default();
     if review(plan, eta, view.frame) {
-        plan = estimate(sim, rules, view, memory, profiles, tuning, state, buildings);
+        let buildings = super::super::remembered_buildings(memory, profiles, tuning);
+        plan = estimate(sim, rules, view, memory, profiles, tuning, state, &buildings);
         plan.review = view
             .frame
             .saturating_add(if plan.net > 0 { 1500 } else { 450 });
     }
     plan.eta = eta;
     state.warp_plan = Some(plan);
-    if plan.net <= 0 || state.mode == Mode::Retreat {
-        return Vec::new();
-    }
-    let mut reserved: Vec<_> = walkers
-        .iter()
-        .copied()
-        .filter(|u| {
-            u.kind == Kind::Vehicle
-                && !u.docked
-                && !u.deployed
-                && !u.deploy_transitioning
-                && !u.invulnerable
-                && !u.on_bridge
-                && !orders.held(u.id)
-                && !state.boarding.contains_key(&u.id)
-                && !state.raiders.contains_key(&u.id)
-                && !out_with_attack(state, u.id)
-                && distance_sq(u.cell, view.base_center) <= 32 * 32
-                && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
-                && !view.contacts().any(|e| {
-                    profiles.get(e.type_id).is_some_and(|p| {
-                        p.ground_range > 0
-                            && distance_sq(e.cell, u.cell)
-                                <= (p.ground_range.clamp(0, 64) + 1).pow(2)
-                    })
-                })
-        })
-        .collect();
-    reserved.sort_by_key(|u| u.id);
-    reserved.truncate(9);
-    // During recharge only move the safe home reserve. Waiting until the
-    // main column rejoins this list can pull a gun back to the front.
-    if eta > countdown::FINAL_APPROACH && !reserved.is_empty() {
-        grid::gather(sim, view, profiles, state, orders, &reserved, true);
-    }
-    reserved
+    countdown::claim(sim, view, profiles, state, orders);
 }
 
 fn estimate(

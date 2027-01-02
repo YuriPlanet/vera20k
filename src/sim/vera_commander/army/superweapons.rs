@@ -9,7 +9,7 @@
 //!   water, or warps a friendly armored strike group behind enemy lines onto a
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
-pub(in crate::sim::vera_commander) mod countdown;
+mod countdown;
 mod grid;
 mod infiltration;
 pub(in crate::sim::vera_commander) mod party;
@@ -26,7 +26,7 @@ pub(super) fn charging(state: &ArmyState, unit: &Own) -> bool {
 
 pub(in crate::sim::vera_commander) mod strike;
 mod forecast;
-pub(super) use forecast::prepare;
+pub(in crate::sim::vera_commander) use forecast::prepare;
 mod relocation;
 use relocation::{removal, sea_transfer};
 
@@ -497,6 +497,15 @@ fn try_chronosphere(
         find_ready_super(sim, rules, view.owner, SuperWeaponKind::ChronoSphere)
     else {
         state.pair_wait[1] = None;
+        // The launcher may still be under construction. Only the reserved
+        // guns leave the factory exit for a safe square during this phase.
+        if tuning.next_gen && state.warp_plan.is_some_and(|p| p.eta > countdown::FINAL_APPROACH) {
+            let crew: Vec<_> = main.iter().copied().filter(|u| orders.warp_member(u.id)).collect();
+            if !crew.is_empty() {
+                grid::gather(sim, view, profiles, state, orders, &crew, true);
+            }
+            return grid::assembling(&crew, state, orders);
+        }
         if tuning.next_gen && !enemy_buildings.is_empty()
             && sphere_eta(sim,rules,view.owner).is_some_and(|eta| eta<=countdown::FINAL_APPROACH)
             && state.mode != Mode::Retreat

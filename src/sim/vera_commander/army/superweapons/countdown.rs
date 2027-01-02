@@ -1,44 +1,21 @@
-//! Claim the final raid before local defense, repair and dispersal run.
+//! Protect the raid from the first available vehicle through launch.
 //! Membership is rebuilt from the live charge, never stored in a save.
 use super::*;
 use crate::sim::vera_commander::army::jobs::Job;
 
 pub(super) const FINAL_APPROACH: i32 = 1800;
 
-pub(in crate::sim::vera_commander) fn claim(
-    sim: &Simulation,
-    rules: &RuleSet,
-    view: &View,
-    profiles: &Profiles,
-    state: &ArmyState,
-    orders: &mut Orders<'_>,
-) {
-    if state.warp_plan.is_none() {
-        return;
-    }
-    claim_for(
-        sim,
-        view,
-        profiles,
-        state,
-        orders,
-        sphere_eta(sim, rules, view.owner),
-    );
-}
-
-pub(super) fn claim_for(
+pub(super) fn claim(
     sim: &Simulation,
     view: &View,
     profiles: &Profiles,
     state: &ArmyState,
     orders: &mut Orders<'_>,
-    eta: Option<i32>,
 ) {
     if state.mode == Mode::Retreat
         || !state
             .warp_plan
             .is_some_and(|p| p.net > 0 && p.striker.is_some())
-        || !eta.is_some_and(|left| left <= FINAL_APPROACH)
     {
         return;
     }

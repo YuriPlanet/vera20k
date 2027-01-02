@@ -1172,11 +1172,13 @@ fn think_with_cache(
     let curtain = plans_strategy && tuning.multi_tactics && !tuning.turtle && sim.session().game_options().super_weapons
         && !module_claims(sim.houses(), sim.ext_modules(), owner, vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS);
     if curtain {
-        if controls_forces && tuning.next_gen {
-            army::superweapons::countdown::claim(sim, rules, &view, profiles, &state.army, &mut orders);
-        }
+        // Reserve the payload before any home alarm or tactical assignment.
+        army::superweapons::prepare(
+            sim, rules, &view, &state.memory, profiles, tuning, &mut state.army, &mut orders,
+        );
         army::superweapons::party::mark(sim, rules, &mut view, profiles, &mut state.army, &mut orders);
     } else {
+        state.army.warp_plan = None;
         state.army.curtain_party = None;
     }
     if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {

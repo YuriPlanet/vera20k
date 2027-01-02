@@ -556,6 +556,25 @@ struct Band<'a> {
     center: (u16, u16),
 }
 
+fn remembered_buildings(
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+) -> Vec<(u64, (u16, u16), InternedId)> {
+    memory
+        .objects
+        .iter()
+        .filter(|(_, object)| object.building)
+        .filter(|(_, object)| {
+            profiles
+                .get(object.type_id)
+                .is_some_and(|p| !p.is_wall && (!p.is_insignificant
+                    || tuning.next_gen && p.tech_site == Some(TechSite::Outpost)))
+        })
+        .map(|(&id, object)| (id, object.cell, object.type_id))
+        .collect()
+}
+
 fn bands<'a>(sim: &Simulation, profiles: &Profiles, walkers: &[&'a Own]) -> Vec<Band<'a>> {
     let mut bands: Vec<Band<'a>> = Vec::new();
     for &unit in walkers {
@@ -1555,6 +1574,9 @@ pub(crate) fn think_keeping(
     let mut naval = Vec::new();
     let mut strike = Vec::new();
     for unit in view.army() {
+        if orders.warp_member(unit.id) {
+            continue;
+        }
         if line_guard::enabled(tuning) && orders.held(unit.id)
             && profiles.get(unit.type_id).is_some_and(line_guard::guard)
         {
@@ -1578,23 +1600,7 @@ pub(crate) fn think_keeping(
     }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
 
-    let enemy_buildings: Vec<(u64, (u16, u16), InternedId)> = memory
-        .objects
-        .iter()
-        .filter(|(_, object)| object.building)
-        .filter(|(_, object)| {
-            profiles
-                .get(object.type_id)
-                .is_some_and(|p| !p.is_wall && (!p.is_insignificant
-                    || tuning.next_gen && p.tech_site == Some(TechSite::Outpost)))
-        })
-        .map(|(&id, object)| (id, object.cell, object.type_id))
-        .collect();
-    // Reserve only idle, local vehicles. A live defense, repair, boarding
-    // order or an existing expedition takes precedence over a future raid.
-    let payload = superweapons::prepare(sim, rules, view, memory, profiles, tuning, state,
-        orders, &enemy_buildings, &walkers);
-    walkers.retain(|u| !payload.iter().any(|t| t.id == u.id));
+    let enemy_buildings = remembered_buildings(memory, profiles, tuning);
     let enemy_home = enemy_buildings
         .iter()
         .min_by_key(|(_, cell, _)| distance_sq(*cell, view.base_center))
@@ -2555,7 +2561,6 @@ pub(crate) fn think_keeping(
 
     // Multi-tactic coordination: superweapons (Iron Curtain / Chronosphere),
     // Floating Disc power drains, two-prong flank wings, Spies, and C4 ops.
-    main.extend(payload.iter().copied());
     let chrono_taken = superweapons::manage_superweapons(
         sim,
         rules,
@@ -2570,7 +2575,6 @@ pub(crate) fn think_keeping(
         &enemy_buildings,
         log,
     );
-    main.retain(|u| !payload.iter().any(|t| t.id == u.id));
     if !chrono_taken.is_empty() {
         naval.retain(|ship| !chrono_taken.contains(&ship.id));
         main.retain(|unit| !chrono_taken.contains(&unit.id));

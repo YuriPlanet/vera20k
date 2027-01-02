@@ -524,19 +524,24 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     let mut raid=ArmyState::default();
     raid.warp_plan=Some(crate::sim::commander_state::WarpPlan { net: 5000, eta: 600,
         striker:Some(ty), ..Default::default() });
-    let reserved = |state: &ArmyState, eta| {
+    let reserved = |state: &ArmyState| {
         let mut o = Orders::new(reserve.owner, 700, 700);
-        super::countdown::claim_for(&sim, &reserve, &profiles, state, &mut o, eta);
+        super::countdown::claim(&sim, &reserve, &profiles, state, &mut o);
         reserve.own.iter().filter(|u| o.warp_member(u.id)).map(|u|u.id).collect::<Vec<_>>()
     };
-    assert!(reserved(&raid, None).is_empty());
-    assert!(reserved(&raid, Some(6300)).is_empty());
-    assert_eq!(reserved(&raid, Some(600)).len(), 9);
-    assert!(!reserved(&raid, Some(600)).contains(&100));
+    // The same squad owns the entire build and recharge, even before
+    // the final assembly. Excess vehicles remain available to the army.
+    for eta in [6300, 4506, 600, 0] {
+        raid.warp_plan.as_mut().unwrap().eta = eta;
+        assert_eq!(reserved(&raid).len(), 9);
+        assert!(!reserved(&raid).contains(&100));
+    }
     mark_assembled(&mut raid, 100, choice.0, 699);
-    assert!(reserved(&raid, Some(0)).contains(&100));
+    assert!(reserved(&raid).contains(&100));
+    raid.warp_plan.as_mut().unwrap().net = 0;
+    assert!(reserved(&raid).is_empty());
     raid.warp_plan=None;
-    assert!(reserved(&raid, Some(10)).is_empty());
+    assert!(reserved(&raid).is_empty());
     let mut complete = ArmyState::default();
     for &id in &choice.1 {
         mark_assembled(&mut complete, id, choice.0, 100);
