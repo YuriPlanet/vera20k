@@ -889,7 +889,7 @@ fn try_breach(
         let mut hp = 0i64;
         let mut fire = 0i64;
         let mut committed = 0usize;
-        let mut previous = BTreeMap::new();
+        let mut exposed = 0usize;
         let mut under_fire = false;
         let mut blocked = false;
         for &u in group {
@@ -966,24 +966,16 @@ fn try_breach(
                         .attack_target_of(post.id)
                         .and_then(|t| t.object_id())
                         == Some(u.id));
-            if let Some(last) = state.orders.get(&u.id)
-                .filter(|o| o.kind == ATTACK && view.frame.saturating_sub(o.frame) <= 600)
-            {
-                if last.target == post.id {
-                    committed += 1;
-                } else if entities.health(last.target).is_none_or(|h| h.current() <= 0) {
-                    *previous.entry(last.target).or_insert(0usize) += 1;
-                }
-            }
+            exposed += usize::from(gap <= danger.saturating_pow(2));
+            committed += usize::from(state.orders.get(&u.id).is_some_and(|o|
+                o.kind == ATTACK && o.target == post.id
+                    && view.frame.saturating_sub(o.frame) <= 600));
             team.push(u);
         }
         // The first pass sees only last turn's attackers. If it lost
         // a few firing lanes, recheck with the full column under the
         // same continuation rules. One unrelated shot is not a charge.
-        // A battery still firing on the column after a shared kill
-        // is part of the same engagement. Recompute losses for it.
-        let pressing = committed >= 3
-            || under_fire && previous.values().any(|&count| count >= 3);
+        let pressing = committed >= 3;
         if !(blocked || current.is_some()) || team.len() < if pressing { 3 } else { 4 } {
             continue;
         }
@@ -1076,7 +1068,9 @@ fn try_breach(
         }
         let budget = if pressing {
             550
-        } else if batteries > 1 {
+        } else if batteries > 1 || under_fire && exposed * 2 >= team.len() {
+            // Pulling half the column back through a live arc is costly.
+            // A new target still needs the full assault strength.
             475
         } else {
             300
@@ -1390,7 +1384,9 @@ pub(in super::super) fn approach(
         );
     }
     for u in leaving_arc {
-        orders.hold(u.id);
+        if !orders.held(u.id) {
+            orders.hold(u.id);
+        }
     }
     assigned.extend(column.iter().filter(|u| orders.held(u.id)).map(|u| u.id));
     for (u, fire) in exposed {
