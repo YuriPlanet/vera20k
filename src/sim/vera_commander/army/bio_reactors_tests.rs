@@ -395,11 +395,11 @@ fn reactor_recruits_and_idle_infantry_must_fit_the_same_seat() {
         let rifle = rules.object("E1").unwrap();
         let initiate = rules.object("INIT").unwrap();
         let chosen = super::train_for_power(
-            &a.sim, &rules, &view, &state, demand, [(0, rifle), (1, initiate)].into_iter(),
+            &a.sim, &rules, &view, &state, demand, [(0, rifle), (1, initiate)].into_iter(), false,
         );
         assert_eq!(chosen.map(|(index, _, enough)| (index, enough)), Some((1, true)));
         assert!(super::train_for_power(
-            &a.sim, &rules, &view, &state, demand, std::iter::once((0, rifle)),
+            &a.sim, &rules, &view, &state, demand, std::iter::once((0, rifle)), false,
         ).is_none());
         assert_eq!(fill(&a, &rules, &mut state, demand), (None, vec![a.infantry[2]]));
     }
@@ -439,11 +439,14 @@ fn a_held_recruit_provides_no_power_and_a_real_trip_keeps_its_owner() {
     assert_eq!(sent_into(orders, a.reactor), vec![free]);
     let mut next = Orders::new(a.owner, 2, view.frame + 1);
     let seats = reactors(&a.sim, &rules, &view);
-    super::reserve_crew(&mut view, &state, &mut next, &seats);
+    super::reserve_crew(&a.sim, &rules, &mut view, &state, &mut next, &seats);
     assert!(next.held(free));
     assert!(!next.jobs.claim(free, Job::Conversion));
     assert!(!view.army().any(|u| u.id == free));
     assert!(!next.held(held));
+    // No commands were applied to the arena. This request must expire.
+    view.frame += 31;
+    assert!(on_the_way(&a.sim, &rules, &view, &state).is_empty());
 }
 
 #[test]

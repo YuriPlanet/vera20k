@@ -59,9 +59,15 @@ impl Reactor {
         !unit.balloon_hover
             && (unit.naval == building.naval
                 || unit.movement_zone == crate::rules::locomotor_type::MovementZone::Amphibious)
-            && crate::sim::passenger::PassengerCargo::size_within_limit(unit.size, building.size_limit)
+            && crate::sim::passenger::PassengerCargo::size_within_limit(
+                unit.size,
+                building.size_limit,
+            )
             && (!rules.ares_form()
-                || building.techno_combat().movement().passenger_allowed(unit.category, &unit.id))
+                || building
+                    .techno_combat()
+                    .movement()
+                    .passenger_allowed(unit.category, &unit.id))
     }
 }
 
@@ -83,6 +89,7 @@ pub(crate) fn reactors(sim: &Simulation, rules: &RuleSet, view: &View) -> Vec<Re
             let extra = kind.extra_power.output();
             if !kind.infantry_absorb
                 || kind.grinding
+                || (rules.ares() && kind.techno_combat().movement().no_manual_enter())
                 || extra <= 0
                 || kind.strength <= 0
                 || building.in_construction_bstate()
@@ -123,7 +130,14 @@ pub(crate) fn reactors(sim: &Simulation, rules: &RuleSet, view: &View) -> Vec<Re
 
 /// Its units on their way into one of `reactors`: last ordered into it less
 /// than [`FILL_FRAMES`] ago. Each with the reactor's index.
-fn coming(view: &View, state: &ArmyState, reactors: &[Reactor]) -> Vec<(u64, usize)> {
+fn coming(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    state: &ArmyState,
+    reactors: &[Reactor],
+) -> Vec<(u64, usize)> {
+    let mut free = reactors.iter().map(|r| r.free).collect::<Vec<_>>();
     view.own
         .iter()
         .filter_map(|unit| {
@@ -134,6 +148,31 @@ fn coming(view: &View, state: &ArmyState, reactors: &[Reactor]) -> Vec<(u64, usi
             let index = reactors
                 .iter()
                 .position(|reactor| reactor.id == order.target)?;
+            if free[index] <= 0 { return None; }
+            // Allow dispatch to take effect before requiring a live entry.
+            if view.frame.saturating_sub(order.frame) > 30 {
+                let (actor, _, mission) = sim.entities().get_with_core_and_mission(unit.id)?;
+                use crate::sim::components::NavTargetRef;
+                let entering = match actor.navigation.nav_com()? {
+                    NavTargetRef::Object { id } => id == order.target
+                        && (mission.current().known() == Some(MissionType::Enter)
+                            || mission.queued().known() == Some(MissionType::Enter)),
+                    // A second entrant can wait on an adjacent cell while
+                    // the first one holds the building's radio link.
+                    NavTargetRef::Cell { rx, ry } if mission.effective().known() == Some(MissionType::Move) => {
+                        let plant = sim.entities().get(order.target)?;
+                        let ty = sim.interner().object_type(plant.type_ref(), rules)?;
+                        let dx = i32::from(rx) - i32::from(plant.position.rx());
+                        let dy = i32::from(ry) - i32::from(plant.position.ry());
+                        ty.foundation.cell_offsets().any(|(x,y)| {
+                            (dx - i32::from(x)).abs() <= 1 && (dy - i32::from(y)).abs() <= 1
+                        })
+                    }
+                    _ => false,
+                };
+                if !entering { return None; }
+            }
+            free[index] -= 1;
             Some((unit.id, index))
         })
         .collect()
@@ -142,9 +181,14 @@ fn coming(view: &View, state: &ArmyState, reactors: &[Reactor]) -> Vec<(u64, usi
 /// Keep a reactor trip out of guard, transport and conversion selection
 /// from the start of a decision, including trips issued in the last pass.
 fn reserve_crew(
-    view: &mut View, state: &ArmyState, orders: &mut Orders<'_>, seats: &[Reactor],
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &mut View,
+    state: &ArmyState,
+    orders: &mut Orders<'_>,
+    seats: &[Reactor],
 ) {
-    let riders = coming(view, state, seats);
+    let riders = coming(sim, rules, view, state, seats);
     for u in &mut view.own {
         if riders.iter().any(|&(id, _)| id == u.id) {
             orders.dedicate(u, super::jobs::Job::Power);
@@ -156,8 +200,12 @@ fn advance_margin(output: i32, drain: i32, base: i32, extra: i32) -> Option<Need
     // Provide the usual two-plant late-game margin and one more cloned
     // batch. Only an actual shortage can request a new building.
     let reserve = base.saturating_add(extra).saturating_mul(2);
-    (i64::from(output) - i64::from(drain) < i64::from(reserve))
-        .then_some(Need { low: output < drain, output, drain, reserve })
+    (i64::from(output) - i64::from(drain) < i64::from(reserve)).then_some(Need {
+        low: output < drain,
+        output,
+        drain,
+        reserve,
+    })
 }
 
 /// A working cloning source can produce two eligible crew for a single
@@ -165,35 +213,67 @@ fn advance_margin(output: i32, drain: i32, base: i32, extra: i32) -> Option<Need
 /// Keep existing assignments and let normal emergency production come first.
 #[allow(clippy::too_many_arguments, reason = "the commander's decision inputs")]
 pub(crate) fn prepare_power(
-    sim: &Simulation, rules: &RuleSet, view: &mut View, profiles: &Profiles,
-    tuning: &BrainTuning, state: &mut ArmyState, orders: &mut Orders<'_>,
-    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>, log: &mut Vec<String>,
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &mut View,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+    log: &mut Vec<String>,
 ) -> Option<Need> {
     let seats = reactors(sim, rules, view);
-    if seats.is_empty() { return None; }
-    reserve_crew(view, state, orders, &seats);
+    if seats.is_empty() {
+        return None;
+    }
+    reserve_crew(sim, rules, view, state, orders, &seats);
+    if matches!(
+        state.strategy.approach,
+        super::Approach::Defend | super::Approach::LastStand
+    ) {
+        return None;
+    }
     let grid = sim.power_states().get(&view.owner)?;
-    if grid.blackout_remaining(sim.session().binary_frame()) > 0 || grid.has_drained_power_source() {
+    if grid.blackout_remaining(sim.session().binary_frame()) > 0 || grid.has_drained_power_source()
+    {
         return None;
     }
     let (output, drain) = grid.effective_totals();
-    let base = seats.iter().filter_map(|s| sim.interner().object_type(s.type_id, rules))
-        .map(|t| t.power.max(0)).max()?;
-    let per = seats.iter().filter(|s| s.free > 0).map(|s| s.per_seat).max()?;
+    let base = seats
+        .iter()
+        .filter_map(|s| sim.interner().object_type(s.type_id, rules))
+        .map(|t| t.power.max(0))
+        .max()?;
+    let per = seats
+        .iter()
+        .filter(|s| s.free > 0)
+        .map(|s| s.per_seat)
+        .max()?;
     let demand = advance_margin(output, drain, base, per)?;
-    let cloneable = profiles.production_candidates(crate::sim::ai_unit_choice::UnitChoiceKind::Infantry)
-        .iter().any(|&(_,id,idx)| {
-            if !reactor_crew(profiles.profile_at(idx)) { return false; }
-            let Some(ty) = sim.interner().object_type(id, rules) else { return false };
-            let fits = |t: &ObjectType| seats.iter().any(|s| s.free > 0
-                && sim.cost_of(view.owner, t, rules) <= s.worth && s.accepts(sim.interner(), rules, t));
-            fits(ty) && roster.can_build(sim, rules, ty)
-                && crate::sim::production::expected_infantry_clone(sim, rules, view.owner, ty)
-                .is_some_and(|copy| copy.id == ty.id || (reactor_crew(&Profile::of(copy, rules)) && fits(copy)))
+    let recruits = profiles
+        .production_candidates(crate::sim::ai_unit_choice::UnitChoiceKind::Infantry)
+        .iter()
+        .filter_map(|&(index, id, idx)| {
+            if !reactor_crew(profiles.profile_at(idx)) {
+                return None;
+            }
+            let ty = sim.interner().object_type(id, rules)?;
+            roster.can_build(sim, rules, ty).then_some((index, ty))
         });
-    if !cloneable { return None; }
-    let need = fill_bio_reactors(sim, rules, view, profiles, tuning, state, orders, Some(demand), log);
-    reserve_crew(view, state, orders, &seats);
+    train_for_power(sim, rules, view, state, demand, recruits, true)?;
+    let need = fill_bio_reactors(
+        sim,
+        rules,
+        view,
+        profiles,
+        tuning,
+        state,
+        orders,
+        Some(demand),
+        log,
+    );
+    reserve_crew(sim, rules, view, state, orders, &seats);
     need
 }
 
@@ -209,7 +289,7 @@ pub(crate) fn on_the_way(
         return Vec::new();
     }
     let reactors = reactors(sim, rules, view);
-    coming(view, state, &reactors)
+    coming(sim, rules, view, state, &reactors)
         .into_iter()
         .map(|(unit, _)| unit)
         .collect()
@@ -302,7 +382,7 @@ pub(crate) fn fill_bio_reactors(
         return power;
     }
     let mut short = shortfall(need);
-    for (_, index) in coming(view, state, &reactors) {
+    for (_, index) in coming(sim, rules, view, state, &reactors) {
         let reactor = &mut reactors[index];
         short -= i64::from(reactor.per_seat);
         reactor.free -= 1;
@@ -316,10 +396,29 @@ pub(crate) fn fill_bio_reactors(
     let home_radius = isqrt(distance_sq(state.rally, view.base_center)) + tuning.base_radius;
     let mut idle: Vec<_> = view
         .army()
-        .filter(|unit| unit.kind == Kind::Infantry)
-        .filter(|unit| !orders.held(unit.id) && orders.jobs.owner(unit.id).is_none()
-            && !super::out_with_attack(state, unit.id)
-            && idle_at_home(view, state, unit, home_radius))
+        .filter(|unit| {
+            unit.kind == Kind::Infantry
+                && !sim
+                    .entities()
+                    .capture_manager(unit.id)
+                    .is_some_and(|m| m.has_any())
+        })
+        .filter(|unit| {
+            !orders.held(unit.id)
+                && orders.jobs.owner(unit.id).is_none()
+                && !super::out_with_attack(state, unit.id)
+                && (idle_at_home(view, state, unit, home_radius)
+                    || (unit.mission == Some(MissionType::Move)
+                        && !state.orders.contains_key(&unit.id)
+                        && !unit.deployed
+                        && !unit.docked
+                        && unassigned(state, unit)
+                        && distance_sq(unit.cell, view.base_center) <= 16 * 16
+                        && !view.contacts().any(|e| {
+                            e.kind.fights()
+                                && distance_sq(e.cell, unit.cell) <= BUSY_CELLS * BUSY_CELLS
+                        })))
+        })
         .filter_map(|unit| {
             let profile = profiles.get(unit.type_id)?;
             reactor_crew(profile).then_some(())?;
@@ -340,6 +439,15 @@ pub(crate) fn fill_bio_reactors(
             .filter(|(_, reactor)| reactor.free > 0 && cost <= reactor.worth)
             .filter(|(_, reactor)| reactor.accepts(sim.interner(), rules, ty))
             .filter(|(_, reactor)| reach.is_none_or(|reach| reaches(sim, reach, reactor.cell, 2)))
+            .filter(|(_, reactor)| {
+                sim.module_seat_entry_action(
+                    view.owner,
+                    unit.id,
+                    reactor.id,
+                    crate::sim::world::EntryBaseAction::Select,
+                    rules,
+                ) == Some(crate::sim::world::EntryClickAction::Enter)
+            })
             .min_by_key(|(_, reactor)| (distance_sq(reactor.cell, unit.cell), reactor.id))
             .map(|(index, _)| index)
         else {
@@ -348,9 +456,11 @@ pub(crate) fn fill_bio_reactors(
         let reactor = &mut reactors[index];
         orders.enter(state, &[unit], reactor.id);
         // A competing duty can reject Enter. Never promise its output.
-        if state.orders.get(&unit.id).is_some_and(|o| {
-            o.kind == ENTER && o.target == reactor.id && o.frame == view.frame
-        }) {
+        if state
+            .orders
+            .get(&unit.id)
+            .is_some_and(|o| o.kind == ENTER && o.target == reactor.id && o.frame == view.frame)
+        {
             reactor.free -= 1;
             short -= i64::from(reactor.per_seat);
             sent.push((unit.id, reactor.cell));
@@ -378,10 +488,11 @@ pub(crate) fn train_for_power<'r>(
     state: &ArmyState,
     need: Need,
     candidates: impl Iterator<Item = (usize, &'r ObjectType)>,
+    require_pair: bool,
 ) -> Option<(usize, &'r ObjectType, bool)> {
     let mut seats = reactors(sim, rules, view);
     let mut short = shortfall(need);
-    for (_, i) in coming(view, state, &seats) {
+    for (_, i) in coming(sim, rules, view, state, &seats) {
         short -= i64::from(seats[i].per_seat);
         seats[i].free -= 1;
     }
@@ -392,7 +503,9 @@ pub(crate) fn train_for_power<'r>(
     let fits = |seat: &Reactor, ty: &ObjectType, cost: i32| {
         cost <= seat.worth && seat.accepts(sim.interner(), rules, ty)
     };
-    let (cost, index, ty) = candidates
+    // Sort before looking up producers. A cheap single must not qualify
+    // for an advance purchase on the strength of a different cloneable type.
+    let mut choices: Vec<_> = candidates
         .filter_map(|(index, ty)| {
             let cost = sim.cost_of(view.owner, ty, rules);
             seats
@@ -400,19 +513,20 @@ pub(crate) fn train_for_power<'r>(
                 .any(|s| fits(s, ty, cost))
                 .then_some((cost, index, ty))
         })
-        .min_by_key(|&(cost, index, _)| (cost, index))?;
-
-    // Check sources only for the recruit we would actually buy. A different
-    // clone can have its own passenger restrictions and value to the army.
-    let copy = crate::sim::production::expected_infantry_clone(sim, rules, view.owner, ty)
-        .filter(|copy| copy.id == ty.id || reactor_crew(&Profile::of(copy, rules)))
-        .map(|copy| (copy, sim.cost_of(view.owner, copy, rules)));
-    let power = batch_power(
-        &seats,
-        |s| fits(s, ty, cost),
-        |s| copy.is_some_and(|(unit, price)| fits(s, unit, price)),
-    );
-    Some((index, ty, power >= short))
+        .collect();
+    choices.sort_by_key(|&(cost, index, _)| (cost, index));
+    choices.into_iter().find_map(|(cost, index, ty)| {
+        let copy = crate::sim::production::expected_infantry_clone(sim, rules, view.owner, ty)
+            .filter(|copy| copy.id == ty.id || reactor_crew(&Profile::of(copy, rules)))
+            .map(|copy| (copy, sim.cost_of(view.owner, copy, rules)));
+        let power = batch_output(
+            &seats,
+            |s| fits(s, ty, cost),
+            |s| copy.is_some_and(|(unit, price)| fits(s, unit, price)),
+            require_pair,
+        );
+        (power > 0).then_some((index, ty, power >= short))
+    })
 }
 
 fn reactor_crew(profile: &Profile) -> bool {
@@ -427,10 +541,11 @@ fn reactor_crew(profile: &Profile) -> bool {
 
 // A batch must seat the paid recruit. Pair it with the best available
 // copy seat in either order, counting a shared reactor only if both fit.
-fn batch_power(
+fn batch_output(
     seats: &[Reactor],
     recruit_fits: impl Fn(&Reactor) -> bool,
     copy_fits: impl Fn(&Reactor) -> bool,
+    require_pair: bool,
 ) -> i64 {
     let mut recruit = 0;
     let mut copy = 0;
@@ -443,7 +558,9 @@ fn batch_power(
             both = both.max(power * 2);
         }
         if original {
-            both = both.max(power + copy);
+            if copy > 0 {
+                both = both.max(power + copy);
+            }
         }
         if duplicate && recruit > 0 {
             both = both.max(power + recruit);
@@ -455,12 +572,23 @@ fn batch_power(
             copy = copy.max(power);
         }
     }
-    both
+    if require_pair {
+        both
+    } else {
+        both.max(recruit)
+    }
 }
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn a_clone_counts_only_when_a_second_seat_is_available() {
+    fn batch_power(
+        seats: &[Reactor],
+        a: impl Fn(&Reactor) -> bool,
+        b: impl Fn(&Reactor) -> bool,
+    ) -> i64 {
+        batch_output(seats, a, b, false)
+    }
     let mut seat = Reactor {
         id: 1,
         type_id: InternedId::from_index(0),
@@ -471,7 +599,9 @@ fn a_clone_counts_only_when_a_second_seat_is_available() {
     };
     assert_eq!(batch_power(&[seat], |_| true, |_| false), 100);
     assert_eq!(batch_power(&[seat], |_| true, |_| true), 200);
+    assert_eq!(batch_output(&[seat], |_| true, |_| true, true), 200);
     seat.free = 1;
+    assert_eq!(batch_output(&[seat], |_| true, |_| true, true), 0);
     assert_eq!(batch_power(&[seat], |_| true, |_| true), 100);
     assert_eq!(batch_power(&[seat], |_| false, |_| true), 0);
     let other = Reactor {
@@ -542,17 +672,37 @@ fn a_reactor_counts_only_a_clone_that_can_be_produced_and_seated() {
             &ArmyState::default(),
             need,
             std::iter::once((0, ty)),
+            false,
         );
         assert_eq!(result.map(|(_, _, enough)| enough), Some(covered), "{name}");
     }
+
+    let pair = train_for_power(
+        &sim,
+        &rules,
+        &view,
+        &ArmyState::default(),
+        need,
+        ["SINGLE", "LARGE", "CREW"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (i, rules.object(n).unwrap())),
+        true,
+    );
+    assert_eq!(pair.map(|(i, _, _)| i), Some(2));
 
     let mut sim = rival_arena_with_size(&rules, 14, 48);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner().get("Russians").unwrap();
-    let hybrid = sim.spawn_object("HYBRID", "Russians", 15, 15, 0, &rules).unwrap();
+    let hybrid = sim
+        .spawn_object("HYBRID", "Russians", 15, 15, 0, &rules)
+        .unwrap();
     let crew = rules.object("CREW").unwrap();
-    assert_eq!(sim.find_factory(&rules, owner, crew, false, true, false), Some(hybrid));
+    assert_eq!(
+        sim.find_factory(&rules, owner, crew, false, true, false),
+        Some(hybrid)
+    );
     assert!(crate::sim::production::expected_infantry_clone(&sim, &rules, owner, crew).is_none());
 }
 

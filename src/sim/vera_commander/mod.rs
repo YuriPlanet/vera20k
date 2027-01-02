@@ -1247,7 +1247,7 @@ fn think_with_cache(
     army::captured_sites::sell_captures(
         sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures,
     );
-    let mut groups = orders.into_groups();
+    let mut groups = orders.take_groups();
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
     if controls_forces && tuning.harvester_route {
@@ -2069,8 +2069,6 @@ fn think_with_cache(
             owner,
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         ) {
-        let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
-            .with_commander_control(tuning.commander_control);
         let power = army::fill_bio_reactors(
             sim,
             rules,
@@ -2105,7 +2103,7 @@ fn think_with_cache(
             && situation.detector.is_none()
             && !matches!(situation.approach, Approach::LastStand | Approach::Defend)
             && let Some((index, ty, enough)) =
-                army::train_for_power(sim, rules, &view, &state.army, need, recruits())
+                army::train_for_power(sim, rules, &view, &state.army, need, recruits(), power.is_none())
             && can_train_for_power(money, construction_reserve, sim.cost_of(owner, ty, rules))
         {
             let pending = sim.production().factories().holders_insertion_ordered()
