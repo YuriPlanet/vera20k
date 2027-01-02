@@ -1694,6 +1694,17 @@ const HISTORY: &[Writer] = &[
             ],
         )],
     },
+    // Phobos warhead extensions: ChangeOwner.SetAsMindControl's persistent
+    // unit-mind-controlled flag and UnlimboDetonate.KeepSelected's hidden
+    // limbo-launcher selection memo. Older saves begin with both false.
+    Writer {
+        layout: 0xB43D_EA87,
+        after: &[0x89A5_B05D],
+        adds: &[
+            Fields("MindControlLink", &["unit_mind_controlled"]),
+            Fields("FootParasite", &["limbo_selected"]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

@@ -1,9 +1,10 @@
 use crate::catalog::launch_replay_managed;
 use crate::vera_cli::{
     build_campaign_spawn_ini, build_skirmish_spawn_ini, query_version, run_generate_map,
-    run_probe_with_lang, spawn_engine_managed, stop_running_process, CampaignLaunchRequest,
-    EngineRunningState, GenerateMapRequest, GeneratedMapResult, LaunchResponse, ProbeReport,
-    RawSpawnLaunchRequest, RunningEngine, SkirmishLaunchRequest, VeraVersionReport,
+    run_probe_with_lang, spawn_engine_direct_and_exit, spawn_engine_managed, stop_running_process,
+    CampaignLaunchRequest, EngineRunningState, GenerateMapRequest, GeneratedMapResult,
+    LaunchResponse, ProbeReport, RawSpawnLaunchRequest, RunningEngine, SkirmishLaunchRequest,
+    VeraVersionReport,
 };
 use tauri::{AppHandle, State};
 
@@ -117,7 +118,18 @@ pub fn launch_vera_game(
     vera_bin: String,
     ra2_dir: String,
     mod_folder: Option<String>,
+    exit_launcher: Option<bool>,
 ) -> Result<LaunchResponse, String> {
+    if exit_launcher == Some(true) {
+        return spawn_engine_direct_and_exit(
+            &app,
+            &running,
+            &vera_bin,
+            &ra2_dir,
+            mod_folder.as_deref(),
+            "VERA20k Menu",
+        );
+    }
     spawn_engine_managed(
         &app,
         &running,

@@ -88,6 +88,14 @@ pub struct MindControlRules {
     /// constructor 0): frames a freshly mind-controlled victim of the original
     /// owner's side ignores automatic targeting and retaliation.
     pub mind_control_threat_delay: i32,
+    /// Phobos `[AudioVisual] RemoveMindControl.Silent=` (`Valueable<bool>`,
+    /// constructor false): the global default for a warhead's
+    /// `RemoveMindControl.Silent=`.
+    pub remove_mind_control_silent: bool,
+    /// Phobos `[AudioVisual] MindControl.Permanent.ReplaceSilent=`
+    /// (`Valueable<bool>`, constructor false): silences freeing a normally
+    /// controlled victim when a permanent capture takes it.
+    pub mind_control_permanent_replace_silent: bool,
 }
 
 impl Default for MindControlRules {
@@ -111,6 +119,8 @@ impl Default for MindControlRules {
             mind_control_link_visible_to_house: crate::rules::phobos_shields::AffectedHouse::ALL,
             multi_mind_control_release_victim: false,
             mind_control_threat_delay: 0,
+            remove_mind_control_silent: false,
+            mind_control_permanent_replace_silent: false,
         }
     }
 }
@@ -174,6 +184,14 @@ impl MindControlRules {
             }),
             mind_control_threat_delay: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_phobos_int("MindControl.ThreatDelay", 0)
+            }),
+            remove_mind_control_silent: crate::rules::phobos_switch::phobos_read(|| {
+                ini.section_or_empty("AudioVisual")
+                    .read_phobos_bool("RemoveMindControl.Silent", false)
+            }),
+            mind_control_permanent_replace_silent: crate::rules::phobos_switch::phobos_read(|| {
+                ini.section_or_empty("AudioVisual")
+                    .read_phobos_bool("MindControl.Permanent.ReplaceSilent", false)
             }),
         }
     }

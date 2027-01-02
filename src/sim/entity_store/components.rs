@@ -290,13 +290,11 @@ impl HotRow {
     /// Configure the class constructor's body turn rate on the row before insertion.
     #[inline]
     pub fn configure_body_facing_rot(&mut self, category: EntityCategory, type_rot: i32) {
-        self.core
-            .body_facing
-            .set_rot(if category.is_infantry() {
-                127
-            } else {
-                type_rot
-            });
+        self.core.body_facing.set_rot(if category.is_infantry() {
+            127
+        } else {
+            type_rot
+        });
     }
 
     /// Advance the row's stage clock, as a counted steady visit leaves it.
@@ -885,6 +883,11 @@ impl EntityStore {
         let hot = &mut self.cols.hot;
         hot.selected[hot.unselected_prefix..].fill(false);
         hot.unselected_prefix = hot.selected.len();
+        // Phobos `MapClass_UnselectAll_ClearLimboLaunchers` (`0x48DC90`):
+        // a selected limbo launcher loses its hidden selection memo too.
+        for parasite in self.cols.parasite.iter_mut() {
+            parasite.set_limbo_selected(false);
+        }
     }
 
     /// Emit deselections in the same order as the actor store.

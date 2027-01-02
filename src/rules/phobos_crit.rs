@@ -143,11 +143,14 @@ pub struct CritGlobals {
     /// fresh chance for every target.
     pub apply_per_target_effects_on_detonate: bool,
     /// `[CombatDamage] ReturnWarhead.ApplyChancePerTarget`, default false.
-    /// Only its effect on `Detonate`'s per-detonation buffer draw is ported;
-    /// `ReturnWarhead` itself has no VERA owner.
+    /// Per-target vs shared chance draw for `ReturnWarhead`.
     pub return_warhead_apply_chance_per_target: bool,
     /// `[General] VeteranCritChance`, default 1.0.
     pub veteran_crit_chance: f64,
+    /// `[CombatDamage] MergeBuildingDamage`, default false.
+    pub merge_building_damage: bool,
+    /// `[CombatDamage] PenetratesTransport.Level`, default 10.
+    pub penetrates_transport_level: i32,
 }
 
 impl Default for CritGlobals {
@@ -160,6 +163,8 @@ impl Default for CritGlobals {
             apply_per_target_effects_on_detonate: true,
             return_warhead_apply_chance_per_target: false,
             veteran_crit_chance: 1.0,
+            merge_building_damage: false,
+            penetrates_transport_level: 10,
         }
     }
 }
@@ -198,6 +203,12 @@ impl CritGlobals {
             ),
             veteran_crit_chance: general
                 .read_phobos_double("VeteranCritChance", defaults.veteran_crit_chance),
+            merge_building_damage: combat
+                .read_bool("MergeBuildingDamage", defaults.merge_building_damage),
+            penetrates_transport_level: combat.read_int(
+                "PenetratesTransport.Level",
+                defaults.penetrates_transport_level,
+            ),
         }
     }
 
@@ -223,6 +234,10 @@ impl CritGlobals {
 
     pub fn veteran_crit_chance(&self) -> f64 {
         self.veteran_crit_chance
+    }
+
+    pub fn merge_building_damage(&self) -> bool {
+        self.merge_building_damage
     }
 }
 

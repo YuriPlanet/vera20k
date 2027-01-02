@@ -49,7 +49,9 @@ Schlüssel und Standardwerte folgen der Phobos-Superwaffendokumentation.
   Sprengkopfeffekten), und `Detonate.AtFirer` bevorzugt die Koordinaten des auslösenden Gebäudes.
   Ohne Auslösergebäude detoniert es bei `(0,0)` gemäß dem aktuellen Phobos-Quelltext
   (`CoordStruct::Empty`); die ältere chinesische Dokumentation ("ohne Auslöser keine Freisetzung")
-  widerspricht diesem Quelltext.
+  widerspricht diesem Quelltext. Ein unbekannter `Detonate.Weapon` wird als null behandelt und fällt
+  auf `Detonate.Warhead` zurück (`Detonate.Warhead.Full` wählt die vollständige Sprengkopfdetonation
+  oder `DamageArea`).
 - `ConvertN.From`, `ConvertN.To`, `ConvertN.AffectsHouse`, `Convert.ResetValues` wandeln Infanterie,
   Fahrzeuge und Flugzeuge um. Die Standard-Hausmaske ist `owner` (`team` in der chinesischen Doku ist eine
   veraltete Übersetzung; aktueller Phobos-Quelltext und englische Doku verwenden `owner`). Insassen in

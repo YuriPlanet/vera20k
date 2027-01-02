@@ -808,3 +808,22 @@ fn launcher_choices_are_scoped_to_the_child() {
     assert_eq!(fs::read(&profile).unwrap(),b"[Options]\nDetailLevel=1\n");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn direct_launch_uses_persistent_engine_data_dir_and_reads_stderr_tail() {
+    let fake_bin = "/tmp/custom-vera/vera20k";
+    let dir = direct_launch_work_dir(fake_bin);
+    assert_eq!(dir, crate::config::vera_data_dir(Some(fake_bin)));
+    assert!(
+        !dir.to_string_lossy().contains("runs/direct-"),
+        "direct launch must not use a pruned ephemeral runs/direct-* folder"
+    );
+
+    let temp = make_temp_dir("direct-stderr-tail");
+    let stderr_log = temp.join("stderr.log");
+    fs::write(&stderr_log, "\n  line 1  \n\nline 2\nline 3\n").unwrap();
+    assert_eq!(read_text_file_tail(&stderr_log, 2).as_deref(), Some("line 2\nline 3"));
+    fs::write(&stderr_log, "   \n\n").unwrap();
+    assert_eq!(read_text_file_tail(&stderr_log, 5), None);
+    fs::remove_dir_all(temp).unwrap();
+}
