@@ -158,7 +158,9 @@ pub(super) fn fire_location_center(
 ) -> Option<DriveCoord> {
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
     match target {
-        NavTargetRef::Cell { rx, ry } => Some(target_cell_coord(rx, ry, cells.as_ref())),
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
+            Some(target_cell_coord(rx, ry, cells.as_ref()))
+        }
         NavTargetRef::Object { id } => ground_pose::target_get_coords(
             crate::sim::combat::TargetKind::Entity(id),
             entities,
@@ -194,7 +196,7 @@ pub(crate) fn aircraft_find_fire_location(
     let range = combat_weapon::weapon_range(entity, object, 0, entities, rules, interner);
     let center = fire_location_center(entities, voxel_anims, terrain_objects, terrain, target)?;
     let destination = match target {
-        NavTargetRef::Cell { .. } => None,
+        NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. } => None,
         NavTargetRef::Object { id } => entities
             .get(id)
             .filter(|e| {
@@ -430,7 +432,7 @@ pub(super) fn aircraft_nav_claims(
             continue;
         }
         match other.navigation.nav_com() {
-            Some(NavTargetRef::Cell { rx, ry }) => {
+            Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }) => {
                 // Pointer equality must not restamp the shared Dummy.
                 let reserved = terrain
                     .native_fixed_cell_index(rx as i16, ry as i16)

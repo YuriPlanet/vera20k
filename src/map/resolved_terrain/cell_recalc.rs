@@ -982,6 +982,7 @@ impl ResolvedTerrainGrid {
         }
 
         finish_cell_projection_on(&mut local, state, finalized, current_land_ground_blocked);
+        restore_elevated_projection(self.bridge_spans.as_deref(), &mut local);
         finalized == overlay && super::terrain_cells::recalc_fields_eq(&local, stored)
     }
 
@@ -1159,6 +1160,7 @@ impl ResolvedTerrainGrid {
             finalized,
             land_ground_blocked,
         );
+        restore_elevated_projection(self.bridge_spans.as_deref(), &mut self.cells[index]);
     }
 
     /// Recompute the playfield-derived part of every live CellClass cache.
@@ -1221,6 +1223,17 @@ fn write_cliff_back_rock_to_cell(
         cell.speed_costs = rock.speed_costs;
     }
     apply_current.then_some(rock.ground_blocked)
+}
+
+fn restore_elevated_projection(
+    spans: Option<&crate::map::bridge_spans::BridgeSpans>,
+    cell: &mut ResolvedTerrainCell,
+) {
+    if let Some(deck) = spans.and_then(|s| s.decks((cell.rx, cell.ry)).next_back()) {
+        cell.bridge_walkable = true;
+        cell.has_bridge_deck = true;
+        cell.bridge_deck_level = deck.level as u8;
+    }
 }
 
 fn finish_cell_projection_on(

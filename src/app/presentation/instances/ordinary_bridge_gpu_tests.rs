@@ -699,6 +699,7 @@ impl Probe {
                 &self.batch,
                 pool.get("bridge-shadow"),
                 shadows,
+                0,
                 Some(atlas.texture.for_shadow()),
             );
         }
@@ -1312,6 +1313,7 @@ fn assert_retail_cell_body_then_shadow(packet: &Value) {
             &batch,
             pool.get("bridge-shadow"),
             &shadows,
+            0,
             Some(shadow_atlas.texture.for_shadow()),
         );
         reads.extend([

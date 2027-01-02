@@ -460,6 +460,11 @@ impl SequenceSet {
         self.sequences.get(kind)
     }
 
+    /// All defined sequences in kind order, without the separate raw Infantry bank.
+    pub fn definitions(&self) -> impl Iterator<Item = &SequenceDef> {
+        self.sequences.values()
+    }
+
     /// Number of defined sequences.
     #[cfg(test)]
     pub fn len(&self) -> usize {

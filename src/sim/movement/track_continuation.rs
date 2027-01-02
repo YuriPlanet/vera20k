@@ -181,7 +181,7 @@ fn reaim_drive_infantry_navcom(
     let target = entity.navigation.nav_com().filter(|target| {
         entity.category().is_unit()
             && match *target {
-                NavTargetRef::Cell { .. } => false,
+                NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. } => false,
                 NavTargetRef::Object { id } => entities
                     .get(id)
                     .is_some_and(|object| object.category().is_infantry()),

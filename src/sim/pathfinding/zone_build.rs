@@ -660,6 +660,11 @@ fn bridge_redirect_for_structural_cell(
     bridge_records: &[BridgeEndpointRecord],
     query: (u16, u16),
 ) -> Option<(u16, u16)> {
+    if let Some(spans) = terrain.bridge_spans()
+        && let Some(deck) = spans.decks(query).next_back()
+    {
+        return spans.banks(deck).next();
+    }
     let record = find_high_bridge_record(bridge_records, 0, query, 1)?;
     if record.active {
         return Some(record.endpoint_a);

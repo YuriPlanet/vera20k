@@ -1274,6 +1274,19 @@ pub fn encode_megamission_record(
                 target_y: target_ry as i16,
             },
         ),
+        Command::MoveToDeck {
+            entity_id,
+            target_rx,
+            target_ry,
+            level: level @ 4..=127,
+        } => (
+            entity_id,
+            MegaMissionOrder::MoveToDeck {
+                target_x: target_rx as i16,
+                target_y: target_ry as i16,
+                level,
+            },
+        ),
         Command::MoveToObject {
             entity_id,
             target_id,
@@ -2082,6 +2095,16 @@ pub fn decode_native_command_record(
                 entity_id,
                 target_rx: target_x as u16,
                 target_ry: target_y as u16,
+            },
+            MegaMissionOrder::MoveToDeck {
+                target_x,
+                target_y,
+                level,
+            } => Command::MoveToDeck {
+                entity_id,
+                target_rx: target_x as u16,
+                target_ry: target_y as u16,
+                level,
             },
             MegaMissionOrder::MoveToObject { id } => Command::MoveToObject {
                 entity_id,

@@ -426,9 +426,10 @@ fn move_near_object(
 /// directly instead of sending a mission, so the voice dispatch never runs.
 pub(super) fn order_voice_key(command: &Command) -> Option<&'static str> {
     match command {
-        Command::Move { .. } | Command::MoveToObject { .. } | Command::AttackMove { .. } => {
-            Some("VoiceMove")
-        }
+        Command::Move { .. }
+        | Command::MoveToDeck { .. }
+        | Command::MoveToObject { .. }
+        | Command::AttackMove { .. } => Some("VoiceMove"),
         Command::Attack { .. } | Command::ForceAttackCell { .. } => Some("VoiceAttack"),
         Command::MegaMission {
             mission: crate::sim::mission::MissionType::Harvest,
@@ -471,6 +472,7 @@ pub(super) fn command_actor_id(command: &Command) -> Option<u64> {
     match command {
         Command::Move { entity_id, .. }
         | Command::MegaMission { entity_id, .. }
+        | Command::MoveToDeck { entity_id, .. }
         | Command::MoveToObject { entity_id, .. }
         | Command::AttackMove { entity_id, .. }
         | Command::Guard { entity_id, .. }

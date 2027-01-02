@@ -1210,7 +1210,7 @@ impl WeaponSlots {
     }
 
     pub(crate) fn uses_numbered_weapons(&self) -> bool {
-        self.turret_count > 0 || (self.multi_weapon && self.weapon_count > 0)
+        self.turret_count > 0 || self.multi_weapon
     }
 
     pub fn base(&self) -> Vec<Option<String>> {

@@ -2893,61 +2893,22 @@ fn insert_object_keys(
             let seq_set = rules.and_then(|registry| registry.animation_sequence(type_str));
 
             if let Some(set) = seq_set {
-                // Data-driven: iterate Stand + Walk sequences (and others)
-                // to collect exactly the right frames.
-                use crate::rules::animation_sequence::SequenceKind;
-                let relevant_kinds: &[SequenceKind] = &[
-                    SequenceKind::Stand,
-                    SequenceKind::Walk,
-                    SequenceKind::Attack,
-                    SequenceKind::Idle1,
-                    SequenceKind::Idle2,
-                    SequenceKind::Die1,
-                    SequenceKind::Die2,
-                    SequenceKind::Die3,
-                    SequenceKind::Die4,
-                    SequenceKind::Die5,
-                    SequenceKind::Prone,
-                    SequenceKind::Crawl,
-                    SequenceKind::FireProne,
-                    SequenceKind::Down,
-                    SequenceKind::Up,
-                    SequenceKind::Cheer,
-                    SequenceKind::Paradrop,
-                    SequenceKind::Panic,
-                    SequenceKind::Deploy,
-                    SequenceKind::Undeploy,
-                    SequenceKind::Deployed,
-                    SequenceKind::DeployedFire,
-                    SequenceKind::DeployedIdle,
-                    SequenceKind::SecondaryFire,
-                    SequenceKind::SecondaryProne,
-                    SequenceKind::Swim,
-                    SequenceKind::Fly,
-                    SequenceKind::FireFly,
-                    SequenceKind::Hover,
-                    SequenceKind::Tread,
-                    SequenceKind::WetAttack,
-                    SequenceKind::WetIdle1,
-                    SequenceKind::WetIdle2,
-                    SequenceKind::Shovel,
-                    SequenceKind::AirDeathStart,
-                    SequenceKind::AirDeathFalling,
-                    SequenceKind::AirDeathFinish,
-                ];
-                for kind in relevant_kinds {
-                    if let Some(seq_def) = set.get(kind) {
-                        for f_idx in 0..seq_def.facings {
-                            for frame_offset in 0..seq_def.frame_count {
-                                // Use facing=0 for all infantry keys — the absolute
-                                // frame index already encodes the facing direction.
-                                // House variants share these absolute frame keys.
-                                insert(
-                                    seq_def.start_frame
-                                        + f_idx as u16 * seq_def.facing_multiplier
-                                        + frame_offset,
-                                );
-                            }
+                for def in set.definitions() {
+                    for slot in 0..def.facings {
+                        let start = crate::sim::animation_state::resolve_shp_frame_parts(
+                            i32::from(def.start_frame),
+                            i32::from(def.frame_count),
+                            i32::from(def.facing_multiplier),
+                            i32::from(slot),
+                            0,
+                        );
+                        // Blocks advance monotonically. Keep every representable key,
+                        // including those a short image resolves via shp_frame_index.
+                        let Ok(first) = u16::try_from(start) else {
+                            break;
+                        };
+                        for frame in (first..=u16::MAX).take(usize::from(def.frame_count)) {
+                            insert(frame);
                         }
                     }
                 }

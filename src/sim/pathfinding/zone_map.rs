@@ -818,6 +818,17 @@ impl ZoneGrid {
     ) -> Option<u32> {
         use crate::sim::sim_geo::{CellRef, get_cellclass_in_query};
         let mut selected = coord;
+        if check_bridge
+            && let Some(spans) = terrain.bridge_spans()
+            && let Some(deck) = spans.decks(coord).next_back()
+        {
+            let Some((x, y)) = spans.banks(deck).next() else {
+                return Some(u32::MAX);
+            };
+            return self
+                .get_zone_id_nonbridge_native((x.into(), y.into()), movement_zone)
+                .map(u32::from);
+        }
         if check_bridge {
             let cell = get_cellclass_in_query(
                 Some(terrain),
@@ -942,6 +953,52 @@ impl ZoneGrid {
             && destination_in_size
         {
             return Some(true);
+        }
+        // A binary bridge query has no level. Admit a route through any
+        // connected bank here, then let the mover's exact A* height decide.
+        // Selecting the first record alone can cancel the order before A*.
+        if let Some(spans) = cells.terrain().bridge_spans() {
+            let point = |cell: ZoneQueryCell| {
+                let (x, y) = cell.coord(cells);
+                (x as u16, y as u16)
+            };
+            let a = point(source);
+            let b = point(destination);
+            let on_a = source_bridge && spans.decks(a).next().is_some();
+            let on_b = destination_bridge && spans.decks(b).next().is_some();
+            if on_a || on_b {
+                if on_a
+                    && on_b
+                    && spans.decks(a).any(|from| {
+                        spans
+                            .deck(b, from.section.span)
+                            .is_some_and(|to| spans.connected(from.section, to.section.ordinal))
+                    })
+                {
+                    return Some(true);
+                }
+                let zones = |p, on_span: bool, bridge: bool| {
+                    let contacts = spans
+                        .decks(p)
+                        .filter(move |_| on_span)
+                        .flat_map(|d| spans.banks(d));
+                    contacts
+                        .chain((!on_span).then_some(p))
+                        .filter_map(move |at| {
+                            self.get_zone_id_native_in_query(
+                                cells.terrain(),
+                                at,
+                                movement_zone,
+                                bridge && !on_span,
+                                Some(cells),
+                            )
+                        })
+                };
+                return Some(
+                    zones(a, on_a, source_bridge)
+                        .any(|z| zones(b, on_b, destination_bridge).any(|other| other == z)),
+                );
+            }
         }
         let target = destination.coord(cells);
         let target_zone = self.get_zone_id_native_in_query(
