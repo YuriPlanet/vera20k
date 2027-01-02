@@ -184,7 +184,7 @@ pub(in crate::sim::vera_commander) fn preparing_first_raid(
 
 // An order spends its credits over many ticks. Credit the paid part up
 // to handoff, then count the vehicle exactly once.
-pub(super) fn paid_toward_guns(
+pub(in crate::sim::vera_commander) fn paid_toward_guns(
     sim: &Simulation,
     owner: InternedId,
     gun: InternedId,

@@ -387,10 +387,21 @@ pub(crate) fn choose(
     // The normal miner quota runs before the commander's shortlist.
     // Do not interrupt a funded first wave for an extra miner. A running
     // order and the first two income vehicles always keep their turn.
-    let finishing_raid = || {
-        if kind != UnitChoiceKind::Unit || house.tracking().resource_gatherers() < 2
+    let finishing_raid = |miner| {
+        if kind != UnitChoiceKind::Unit
             || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|brain| brain.next_gen)
-        {return false;}
+        { return false; }
+        // Match harvester_choice. RA2 counts the selected miner type on
+        // the map, even if the rules have no ResourceGatherer flag.
+        let tracking = house.tracking();
+        let workers = if rules.ra2() {
+            rules.type_array_at(ObjectCategory::Vehicle, miner)
+                .and_then(|ty| interner.get(&ty.id))
+                .map_or(0, |id| tracking.active_count(EntityCategory::Unit, id))
+        } else {
+            tracking.resource_gatherers()
+        };
+        if workers < 2 { return false; }
         let Some(c) = house.vera_commander() else { return false; };
         let Some(p) = c.army.warp_plan.filter(|p| p.eta > 0 && p.net > 0) else { return false; };
         let plan = c.plan();
@@ -415,7 +426,7 @@ pub(crate) fn choose(
         })
         .filter(|&index| {
             !commander
-                || (!finishing_raid() && !smart_macro_defers_harvester(
+                || (!finishing_raid(index) && !smart_macro_defers_harvester(
                     entities, interner, production, &*houses, rules, owner, index,
                 ))
         }) {

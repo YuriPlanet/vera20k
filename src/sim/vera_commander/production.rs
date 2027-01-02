@@ -1114,10 +1114,12 @@ pub(crate) fn plan_with_roster(
     let reinforcement = |id| if Some(id) == wanted { 8 } else { 0 };
     let spare = money.saturating_sub(situation.building_reserve);
     let funded = || {
-        let price = |id| sim.interner().object_type(id, rules)
-            .map(|ty| cost_of(sim.interner(), sim.houses(), owner, ty, rules).max(1));
-        let Some(gun) = warp.striker.and_then(price) else { return false };
-        spare >= gun.saturating_mul(9usize.saturating_sub(guns) as i32)
+        let Some(id) = warp.striker else { return false };
+        let Some(ty) = sim.interner().object_type(id, rules) else { return false };
+        let price = sim.cost_of(owner, ty, rules).max(1);
+        let paid = super::army::superweapons::strike::paid_toward_guns(
+            sim, owner, id, price, |uid| view.unit(uid).is_some_and(|u| local(&u)));
+        i64::from(spare) + i64::from(paid) >= i64::from(price) * 9usize.saturating_sub(guns) as i64
     };
     let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle && wanted.is_some()
         && !situation.income_inactive && !situation.wants_mcv && !situation.save_for_mcv
