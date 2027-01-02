@@ -147,7 +147,9 @@ palette at that index, so the draw moves it to the frame's real palette row
 (theater colours by difference, house colour by brightness along the house
 ramp). On 2x frames the outline is derived from the 1x silhouette; on 4x frames
 the picture keeps its own alpha coverage and assigns house indices cleanly
-along team-coloured areas without leaking emissive indices. Where house colour meets another, each texel takes the side its
+along team-coloured areas without leaking emissive indices. Near those areas a
+4x texel redder than every other 1x pixel within two loses the excess: it is
+the picture's own red bleeding over the border. Where house colour meets another, each texel takes the side its
 picture shows. The frame draws 1x until then, and from that page afterwards.
 Once the pages are full, frames that nothing has drawn for ten seconds give
 up their room (`render::hd_shelves`) and are read again when they are drawn
