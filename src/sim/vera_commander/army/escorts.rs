@@ -403,7 +403,12 @@ pub(super) fn screen(
     orders: &mut Orders<'_>,
     fleet: &[&Own],
 ) {
-    for &ship in fleet {
+    // Escaping ships are deliberately absent from the free fleet on
+    // later turns. They still need protection until they clear the guns.
+    let withdrawing = view.army().filter(|ship| ship.kind == Kind::Naval
+        && strikes::evading(state, ship, view.frame)
+        && !fleet.iter().any(|u| u.id == ship.id)).collect::<Vec<_>>();
+    for ship in fleet.iter().copied().chain(withdrawing) {
         let Some(hull) = profiles.get(ship.type_id) else {
             continue;
         };
@@ -427,7 +432,7 @@ pub(super) fn screen(
             })
             .min_by_key(|e| (!pursuing(e), distance_sq(ship.cell, e.cell), e.id));
         let urgent = threat.is_some_and(pursuing);
-        if !urgent && strikes::evading(state, ship, view.frame) {
+        if threat.is_none() && strikes::evading(state, ship, view.frame) {
             continue;
         }
         let goal = threat
@@ -558,4 +563,22 @@ fn only_a_close_escort_stays_while_the_wing_reloads() {
         assert_eq!(orders.held(mate), held, "{stage:?} {x}");
         assert!(orders.groups().is_empty());
     }
+    // The next turn filters a retreating launcher out of the free fleet.
+    // Its escort must still respond to the close surface threat.
+    let enemy = sim.spawn_object("DEST", "Russians", 48, 40, 0, r).unwrap();
+    launcher.mission = Some(MissionType::Move);
+    let mut v = huts_view(330, vec![launcher.clone(), escort.clone()], vec![]);
+    v.seen.push(Seen {
+        id: enemy, owner: sim.interner().get("Russians").unwrap(),
+        type_id: escort.type_id, kind: Kind::Naval, cell: (48, 40),
+        hp: 600, cargo: vec![], on_bridge: false, invulnerable: false,
+    });
+    let mut state = ArmyState::default();
+    let mut prior = Orders::new(v.owner, 300, 300);
+    strikes::break_away(&mut prior, &mut state, &launcher, (32, 40));
+    assert!(strikes::evading(&state, &launcher, v.frame));
+    let mut orders = Orders::new(v.owner, 330, 330);
+    screen(&sim, r, &v, &profiles, &mut state, &mut orders, &[&escort]);
+    assert!(orders.held(mate));
+    assert!(strikes::evading(&state, &launcher, v.frame));
 }
