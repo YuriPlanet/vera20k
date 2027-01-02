@@ -1069,6 +1069,7 @@ pub(crate) fn plan_with_roster(
     // A home patrol or a spy car cannot screen a distant battery.
     // Limit requests to the number of actual groups and count orders in flight.
     let mut short_cover = [false; 2];
+    let mut ground_screens = 0;
     if tuning.next_gen && tuning.multi_tactics && !tuning.turtle && situation.land_reach
         && !situation.income_inactive && !situation.incoming_siege && !situation.wants_mcv
         && !situation.save_for_mcv && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
@@ -1094,6 +1095,7 @@ pub(crate) fn plan_with_roster(
                 }
                 let queued = super::supply::pending(sim, view)
                     .filter(|&id| profiles.get(id).is_some_and(eligible)).count();
+                if !flying { ground_screens = total + queued; }
                 // A funded army can also keep a small strike flight. A
                 // guarded column does not consume the independent raid budget.
                 let wing = if flying && armor >= 5 && (open_sky || build_wing)
@@ -1248,7 +1250,7 @@ pub(crate) fn plan_with_roster(
             if short_cover[0] && ground_guard.is_none() && kind == UnitChoiceKind::Unit
                 && super::army::escorts::mobile_cover(profile, false)
                 && situation.repair_carrier != Some(type_id) && situation.raid_carrier != Some(type_id)
-                && (carriers < 3 || carriers * 4 < armor || needs_cover)
+                && (ground_screens < 2 || carriers * 4 < armor || needs_cover)
                 && can_build_obj(object) && money.saturating_sub(situation.building_reserve)
                     >= 1500i32.saturating_add(cost_of(sim.interner(), sim.houses(), owner, object, rules))
             {
