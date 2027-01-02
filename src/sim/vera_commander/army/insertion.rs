@@ -583,7 +583,9 @@ fn drive_loss(grid: &Dangers, fire: &[i64], p: &Profiles, way: &route::Way,
             for &index in &way.passes {
                 let i = usize::from(index);
                 let threat = &grid.threats[i];
-                if distance_sq(threat.cell, at) <= threat.range(p).clamp(1, 512).pow(2) {
+                // A past defeat should steer the route, but is not another
+                // gun firing alongside the defenders we can see today.
+                if !threat.repulse && distance_sq(threat.cell, at) <= threat.range(p).clamp(1, 512).pow(2) {
                     damage = damage.saturating_add(fire[i].max(0).saturating_mul(pace));
                 }
             }
@@ -1243,8 +1245,9 @@ pub(super) fn manage_raids(
                     prize(sim, rules, p, e)
                 }
         });
-        let pace = sim.entities().get(r.passenger)
-            .and_then(|w| p.get(w.type_ref())).map_or(0, |w| w.speed);
+        let pace = rider.map(|w| w.type_id)
+            .or_else(|| sim.entities().get(r.passenger).map(|w| w.type_ref()))
+            .and_then(|id| p.get(id)).map_or(0, |w| w.speed);
         let dash = |from, door| dash_except(sim, v, p, from,
             target.map_or(door, |e| entrance(p, e, from)), None, pace);
         let on_foot = |e: &Seen, at| {
@@ -1269,7 +1272,7 @@ pub(super) fn manage_raids(
             approach(sim.zone_grid(), v, p, u, e, air)
         });
         let mut cover = None;
-        let site = landing.filter(|&at| {
+        let mut site = landing.filter(|&at| {
             let Some(e) = target else { return false };
             if !r.spy || air { return on_foot(e, at); }
             if p.get(u.type_id).is_some_and(|hull| control_risk(v, p, hull, at, at)) {
@@ -1280,6 +1283,25 @@ pub(super) fn manage_raids(
             cover.is_some()
         });
         if !aboard {
+            // A safe exit alone does not justify boarding. Use the same
+            // route and unload budget as the loaded driver. Do this before
+            // committing either unit, without cancelling a live Enter.
+            if r.spy && !air && !r.boarded && cover.is_none()
+                && rider.is_some_and(|w| w.mission != Some(MissionType::Enter))
+                && let Some(grid) = dangers
+                && let Some(hull) = p.get(u.type_id)
+            {
+                let doors = site.into_iter().chain(alternatives.iter().copied().skip(1));
+                let fire = raid_fire(sim.entities(), sim.interner(), rules, grid, v, p, hull);
+                if drive_to_door(sim, rules, v, p, grid, &fire, u, hull, doors).is_none() {
+                    let Some((other, exit, _)) = alternate_drop(
+                        sim, rules, v, p, grid, u, r.target, pace, &exits,
+                    ) else { continue };
+                    r.target = other;
+                    site = Some(exit);
+                    exits.insert(other, exit);
+                }
+            }
             // A controller may have moved into the pickup lane since dispatch.
             if r.spy && !air && let Some(w) = rider
                 && p.get(u.type_id).is_some_and(|h| control_risk(v, p, h, u.cell, w.cell))
@@ -1661,6 +1683,34 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     let mut agent_unit = own(6, "AGENT", Kind::Other);
     agent_unit.disguised_as_enemy = true;
     v.own.push(agent_unit);
+    // An open door does not help if the driver cannot reach it alive.
+    // Retry the same pickup after the covering fire is gone.
+    let mut ground = huts_view(v.frame, vec![v.own[2].clone(), v.own[5].clone()], vec![]);
+    ground.owner = v.owner;
+    ground.map_size = v.map_size;
+    ground.enemies = v.enemies.clone();
+    ground.own[0].hp = 100;
+    ground.seen.push(v.seen[0].clone());
+    ground.seen.push(Seen {
+        id: 80,
+        type_id: sim.interner().get("GUARD").unwrap(),
+        kind: Kind::Vehicle,
+        cell: (39, 29),
+        ..v.seen[0].clone()
+    });
+    let mut booking = ArmyState::default();
+    booking.spy_goals.insert(6, 60);
+    for (frame, expect) in [(3000, false), (3600, false), (3630, true)] {
+        if expect { ground.seen.truncate(1); }
+        ground.frame = frame;
+        let grid = Dangers::new(&ground, &Memory::default(), &p, &[]);
+        let mut ride = Orders::new(v.owner, 2, frame);
+        manage_raids(&sim, &rules, &ground, &p, Some(&grid), &mut booking, &mut ride,
+            &[&ground.own[0]], &tuning, true);
+        assert_eq!(booking.insertions.len(), usize::from(expect), "frame {frame}");
+        assert_eq!(ride.held(3), expect);
+        assert_eq!(ride.held(6), expect);
+    }
     let mut covert = ArmyState::default();
     covert.spy_goals.insert(6, 60);
     let mut flight = Orders::new(v.owner, 2, v.frame);
