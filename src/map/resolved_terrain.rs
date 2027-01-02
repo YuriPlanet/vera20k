@@ -1928,11 +1928,31 @@ impl ResolvedTerrainGrid {
     /// Give a world rebuilt on the same map the cells of the recorded one.
     /// False when they are another map's.
     pub fn resume_replay_cells(&mut self, saved: &ReplayCells) -> bool {
+        self.resume_replay_cells_with_blocks(saved, |_, _| {})
+    }
+
+    /// Report retained water obstacles to the replay path grid. A removed
+    /// overlay can leave its last zone projection until the next cell update.
+    /// On water, RecalcZoneType selects WATER before checking wheel speed,
+    /// so IMPASSABLE here unambiguously came from an overlay.
+    pub fn resume_replay_cells_with_blocks(
+        &mut self,
+        saved: &ReplayCells,
+        mut block: impl FnMut(u16, u16),
+    ) -> bool {
         if self.cells.len() != saved.cells.len() {
             return false;
         }
         for (cell, saved) in self.cells.iter_mut().zip(&saved.cells) {
             saved.apply(cell);
+            if cell.land_type == LandType::Water.as_index()
+                && cell.zone_type == zone_class::IMPASSABLE
+                && !cell.overlay_blocks
+            {
+                cell.overlay_zone_type = Some(zone_class::IMPASSABLE);
+                cell.overlay_blocks = true;
+                block(cell.rx, cell.ry);
+            }
         }
         self.cells.refresh_hot();
         self.zone_types_cleared_by_user_load = saved.zone_types_cleared_by_user_load;
