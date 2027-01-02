@@ -313,7 +313,7 @@ pub(crate) fn show_promote_anim(
         0x600,
         Some(owner),
         Some(id),
-        None,
+        Some(id),
     );
 }
 

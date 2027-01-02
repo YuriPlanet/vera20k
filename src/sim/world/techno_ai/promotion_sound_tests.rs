@@ -198,6 +198,14 @@ fn promote_animation_plays_on_rank_crossing_with_type_and_global_lists() {
     sim.object_ai_stage(Some(&rules));
     assert_eq!(spawned_for(&sim, global), ["GV"]);
     assert_eq!(spawned_for(&sim, typed), ["TV"]);
+    for id in [global, typed] {
+        assert!(
+            sim.anims()
+                .filter(|(_, anim)| anim.owner_entity() == Some(id))
+                .all(|(_, anim)| anim.invoker() == Some(id)),
+            "SetInvoker(pThis, pThis->Owner) makes the promoted object the anim invoker"
+        );
+    }
 
     for id in [global, typed] {
         sim.substrate

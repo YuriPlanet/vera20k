@@ -27,7 +27,8 @@ Promote.EliteAnimation=                 ; ValueableVector<AnimTypeClass*>
 `TechnoExt::ShowPromoteAnim`（`Ext/Techno/Body.Visuals.cpp:842-852`）选择对应
 等级的列表——类型自身列表非空时用它，否则用该等级的 `[AudioVisual]` 列表——
 并在能解析到已声明的动画类型（`[Animations]` 列表）名称的条目中随机播放一个
-`AnimExt::CreateRandomAnim`，以该对象为 owner-object、其所属方为 owner。
+`AnimExt::CreateRandomAnim`，以该对象为 owner-object、其所属方为 owner，
+并以该对象为动画的 invoker（`SetInvoker(pThis, pThis->Owner)`）。
 
 `GetRemainingLevel` 的编码为 `0` 精英、`1` 老兵、`2` 新兵。钩子只判断
 `== Veteran`，所以 `else if` 会在所有其他等级触发**精英**列表，包括降回新兵。

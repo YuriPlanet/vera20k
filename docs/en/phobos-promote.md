@@ -29,7 +29,8 @@ Promote.EliteAnimation=                 ; ValueableVector<AnimTypeClass*>
 tier's list — the type's own list when non-empty, otherwise that tier's
 `[AudioVisual]` list — and plays one `AnimExt::CreateRandomAnim` entry over
 the names that resolve to a declared animation type (`[Animations]` list), with
-the object as owner-object and its house as owner.
+the object as owner-object, its house as owner, and the object as the anim's
+invoker (`SetInvoker(pThis, pThis->Owner)`).
 
 The `GetRemainingLevel` codes are `0` Elite, `1` Veteran, `2` Rookie. The hook
 tests only `== Veteran`; its `else if` therefore fires the **elite** list for

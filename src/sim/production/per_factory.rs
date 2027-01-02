@@ -32,7 +32,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::ProductionState;
 use crate::sim::world::{
     CallFollowUps, FrameEffects, SimSoundEvent, Simulation, cost_of, entity_object_type,
-    owner_is_human,
+    house_is_human_player,
 };
 
 fn is_entity_selling(mission: crate::sim::mission::MissionCom) -> bool {
@@ -935,7 +935,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             }
         }
         if exit == BuildingExit::Placed {
-            if owner_is_human(&sim.session, &sim.houses, owner_id)
+            if house_is_human_player(&sim.session, &sim.houses, owner_id)
                 && let Some((factory_entity, factory_status)) =
                     sim.substrate.entities.get_with_status(delivery_building_id)
             {
@@ -1964,6 +1964,55 @@ mod tests {
                 SimSoundEvent::UnitVoiceRequested { .. } | SimSoundEvent::VocAt { .. }
             )),
             "an unset VoiceCreated adds no voice event"
+        );
+    }
+
+    /// `HouseClass::IsHumanPlayer @ 0x0050B6F0` gates both `EVA_UnitReady`
+    /// (`SimSoundEvent::UnitComplete`) and the Phobos `VoiceCreated` arm.
+    /// In a skirmish only the current player's house qualifies, so another
+    /// human house's per-factory delivery must not emit `UnitComplete`.
+    #[test]
+    fn per_factory_unit_complete_uses_the_current_player_gate() {
+        let deliver = |current_is_owner: bool| {
+            let (mut sim, rules, owner) = setup_with(PER_FACTORY_RULES, true);
+            let other = sim.intern("Russians");
+            sim.houses
+                .register(crate::sim::house_state::HouseState::new(
+                    other, 1, None, true, 50_000, 10,
+                ));
+            // A live base keeps the other human house from being defeated the
+            // moment the skirmish frame updates its house.
+            super::super::tests::spawn_structure(&mut sim, &rules, 3, "Russians", "GACNST", 16, 16);
+            sim.session
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+            sim.session
+                .set_current_house_for_test(Some(if current_is_owner { owner } else { other }));
+            place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
+            place_building(&mut sim, &rules, 2, "GAWEAP", (10, 10));
+            order(&mut sim, &rules, owner, "MTNK", &[]).expect("tank order");
+            sim.sound_events.take_for_test();
+            advance(&mut sim, &rules, 800);
+            sim.sound_events
+                .take_for_test()
+                .into_iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        SimSoundEvent::UnitComplete { owner: event_owner, .. }
+                            if *event_owner == owner
+                    )
+                })
+                .count()
+        };
+        assert_eq!(
+            deliver(false),
+            0,
+            "a human house that is not the current player stays silent in skirmish"
+        );
+        assert_eq!(
+            deliver(true),
+            1,
+            "the current player hears EVA_UnitReady for the delivered tank"
         );
     }
 }

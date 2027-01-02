@@ -14,8 +14,14 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; absent or none disab
 
 ## Behavior
 
-- **Owner transition.** The conversion applies only when the old and new
-  owners differ in human/computer control. Human-to-human and
+- **Outer gate.** The Foot arm first sets its `humanAndComputer` flag only
+  when the old type sets `AutoDeath.Behavior=` (a nullable value), carries an
+  active attached effect whose type has `DiscardOn=OwnerChange`, or either
+  `Convert.HumanToComputer` or `Convert.ComputerToHuman` resolves to a type
+  (an unknown target name is not a resolved pointer). Without any of them,
+  neither the conversion nor the mission fix runs.
+- **Owner transition.** With that gate set, the conversion applies only when
+  the old and new owners differ in human/computer control. Human-to-human and
   computer-to-computer changes keep the type even when the keys are set.
   Human-to-computer reads the old type's `Convert.HumanToComputer`;
   computer-to-human reads the old type's `Convert.ComputerToHuman`.
@@ -24,9 +30,12 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; absent or none disab
   owner, passengers, veterancy and state carry over while the destination
   type's data is installed. A missing or unknown target leaves the type
   unchanged.
-- **Mission fix.** A computer-to-human change is followed by
+- **Mission fix.** A gated computer-to-human change is followed by
   `TechnoExt::ChangeOwnerMissionFix` (`Ext/Techno/Body.Internal.cpp:234-260`),
-  whether or not a valid conversion target was installed. It reads the old
+  whether or not the direction's own valid conversion target was installed
+  (for example when only the opposite `Convert.*` key resolves, or
+  `AutoDeath.Behavior=` / an active `DiscardOn=OwnerChange` effect opened the
+  gate). It reads the old
   type's `ResourceGatherer` and `DefaultToGuardArea` fields and clears the
   `ShouldScanForTarget` byte (`Foot+0x68A`) plus the building-entry seek
   latches `+0x68F`, `+0x690` and `ShouldGarrisonStructure` (`+0x691`), before

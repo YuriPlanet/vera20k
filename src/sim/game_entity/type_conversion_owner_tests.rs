@@ -10,11 +10,23 @@ fn rules() -> RuleSet {
     RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
         "[General]\nPhobos=yes\n\
          [VehicleTypes]\n0=HW\n1=H2C\n2=C2H\n3=MINER\n\
+         4=PLAIN\n5=UNKNOWN\n6=AUTODEATH\n7=OPPOSITE\n8=DISCARD\n\
          [HW]\nStrength=100\nSpeed=4\nConvert.HumanToComputer=H2C\n\
          [H2C]\nStrength=100\nSpeed=4\nConvert.ComputerToHuman=HW\n\
          [C2H]\nStrength=100\nSpeed=4\nConvert.ComputerToHuman=HW\nDefaultToGuardArea=yes\n\
          [MINER]\nStrength=100\nSpeed=4\nResourceGatherer=yes\nDefaultToGuardArea=yes\n\
-         Convert.ComputerToHuman=HW\n",
+         Convert.ComputerToHuman=HW\n\
+         [PLAIN]\nStrength=100\nSpeed=4\nDefaultToGuardArea=yes\n\
+         [UNKNOWN]\nStrength=100\nSpeed=4\nDefaultToGuardArea=yes\n\
+         Convert.ComputerToHuman=NOSUCH\n\
+         [AUTODEATH]\nStrength=100\nSpeed=4\nDefaultToGuardArea=yes\n\
+         AutoDeath.Behavior=kill\n\
+         [OPPOSITE]\nStrength=100\nSpeed=4\nDefaultToGuardArea=yes\n\
+         Convert.HumanToComputer=HW\n\
+         [DISCARD]\nStrength=100\nSpeed=4\nDefaultToGuardArea=yes\n\
+         AttachEffect.AttachTypes=STICKY\n\
+         [AttachEffectTypes]\n0=STICKY\n\
+         [STICKY]\nDuration=100\nDiscardOn=ownerchange\n",
     ))
     .expect("convert owner rules")
 }
@@ -94,6 +106,76 @@ fn a_computer_to_human_change_converts_and_fixes_the_mission() {
         mission.current(),
         mission.queued()
     );
+}
+
+/// `Ext/House/Hooks.cpp:208-215, 280-291`: the owner-change arm is gated by
+/// `AutoDeath.Behavior.isset() || AE.HasOwnerChangeDiscardables ||
+/// Convert_HumanToComputer.Get() || Convert_ComputerToHuman.Get()`. Without
+/// any of them a computer-to-human change neither converts nor runs
+/// `ChangeOwnerMissionFix`; an unknown target name is not a resolved pointer.
+#[test]
+fn a_computer_to_human_change_without_the_outer_gate_keeps_the_mission() {
+    for type_name in ["PLAIN", "UNKNOWN"] {
+        let rules = rules();
+        let mut sim = world(&rules);
+        let unit = sim
+            .spawn_object(type_name, "Russians", 10, 10, 0, &rules)
+            .expect("ungated type spawns");
+        sim.substrate
+            .entities
+            .mission_mut(unit)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+        let human = owner(&sim, "Americans");
+        sim.change_owner_with_rules(unit, human, &rules, None, &mut FrameEffects::empty());
+        let mission = sim.substrate.entities.mission(unit).unwrap();
+        let area_guard = MissionId::from_known(MissionType::AreaGuard);
+        assert!(
+            ![mission.current(), mission.queued()].contains(&area_guard),
+            "{type_name} must not run the mission fix without the gate"
+        );
+        assert_eq!(kind(&sim, unit), type_name);
+    }
+}
+
+/// The outer gate is true when either `Convert.*` key resolves to a type,
+/// `AutoDeath.Behavior=` is set, or an active attached effect carries
+/// `DiscardOn=OwnerChange`; the mission fix then still runs even when the
+/// direction's own target is absent.
+#[test]
+fn the_owner_change_gate_admits_convert_auto_death_and_active_owner_change_effect() {
+    for (type_name, prime_effect) in [("AUTODEATH", false), ("OPPOSITE", false), ("DISCARD", true)]
+    {
+        let rules = rules();
+        let mut sim = world(&rules);
+        let unit = sim
+            .spawn_object(type_name, "Russians", 10, 10, 0, &rules)
+            .expect("gated type spawns");
+        if prime_effect {
+            sim.update_phobos_attach_effects(unit, &rules);
+            let entity = sim.substrate.entities.get(unit).unwrap();
+            assert!(
+                entity
+                    .phobos_attach_effects()
+                    .instances()
+                    .iter()
+                    .any(|instance| { instance.is_active(instance.is_self_owned()) })
+            );
+        }
+        sim.substrate
+            .entities
+            .mission_mut(unit)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+        let human = owner(&sim, "Americans");
+        sim.change_owner_with_rules(unit, human, &rules, None, &mut FrameEffects::empty());
+        let mission = sim.substrate.entities.mission(unit).unwrap();
+        let area_guard = MissionId::from_known(MissionType::AreaGuard);
+        assert!(
+            [mission.current(), mission.queued()].contains(&area_guard),
+            "{type_name} must pass the gate and queue AreaGuard"
+        );
+    }
 }
 
 /// `ChangeOwnerMissionFix` clears `ShouldScanForTarget` and all three

@@ -14,20 +14,29 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; fehlt/none deaktivie
 
 ## Verhalten
 
-- **Besitzerwechsel.** Die Umwandlung greift nur, wenn sich alter und neuer
-  Besitzer in der Menschen-/Computersteuerung unterscheiden. Wechsel von Mensch
-  zu Mensch oder Computer zu Computer behalten den Typ, auch wenn die Schlüssel
-  gesetzt sind. Mensch zu Computer liest `Convert.HumanToComputer` des alten
-  Typs; Computer zu Mensch liest `Convert.ComputerToHuman` des alten Typs.
+- **Äußeres Tor.** Der Foot-Zweig setzt sein `humanAndComputer`-Flag nur, wenn
+  der alte Typ `AutoDeath.Behavior=` setzt (ein nullbarer Wert), einen aktiven
+  angehängten Effekt trägt, dessen Typ `DiscardOn=OwnerChange` hat, oder einer
+  der Schlüssel `Convert.HumanToComputer` / `Convert.ComputerToHuman` zu einem
+  Typ aufgelöst wird (ein unbekannter Zielname ist kein aufgelöster Zeiger).
+  Fehlt alles davon, laufen weder Umwandlung noch Missionskorrektur.
+- **Besitzerwechsel.** Bei gesetztem Tor greift die Umwandlung nur, wenn sich
+  alter und neuer Besitzer in der Menschen-/Computersteuerung unterscheiden.
+  Wechsel von Mensch zu Mensch oder Computer zu Computer behalten den Typ, auch
+  wenn die Schlüssel gesetzt sind. Mensch zu Computer liest
+  `Convert.HumanToComputer` des alten Typs; Computer zu Mensch liest
+  `Convert.ComputerToHuman` des alten Typs.
 - **Umwandlung.** Ein konfiguriertes Ziel, das zu einem kompatiblen Typ
   aufgelöst wird, wird über den gemeinsamen In-Place-Typumwandlungsbesitzer
   installiert: Identität, Besitzer, Passagiere, Veteranenrang und Zustand
   bleiben erhalten, während die Daten des Zieltyps installiert werden. Ein
   fehlendes oder unbekanntes Ziel lässt den Typ unverändert.
-- **Missionskorrektur.** Auf einen Wechsel von Computer zu Mensch folgt
-  `TechnoExt::ChangeOwnerMissionFix` (`Ext/Techno/Body.Internal.cpp:234-260`),
-  unabhängig davon, ob ein gültiges Umwandlungsziel installiert wurde. Sie
-  liest `ResourceGatherer` und `DefaultToGuardArea` des alten Typs und löscht
+- **Missionskorrektur.** Auf einen torpassierten Wechsel von Computer zu Mensch
+  folgt `TechnoExt::ChangeOwnerMissionFix` (`Ext/Techno/Body.Internal.cpp:234-260`),
+  unabhängig davon, ob das eigene gültige Umwandlungsziel dieser Richtung
+  installiert wurde (etwa wenn nur der entgegengesetzte `Convert.*`-Schlüssel
+  auflöst oder `AutoDeath.Behavior=` / ein aktiver `DiscardOn=OwnerChange`-Effekt
+  das Tor öffnet). Sie liest `ResourceGatherer` und `DefaultToGuardArea` des alten Typs und löscht
   das `ShouldScanForTarget`-Byte (`Foot+0x68A`) sowie die
   Gebäudezugang-Suchlatchs `+0x68F`, `+0x690` und `ShouldGarrisonStructure`
   (`+0x691`), vor jedem frühen Rücksprung. Danach überspringt sie die Überschreibung, wenn der Foot noch eine

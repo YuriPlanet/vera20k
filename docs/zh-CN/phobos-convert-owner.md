@@ -12,15 +12,23 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>，缺省或 none 关�
 
 ## 行为
 
-- **所属方变化。** 只有新旧所属方的人类/电脑控制属性不同才触发转换；即使配置了
-  键，人类到人类、电脑到电脑的变更仍保持原类型。人类到电脑读取旧类型的
-  `Convert.HumanToComputer`；电脑到人类读取旧类型的 `Convert.ComputerToHuman`。
+- **外层门控。** Foot 分支先计算 `humanAndComputer`：仅当旧类型设置了
+  `AutoDeath.Behavior=`（可空值）、带有类型设置了 `DiscardOn=OwnerChange` 的
+  活动 AttachEffect，或任一 `Convert.HumanToComputer` /
+  `Convert.ComputerToHuman` 解析到实际类型（未知目标名不算已解析指针）时才为真。
+  三项都不满足时，转换与任务修正都不会运行。
+- **所属方变化。** 在门控为真的前提下，只有新旧所属方的人类/电脑控制属性不同
+  才触发转换；即使配置了键，人类到人类、电脑到电脑的变更仍保持原类型。人类到
+  电脑读取旧类型的 `Convert.HumanToComputer`；电脑到人类读取旧类型的
+  `Convert.ComputerToHuman`。
 - **转换。** 目标已配置且可解析到兼容类型时，通过共用的原地类型转换所有者
   装入目标类型：身份、所属方、乘客、老兵等级和状态保留，同时装载目标类型
   数据。目标缺失或未知时类型保持不变。
-- **任务修正。** 电脑到人类的变更随后运行
+- **任务修正。** 通过门控的电脑到人类变更随后运行
   `TechnoExt::ChangeOwnerMissionFix`（`Ext/Techno/Body.Internal.cpp:234-260`），
-  无论是否成功装入转换目标。它读取旧类型的 `ResourceGatherer` 与
+  无论该方向自己的有效转换目标是否装入（例如只有相反的 `Convert.*` 键解析成功，
+  或门控由 `AutoDeath.Behavior=` / 活动的 `DiscardOn=OwnerChange` 效果打开）。
+  它读取旧类型的 `ResourceGatherer` 与
   `DefaultToGuardArea`，并在任何提前返回之前清除 `ShouldScanForTarget` 字节
   （`Foot+0x68A`）以及建筑进入寻找锁存 `+0x68F`、`+0x690` 与
   `ShouldGarrisonStructure`（`+0x691`）。当该 Foot 仍有活动无线电连接、旧类型设置了 `ResourceGatherer=yes`，

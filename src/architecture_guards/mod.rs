@@ -897,7 +897,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/passenger.rs", 2),
                 ("sim/production/can_build.rs", 2),
                 // Phobos VoiceCreated and the EVA_UnitReady gate on a completed
-                // factory object: local sound/EVA feedback only.
+                // factory object: local sound/EVA feedback only. The per-factory
+                // delivery uses the same gate for both notices.
+                ("sim/production/per_factory.rs", 2),
                 ("sim/production/production_placement.rs", 3),
                 ("sim/production/production_repair.rs", 2),
                 ("sim/production/production_sell.rs", 2),

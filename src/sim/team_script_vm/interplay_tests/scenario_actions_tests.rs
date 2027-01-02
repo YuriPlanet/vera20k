@@ -2315,6 +2315,82 @@ fn phobos_move_tuners_store_cells_and_restore_the_rule_distance() {
     );
 }
 #[test]
+fn phobos_move_aircraft_without_ammo_requires_alive_not_sinking_aircraft() {
+    const MOVE_RULES: &str = "\
+        [General]\nPhobos=yes\nFlightLevel=1500\n\
+        [VehicleTypes]\n0=TANK\n[AircraftTypes]\n0=ORCA\n\
+        [TANK]\nStrength=1000\nSpeed=6\nPrimary=Gun\n\
+        Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+        [ORCA]\nStrength=150\nSpeed=14\nAmmo=1\nAirportBound=yes\nFighter=yes\n\
+        Primary=Gun\nLocomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
+        [Gun]\nDamage=10\nRange=5\nROF=60\nProjectile=Shot\nWarhead=WH\n\
+        [Shot]\nROT=1\n[WH]\nVerses=100%\n";
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(MOVE_RULES),
+        &IniFile::from_str("[Clear]\nBuildable=yes\n"),
+    )
+    .expect("move rules");
+    for (case, expect_advance) in [("live", true), ("dead", false), ("sinking", false)] {
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10051, 32);
+        crate::sim::team_script_vm::attach(&mut sim);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+        sim.resolve_type_handles(&rules);
+        let tank = sim
+            .spawn_object("TANK", "Russians", 8, 12, 0, &rules)
+            .expect("leader tank");
+        let plane = sim
+            .spawn_object_at_height("ORCA", "Russians", 8, 10, 0, 0, &rules)
+            .expect("landed aircraft");
+        let target = sim
+            .spawn_object("TANK", "Americans", 16, 12, 0, &rules)
+            .expect("enemy target");
+        sim.entities_mut_for_test()
+            .get_mut(plane)
+            .unwrap()
+            .ammo_mut()
+            .unwrap()
+            .set_current_for_test(0);
+        match case {
+            "dead" => {
+                sim.entities_mut_for_test()
+                    .status_mut_for_test(plane)
+                    .unwrap()
+                    .lifecycle_mut_for_test()
+                    .set_object_alive_for_test(false);
+            }
+            "sinking" => {
+                sim.entities_mut_for_test()
+                    .get_mut(plane)
+                    .unwrap()
+                    .sinking_mut()
+                    .set_active_for_test(true);
+            }
+            _ => {}
+        }
+        let owner = sim.entities().get(tank).unwrap().owner();
+        let hoisted = sim.interner_mut_for_test().intern("PHOBOS-MOVE-AMMO");
+        let team =
+            sim.team_script_vm_mut()
+                .vm_mut()
+                .create_team(owner, hoisted, vec![tank, plane], 0);
+        sim.team_action_phobos_move(team, 10050, 1, &rules, None, &mut FrameEffects::default());
+        let state = sim.team_script_vm().vm().team(team).unwrap();
+        assert_eq!(
+            state.advance_pending(),
+            expect_advance,
+            "{case}: Mission_Move's aircraft-without-ammo test requires IsAlive and !IsSinking"
+        );
+        if !expect_advance {
+            assert_eq!(
+                state.focus_for_test(),
+                Some(TeamTarget::Object(target)),
+                "{case}: the team goes on to acquire its target"
+            );
+        }
+    }
+}
+
+#[test]
 fn phobos_move_end_status_reads_all_three_arrival_modes() {
     use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
     use crate::util::native_x87::NativeF64Bits;

@@ -31,7 +31,8 @@ Liste der Stufe — die eigene Typenliste, wenn sie nicht leer ist, sonst die
 `[AudioVisual]`-Liste dieser Stufe — und spielt einen
 `AnimExt::CreateRandomAnim`-Eintrag aus den Namen, die auf einen deklarierten
 Animationstyp (die `[Animations]`-Liste) auflösen, mit dem Objekt als
-Owner-Object und dessen Haus als Owner.
+Owner-Object und dessen Haus als Owner, wobei das Objekt zugleich als
+Invoker des Anims gesetzt wird (`SetInvoker(pThis, pThis->Owner)`).
 
 Die `GetRemainingLevel`-Codes sind `0` Elite, `1` Veteran, `2` Rookie. Der Hook
 prüft nur `== Veteran`; sein `else if` löst daher die **Elite**-Liste für jede

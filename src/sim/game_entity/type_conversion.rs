@@ -4,6 +4,7 @@
 
 use super::GameEntity;
 use crate::map::entities::EntityCategory;
+use crate::rules::attach_effect::DiscardOn;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
@@ -588,10 +589,12 @@ impl Simulation {
 
     /// Phobos `TechnoClass_Captured_UpdateTracking @ 0x7015C9`'s Foot arm
     /// (`Ext/House/Hooks.cpp:203-300`): on a human<->computer owner change,
-    /// convert through the old type's `Convert.HumanToComputer` /
-    /// `Convert.ComputerToHuman`, then run the mission fix when the old
-    /// owner was computer-controlled. The caller invokes this before the
-    /// house swap, with the old owner still installed.
+    /// when the old type sets `AutoDeath.Behavior=`, carries an active
+    /// attached effect with `DiscardOn=OwnerChange`, or resolves either
+    /// `Convert.*` target, convert through the old type's
+    /// `Convert.HumanToComputer` / `Convert.ComputerToHuman`, then run the
+    /// mission fix when the old owner was computer-controlled. The caller
+    /// invokes this before the house swap, with the old owner still installed.
     pub(crate) fn phobos_convert_on_owner_change(
         &mut self,
         id: u64,
@@ -621,6 +624,36 @@ impl Simulation {
         let Some(object) = entity_object_type(&self.interner, entity, rules) else {
             return;
         };
+        // `Ext/House/Hooks.cpp:208-215`: `humanAndComputer` starts false and
+        // only becomes true when `AutoDeath.Behavior` is set, an active
+        // attached effect has `DiscardOn=OwnerChange`, or either `Convert.*`
+        // key resolves to a type. Without that outer gate neither the
+        // conversion nor `ChangeOwnerMissionFix` runs.
+        let convert_resolves = |name: &Option<String>| {
+            name.as_deref()
+                .is_some_and(|name| rules.object(name).is_some())
+        };
+        let has_convert = convert_resolves(&object.phobos_convert.human_to_computer)
+            || convert_resolves(&object.phobos_convert.computer_to_human);
+        let has_auto_death = object.phobos_auto_death().behavior.is_some();
+        let has_owner_change_discardables =
+            entity
+                .phobos_attach_effects()
+                .instances()
+                .iter()
+                .any(|instance| {
+                    instance.is_active(instance.is_self_owned())
+                        && rules
+                            .attach_effect_types()
+                            .types()
+                            .get(instance.type_index())
+                            .is_some_and(|effect| {
+                                effect.discard_on.contains(DiscardOn::OWNER_CHANGE)
+                            })
+                });
+        if !(has_convert || has_auto_death || has_owner_change_discardables) {
+            return;
+        }
         let target_name = if old_human {
             object.phobos_convert.human_to_computer.clone()
         } else {

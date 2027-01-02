@@ -238,7 +238,9 @@ impl SimTeamPhobosMove for Simulation {
                 .is_some_and(|(entity, core)| {
                     let status = core.status();
                     core.is_alive()
+                        && status.is_object_alive()
                         && !status.in_limbo()
+                        && !entity.sinking().is_active()
                         && entity.category().is_aircraft()
                         && !in_air(entity, status.on_bridge(), self.resolved_terrain())
                         && self

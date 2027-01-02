@@ -116,10 +116,11 @@ Ringlauf:
   Ankunftsradius und wird nach einer abgeschlossenen Prüfung zurückgesetzt.
   `12002` (`SetMoveMissionEndMode`) akzeptiert nur `0..=2`; andere Argumente
   behalten den alten Modus.
-- Kein Anführer, ein gelandetes flughafengebundenes Flugzeug unter seinem
-  `Ammo=` oder ein Team ohne bewaffnete lebende Mitglieder und ohne Agenten-
-  bzw. Engineer-Modus löscht Wiederholungszahl und Zufallswahl und endet ohne
-  Angriffskoordination.
+- Kein Anführer, ein lebendes (`IsAlive`, Gesundheit > 0), auf der Karte
+  befindliches, nicht sinkendes gelandetes flughafengebundenes Flugzeug unter
+  seinem `Ammo=` oder ein Team ohne bewaffnete lebende Mitglieder und ohne
+  Agenten- bzw. Engineer-Modus löscht Wiederholungszahl und Zufallswahl und
+  endet ohne Angriffskoordination.
 - Ein gehaltenes Fokusziel wird bei jedem Besuch geprüft: lebend, mit der
   aktuellen Waffe wählbar, nicht freundlich (außer gedankenkontrolliert),
   nicht immun und nicht illegal. Sonst wird es gelöscht und neu gewählt.
