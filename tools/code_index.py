@@ -27,11 +27,13 @@ from __future__ import annotations
 import argparse
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
 import re
 import sqlite3
+import struct
 import subprocess
 import sys
 import tomllib
@@ -42,6 +44,19 @@ from tools import group_tests
 from tools import pr_fast_plan
 
 SCHEMA_VERSION = 2
+
+EVA_EXPORT_MAGIC = b"EVACOD01"
+EVA_EXPORT_SCHEMA_VERSION = 1
+_EVA_SYM_KIND_ID: dict[str, int] = {
+    "fn": 0,
+    "struct": 1,
+    "enum": 2,
+    "trait": 3,
+    "type": 4,
+    "const": 5,
+    "static": 6,
+    "mod": 7,
+}
 
 # Workspace directories containing production/test Rust source files.
 SOURCE_ROOTS = ("src", "crates", "services", "android")
@@ -1980,6 +1995,349 @@ def _cmd_pr_assess(args: argparse.Namespace, *, force_packet: bool = False) -> i
     return 0
 
 
+def _git_head_sha(root: Path) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0:
+        sha = proc.stdout.strip()
+        if len(sha) == 40:
+            return sha
+    return "unknown"
+
+
+def _pad4(buf: bytearray) -> None:
+    rem = len(buf) & 3
+    if rem:
+        buf.extend(b"\x00" * (4 - rem))
+
+
+def _pack_string_postings_section(
+    items: list[tuple[str, list[int]]],
+) -> tuple[bytearray, int, int]:
+    """Pack a sorted (key, sorted_file_ids) section into 4-byte-aligned bytes.
+
+    Returns ``(section_bytes, entry_count, payload_rel_offset)``.
+    """
+    entries = bytearray()
+    string_pool = bytearray()
+    postings = bytearray()
+    post_idx = 0
+    for key, file_ids in items:
+        key_bytes = key.encode("utf-8")
+        str_off = len(string_pool)
+        string_pool.extend(key_bytes)
+        entries.extend(struct.pack("<IHHI", str_off, len(key_bytes), len(file_ids), post_idx))
+        for fid in file_ids:
+            postings.extend(struct.pack("<H", fid))
+        post_idx += len(file_ids)
+
+    buf = bytearray()
+    buf.extend(entries)
+    buf.extend(string_pool)
+    _pad4(buf)
+    payload_rel_offset = len(buf)
+    buf.extend(postings)
+    _pad4(buf)
+    return buf, len(items), payload_rel_offset
+
+
+def _pack_evacod01(
+    prod_file_count: int,
+    fts_items: list[tuple[str, list[int]]],
+    sym_items: list[tuple[str, list[tuple[int, int, int]]]],
+    va_items: list[tuple[int, list[tuple[int, int]]]],
+    rev_items: list[tuple[str, list[int]]],
+) -> bytes:
+    """Pack sorted production code-index tables into the EVACOD01 binary format."""
+    fts_buf, fts_cnt, fts_pay_rel = _pack_string_postings_section(fts_items)
+    rev_buf, rev_cnt, rev_pay_rel = _pack_string_postings_section(rev_items)
+
+    # sym section: 12B entries + string_pool (padded) + 8B <HBBI records
+    sym_entries = bytearray()
+    sym_strings = bytearray()
+    sym_records = bytearray()
+    def_idx = 0
+    for name, defs in sym_items:
+        name_bytes = name.encode("utf-8")
+        sym_entries.extend(struct.pack("<IHHI", len(sym_strings), len(name_bytes), len(defs), def_idx))
+        sym_strings.extend(name_bytes)
+        for fid, kind_id, line in defs:
+            sym_records.extend(struct.pack("<HBBI", fid, kind_id, 0, line))
+        def_idx += len(defs)
+    sym_buf = bytearray()
+    sym_buf.extend(sym_entries)
+    sym_buf.extend(sym_strings)
+    _pad4(sym_buf)
+    sym_pay_rel = len(sym_buf)
+    sym_buf.extend(sym_records)
+    _pad4(sym_buf)
+
+    # va section: 12B <IHHI entries + 8B <HHI records
+    va_entries = bytearray()
+    va_records = bytearray()
+    ref_idx = 0
+    for va_u32, refs in va_items:
+        va_entries.extend(struct.pack("<IHHI", va_u32, len(refs), 0, ref_idx))
+        for fid, line in refs:
+            va_records.extend(struct.pack("<HHI", fid, 0, line))
+        ref_idx += len(refs)
+    va_buf = bytearray()
+    va_buf.extend(va_entries)
+    _pad4(va_buf)
+    va_pay_rel = len(va_buf)
+    va_buf.extend(va_records)
+    _pad4(va_buf)
+
+    header_size = 64
+    fts_off = header_size
+    sym_off = fts_off + len(fts_buf)
+    va_off = sym_off + len(sym_buf)
+    rev_off = va_off + len(va_buf)
+
+    header = struct.pack(
+        "<8sHHI" + "III" * 4,
+        EVA_EXPORT_MAGIC,
+        EVA_EXPORT_SCHEMA_VERSION,
+        0,
+        prod_file_count,
+        fts_off, fts_cnt, fts_off + fts_pay_rel,
+        sym_off, len(sym_items), sym_off + sym_pay_rel,
+        va_off, len(va_items), va_off + va_pay_rel,
+        rev_off, rev_cnt, rev_off + rev_pay_rel,
+    )
+    assert len(header) == header_size
+    return bytes(header + fts_buf + sym_buf + va_buf + rev_buf)
+
+
+def export_eva_bundle(
+    root: Path,
+    out_dir: Path,
+    *,
+    use_cache: bool = False,
+    generated_utc: str | None = None,
+) -> dict[str, Any]:
+    """Export compact topology.json + EVACOD01 code-index.bin for EVA."""
+    graph = load_workspace_graph(root)
+    con, _ = open_and_sync_index(root, graph, use_cache=use_cache, build_fts=True)
+    try:
+        prod_rows = list(con.execute(
+            "SELECT rel_path, crate_pkg, subsystem, prod_sloc, unsafe_blocks, sim_scale_json, uses_json "
+            "FROM files WHERE is_test = 0 ORDER BY rel_path"
+        ))
+        test_file_count = con.execute("SELECT count(*) FROM files WHERE is_test = 1").fetchone()[0]
+
+        crate_stats: dict[str, dict[str, int]] = {}
+        sub_stats: dict[str, dict[str, int]] = {}
+        for row in con.execute(
+            "SELECT crate_pkg, subsystem, is_test, prod_sloc, test_sloc, unsafe_blocks, prod_unwraps FROM files"
+        ):
+            cs = crate_stats.setdefault(
+                row["crate_pkg"],
+                {"files": 0, "prod_sloc": 0, "test_sloc": 0, "unsafe": 0, "unwraps": 0},
+            )
+            cs["files"] += 1
+            cs["prod_sloc"] += row["prod_sloc"]
+            cs["test_sloc"] += row["test_sloc"]
+            cs["unsafe"] += row["unsafe_blocks"]
+            cs["unwraps"] += row["prod_unwraps"]
+
+            ss = sub_stats.setdefault(
+                row["subsystem"],
+                {"files": 0, "prod_sloc": 0, "test_sloc": 0},
+            )
+            ss["files"] += 1
+            ss["prod_sloc"] += row["prod_sloc"]
+            ss["test_sloc"] += row["test_sloc"]
+
+        crates_payload = []
+        for pkg, info in graph.crates.items():
+            trans = graph.transitive_downstream({pkg})
+            rdeps = list(graph.reverse_deps.get(pkg, ()))
+            cs = crate_stats.get(pkg, {"files": 0, "prod_sloc": 0, "test_sloc": 0, "unsafe": 0, "unwraps": 0})
+            crates_payload.append({
+                "package": pkg,
+                "dir": info.manifest_dir,
+                "is_core": pkg in CORE_CRATES,
+                "files": cs["files"],
+                "prod_sloc": cs["prod_sloc"],
+                "test_sloc": cs["test_sloc"],
+                "unsafe": cs["unsafe"],
+                "unwraps": cs["unwraps"],
+                "deps": len(info.deps),
+                "rdeps": len(rdeps),
+                "transitive_rdeps": len(trans),
+                "dep_list": list(info.deps),
+                "rdep_list": rdeps,
+            })
+        crates_payload.sort(key=lambda c: (-c["transitive_rdeps"], -c["prod_sloc"], c["package"]))
+        crate_idx_map = {c["package"]: idx for idx, c in enumerate(crates_payload)}
+
+        subsystems_payload = [
+            {"name": sub, **stats}
+            for sub, stats in sorted(sub_stats.items(), key=lambda kv: (-kv[1]["prod_sloc"], kv[0]))
+        ]
+        sub_idx_map = {s["name"]: idx for idx, s in enumerate(subsystems_payload)}
+
+        fid_map: dict[str, int] = {}
+        files_payload: list[list[Any]] = []
+        monoliths: list[dict[str, int]] = []
+        rev_map: dict[str, set[int]] = {}
+        for fid, row in enumerate(prod_rows):
+            rel = row["rel_path"]
+            fid_map[rel] = fid
+            sim_lines = json.loads(row["sim_scale_json"])
+            files_payload.append([
+                rel,
+                crate_idx_map.get(row["crate_pkg"], -1),
+                sub_idx_map.get(row["subsystem"], -1),
+                row["prod_sloc"],
+                row["unsafe_blocks"],
+                sim_lines,
+            ])
+            if row["prod_sloc"] >= MONOLITH_PROD_SLOC:
+                monoliths.append({"file_id": fid, "prod_sloc": row["prod_sloc"]})
+            for u in json.loads(row["uses_json"]):
+                for seg in u.split("::"):
+                    stem = seg.strip().lower()
+                    if len(stem) >= 4 and stem not in GENERIC_LEAF_STEMS and stem not in ("crate", "self", "super"):
+                        rev_map.setdefault(stem, set()).add(fid)
+
+        # FTS postings (prod files only, len >= 3, df <= 40%)
+        fts_map: dict[str, set[int]] = {}
+        for row in con.execute("SELECT rel_path, tokens FROM docs_fts WHERE is_test = '0'"):
+            fid = fid_map.get(row["rel_path"])
+            if fid is None:
+                continue
+            for tok in row["tokens"].split():
+                if len(tok) >= 3:
+                    fts_map.setdefault(tok, set()).add(fid)
+        df_cutoff = max(1, int(len(prod_rows) * 0.40)) if len(prod_rows) >= 10 else len(prod_rows)
+        fts_items = sorted(
+            ((tok, sorted(fids)) for tok, fids in fts_map.items() if len(fids) <= df_cutoff),
+            key=lambda kv: kv[0].encode("utf-8"),
+        )
+
+        # Symbols (prod files only, vis == 'pub')
+        sym_groups: dict[str, tuple[str, list[tuple[int, int, int]]]] = {}
+        for row in con.execute(
+            "SELECT s.rel_path, s.name, s.kind, s.line FROM symbols s "
+            "JOIN files f ON f.rel_path = s.rel_path "
+            "WHERE f.is_test = 0 AND s.vis = 'pub' "
+            "ORDER BY s.name, s.rel_path, s.line"
+        ):
+            fid = fid_map.get(row["rel_path"])
+            if fid is None:
+                continue
+            kind_id = _EVA_SYM_KIND_ID.get(row["kind"], 0)
+            low = row["name"].lower()
+            entry = sym_groups.get(low)
+            if entry is None:
+                sym_groups[low] = (row["name"], [(fid, kind_id, row["line"])])
+            else:
+                entry[1].append((fid, kind_id, row["line"]))
+        sym_items = [
+            (orig_name, sorted(defs))
+            for _, (orig_name, defs) in sorted(sym_groups.items(), key=lambda kv: kv[0].encode("utf-8"))
+        ]
+
+        # VAs (prod files only)
+        va_groups: dict[int, list[tuple[int, int]]] = {}
+        for row in con.execute(
+            "SELECT v.va, v.rel_path, v.line FROM vas v "
+            "JOIN files f ON f.rel_path = v.rel_path "
+            "WHERE f.is_test = 0 ORDER BY v.va, v.rel_path, v.line"
+        ):
+            fid = fid_map.get(row["rel_path"])
+            if fid is None:
+                continue
+            va_u32 = int(row["va"], 16)
+            va_groups.setdefault(va_u32, []).append((fid, row["line"]))
+        va_items = sorted(
+            ((va_u32, sorted(refs)) for va_u32, refs in va_groups.items()),
+            key=lambda kv: kv[0],
+        )
+
+        rev_items = sorted(
+            ((stem, sorted(fids)) for stem, fids in rev_map.items()),
+            key=lambda kv: kv[0].encode("utf-8"),
+        )
+
+        ts = generated_utc or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        topology = {
+            "meta": {
+                "schema_version": EVA_EXPORT_SCHEMA_VERSION,
+                "code_index_schema": SCHEMA_VERSION,
+                "commit_sha": _git_head_sha(root),
+                "generated_utc": ts,
+                "crate_count": len(crates_payload),
+                "subsystem_count": len(subsystems_payload),
+                "prod_file_count": len(files_payload),
+                "test_file_count": test_file_count,
+            },
+            "crates": crates_payload,
+            "subsystems": subsystems_payload,
+            "layer_rules": {k: list(v) for k, v in sorted(graph.layer_rules.items())},
+            "monoliths": sorted(monoliths, key=lambda m: (-m["prod_sloc"], m["file_id"])),
+            "files": files_payload,
+        }
+
+        bin_bytes = _pack_evacod01(
+            len(files_payload),
+            fts_items,
+            sym_items,
+            va_items,
+            rev_items,
+        )
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        topo_path = out_dir / "topology.json"
+        bin_path = out_dir / "code-index.bin"
+        topo_path.write_text(
+            json.dumps(topology, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        bin_path.write_bytes(bin_bytes)
+
+        return {
+            "out_dir": str(out_dir),
+            "commit_sha": topology["meta"]["commit_sha"],
+            "prod_files": len(files_payload),
+            "fts_tokens": len(fts_items),
+            "pub_symbols": len(sym_items),
+            "vas": len(va_items),
+            "rev_stems": len(rev_items),
+            "topology_bytes": topo_path.stat().st_size,
+            "bin_bytes": len(bin_bytes),
+        }
+    finally:
+        if con is not None:
+            con.close()
+
+
+def _cmd_export_eva(args: argparse.Namespace) -> int:
+    root = Path(args.root).resolve()
+    summary = export_eva_bundle(
+        root,
+        Path(args.out),
+        use_cache=not args.no_cache,
+        generated_utc=args.generated_utc,
+    )
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(
+            f"Exported EVA bundle to {summary['out_dir']}: "
+            f"{summary['prod_files']} prod files, {summary['fts_tokens']} fts tokens, "
+            f"{summary['pub_symbols']} pub symbols, {summary['vas']} VAs "
+            f"(topology.json={summary['topology_bytes']}B, code-index.bin={summary['bin_bytes']}B)"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]), help="Repository root path")
@@ -2017,6 +2375,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_impact.add_argument("paths", nargs="+")
     p_impact.add_argument("--json", action="store_true")
 
+    p_eva = sub.add_parser("export-eva", help="Export compact topology.json and EVACOD01 code-index.bin for EVA")
+    p_eva.add_argument("--out", required=True, help="Output directory for topology.json and code-index.bin")
+    p_eva.add_argument("--generated-utc", default=None, help="Override UTC timestamp for deterministic builds")
+    p_eva.add_argument("--json", action="store_true")
+
     for cmd_name, help_txt in (
         ("pr-assess", "Assess blast radius and canon drift for a PR or diff"),
         ("pr-packet", "Emit a compact review/critic packet for a PR or diff"),
@@ -2050,6 +2413,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_slice(args)
     if args.command == "impact":
         return _cmd_impact(args)
+    if args.command == "export-eva":
+        return _cmd_export_eva(args)
     if args.command == "pr-assess":
         return _cmd_pr_assess(args, force_packet=False)
     if args.command == "pr-packet":

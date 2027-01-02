@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -705,6 +706,89 @@ pub fn resolve_shot(weapon_id: u32, extra: i32) -> i32 {
             with self.subTest(path=path):
                 self.assertTrue(code_index._is_protected_path(path))
         self.assertFalse(code_index._is_protected_path("src/sim/rebuild.rs"))
+
+    def test_export_eva_topology_and_binary_roundtrip(self) -> None:
+        out_dir = self.root / "eva_out"
+        rc = code_index.main([
+            "--root", str(self.root),
+            "--no-cache",
+            "export-eva",
+            "--out", str(out_dir),
+            "--generated-utc", "2026-12-29T00:00:00Z",
+        ])
+        self.assertEqual(rc, 0)
+        topo = json.loads((out_dir / "topology.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(topo["meta"]["commit_sha"]), 40)
+        self.assertEqual(topo["meta"]["crate_count"], 3)
+        self.assertEqual(topo["meta"]["prod_file_count"], 3)
+        self.assertEqual(topo["meta"]["test_file_count"], 1)
+        rel_paths = [f[0] for f in topo["files"]]
+        self.assertNotIn("src/sim/combat/fire_tests.rs", rel_paths)
+        self.assertEqual(topo["crates"][0]["package"], "vera20k-rules")
+        self.assertEqual(topo["crates"][0]["transitive_rdeps"], 2)
+        fire_entry = next(f for f in topo["files"] if f[0] == "src/sim/combat/fire.rs")
+        self.assertEqual(fire_entry[5], [4])
+
+        buf = (out_dir / "code-index.bin").read_bytes()
+        self.assertEqual(len(buf) % 4, 0)
+        magic, ver, flags, prod_cnt, *dirs = struct.unpack_from("<8sHHI" + "III" * 4, buf, 0)
+        self.assertEqual(magic, b"EVACOD01")
+        self.assertEqual((ver, flags, prod_cnt), (1, 0, 3))
+        fts_off, fts_cnt, fts_pay, sym_off, sym_cnt, sym_pay, va_off, va_cnt, va_pay, rev_off, rev_cnt, rev_pay = dirs
+
+        def _read_str_postings(sec_off: int, sec_cnt: int, pay_off: int) -> dict[str, list[int]]:
+            str_base = sec_off + sec_cnt * 12
+            res: dict[str, list[int]] = {}
+            for i in range(sec_cnt):
+                so, sl, pc, pi = struct.unpack_from("<IHHI", buf, sec_off + i * 12)
+                key = buf[str_base + so : str_base + so + sl].decode("utf-8")
+                res[key] = list(struct.unpack_from(f"<{pc}H", buf, pay_off + pi * 2))
+            return res
+
+        fts = _read_str_postings(fts_off, fts_cnt, fts_pay)
+        self.assertIn("weapon", fts)
+        self.assertTrue(any(k.startswith("resolv") for k in fts))
+        rev = _read_str_postings(rev_off, rev_cnt, rev_pay)
+        self.assertNotIn("types", rev)
+        self.assertIn("src/sim/combat/fire.rs", [rel_paths[i] for i in rev["read_weapon_damage"]])
+        self.assertIn("src/app/main.rs", [rel_paths[i] for i in rev["fire"]])
+
+        sym_str_base = sym_off + sym_cnt * 12
+        syms: dict[str, list[tuple[str, int]]] = {}
+        for i in range(sym_cnt):
+            so, sl, dc, di = struct.unpack_from("<IHHI", buf, sym_off + i * 12)
+            name = buf[sym_str_base + so : sym_str_base + so + sl].decode("utf-8")
+            syms[name] = [
+                (rel_paths[struct.unpack_from("<HBBI", buf, sym_pay + (di + j) * 8)[0]],
+                 struct.unpack_from("<HBBI", buf, sym_pay + (di + j) * 8)[3])
+                for j in range(dc)
+            ]
+        self.assertIn("resolve_shot", syms)
+        self.assertEqual(syms["resolve_shot"][0][0], "src/sim/combat/fire.rs")
+
+        vas: dict[int, list[str]] = {}
+        for i in range(va_cnt):
+            va_u32, rc_cnt, _, ri = struct.unpack_from("<IHHI", buf, va_off + i * 12)
+            vas[va_u32] = [
+                rel_paths[struct.unpack_from("<HHI", buf, va_pay + (ri + j) * 8)[0]]
+                for j in range(rc_cnt)
+            ]
+        self.assertEqual(vas[0x006F7CE0], ["src/rules/types.rs"])
+        self.assertEqual(vas[0x00701122], ["src/sim/combat/fire.rs"])
+
+    def test_export_eva_is_byte_deterministic(self) -> None:
+        d1 = self.root / "eva_1"
+        d2 = self.root / "eva_2"
+        for d in (d1, d2):
+            code_index.main([
+                "--root", str(self.root),
+                "--no-cache",
+                "export-eva",
+                "--out", str(d),
+                "--generated-utc", "2026-12-29T00:00:00Z",
+            ])
+        self.assertEqual((d1 / "topology.json").read_bytes(), (d2 / "topology.json").read_bytes())
+        self.assertEqual((d1 / "code-index.bin").read_bytes(), (d2 / "code-index.bin").read_bytes())
 
 
 if __name__ == "__main__":
