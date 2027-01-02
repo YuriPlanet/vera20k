@@ -53,12 +53,12 @@ mod indexes;
 mod invulnerability;
 mod kratos_aircraft_attitude;
 mod layout;
-mod parasite;
-mod production_start_price;
-mod rare_links;
 mod low_bridge_tube;
 mod mut_views;
 mod nominal_survivor;
+mod parasite;
+mod production_start_price;
+mod rare_links;
 mod records;
 mod rest;
 mod rocking;
@@ -181,6 +181,13 @@ struct Columns {
     /// `Some` only for types enabling `TurretRecoil` at construction; the
     /// payload is boxed so ordinary actors carry only the 8-byte pointer.
     voxel_recoil: Vec<Option<Box<VoxelRecoil>>>,
+    /// Phobos extra turret/barrel recoil components, slot-aligned with
+    /// `slots.ids()`. Constructed empty and materialised on the first Phobos
+    /// shot selecting an extra component; presentation-only, never saved or
+    /// hashed. Kept out of `VoxelRecoil` so that record stays 64 bytes and its
+    /// old wire encoding is unchanged.
+    voxel_recoil_extras:
+        Vec<Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoilExtrasState>>>,
     /// Body rocking, slot-aligned with `slots.ids()`. `None` until a
     /// producer's first write materialises a `Box`; `Some(default)` is a
     /// real saved/hash state, distinct from `None`. `insert` installs
@@ -206,9 +213,8 @@ struct Columns {
     /// `Some` (even level pitch and target) is a real saved state,
     /// distinct from `None`. `insert` installs `None` and a load
     /// transfers the wire's value by move.
-    kratos_aircraft_attitude: Vec<
-        Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
-    >,
+    kratos_aircraft_attitude:
+        Vec<Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>>,
     /// Rare Ares attached-superweapon / target and Behind-indicator
     /// links, slot-aligned with `slots.ids()`. An absent row reads as
     /// the all-`None` default; `insert` stores `Sparse::EMPTY` and a
@@ -218,7 +224,8 @@ struct Columns {
     /// `None` until a producer's first write; `Some` (even a spent timer)
     /// is a real saved/hash state, distinct from `None`. `insert` installs
     /// `None` and a load transfers the wire's value by move.
-    invulnerability: Vec<Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>>,
+    invulnerability:
+        Vec<Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>>,
     /// Foot air tracking, slot-aligned with `slots.ids()`. `None` until a
     /// producer's first write materialises a `Box`; the unstored row reads
     /// as `FootAirState::new(stable_id)`. `insert` installs `None` and a
@@ -365,8 +372,7 @@ impl EntityStore {
     #[inline]
     fn note_blocker_source(&mut self, id: u64, slot: usize) {
         self.touched.record_access();
-        if !self.touched.buildings_only || self.cols.classes.live(slot).is_structure()
-        {
+        if !self.touched.buildings_only || self.cols.classes.live(slot).is_structure() {
             self.touched
                 .blockers
                 .note_at(id, slot, self.cols.slots.len());

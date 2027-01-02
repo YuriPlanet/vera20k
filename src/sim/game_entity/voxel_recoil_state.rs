@@ -106,9 +106,128 @@ impl Recoil {
 /// Stored out of line only for types enabling TurretRecoil. The two native
 /// components have one entity-owned lifetime; despawning the entity drops them
 /// together.
+///
+/// Kept at 64 bytes exactly: Phobos extra turret/barrel recoil components
+/// live in the separate `voxel_recoil_extras` column so the old wire encoding
+/// and boxed ceiling stay unchanged.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct VoxelRecoil {
     parts: [Recoil; 2],
+}
+
+/// Phobos `UnitExt::ExtraTurretRecoil` / `ExtraBarrelRecoil`: one recoil
+/// component per extra turret and per barrel slot (`Ext/Unit/Body.cpp:372`).
+/// Presentation-only like the native pair; the wire does not carry it, so a
+/// save made mid-recoil resumes these extras at rest.
+#[derive(Debug, Clone)]
+pub struct VoxelRecoilExtrasState {
+    extra_turrets: Vec<Recoil>,
+    extra_barrels: Vec<Recoil>,
+}
+
+/// Frozen travels for the Phobos extra turret/barrel recoil components,
+/// captured beside the primary pair for one presentation frame.
+#[derive(Debug, Clone, Default)]
+pub struct VoxelRecoilExtras {
+    pub turrets: Vec<f32>,
+    pub barrels: Vec<f32>,
+}
+
+/// Which extra component a Phobos shot arms: `Some(index)` for the extra
+/// turret/barrel array, `None` for the native primary component.
+pub fn phobos_extra_selection(
+    burst_index: i32,
+    burst_per_turret: i32,
+    extra_turret_count: usize,
+    extra_barrel_count: usize,
+) -> (Option<usize>, Option<usize>) {
+    let burst = i64::from(burst_index.max(0));
+    let per_turret = i64::from(burst_per_turret.max(0));
+    let turret_count = extra_turret_count as i64;
+    let barrel_count = extra_barrel_count as i64;
+    let turret_index = if per_turret > 0 {
+        (burst / per_turret) % (turret_count + 1)
+    } else {
+        0
+    };
+    let turret = (turret_index > 0).then(|| (turret_index - 1) as usize);
+    let barrel_index = if turret_count > 0 || barrel_count > 0 {
+        burst % ((barrel_count + 1) * (turret_count + 1))
+    } else {
+        0
+    };
+    let barrel = (barrel_index > 0).then(|| (barrel_index - 1) as usize);
+    (turret, barrel)
+}
+
+impl VoxelRecoilExtrasState {
+    pub fn new(
+        config: RecoilConfig,
+        extra_turret_count: usize,
+        extra_barrel_count: usize,
+    ) -> Option<Box<Self>> {
+        if !config.enabled() {
+            return None;
+        }
+        let [turret, barrel] = config.controls();
+        let extra_barrel_slots = (extra_barrel_count + 1)
+            .saturating_mul(extra_turret_count + 1)
+            .saturating_sub(1);
+        Some(Box::new(Self {
+            extra_turrets: vec![Recoil::new(turret); extra_turret_count],
+            extra_barrels: vec![Recoil::new(barrel); extra_barrel_slots],
+        }))
+    }
+
+    pub fn extra_turrets(&self) -> &[Recoil] {
+        &self.extra_turrets
+    }
+
+    pub fn extra_barrels(&self) -> &[Recoil] {
+        &self.extra_barrels
+    }
+
+    pub fn is_moving(&self) -> bool {
+        self.extra_turrets.iter().any(Recoil::is_moving)
+            || self.extra_barrels.iter().any(Recoil::is_moving)
+    }
+
+    /// Arm the selected extra components; the primary components are armed by
+    /// the `VoxelRecoil` row from the same selection.
+    pub fn record_phobos_selected(
+        &mut self,
+        burst_index: i32,
+        burst_per_turret: i32,
+        extra_turret_count: usize,
+        extra_barrel_count: usize,
+    ) {
+        let (turret, barrel) = phobos_extra_selection(
+            burst_index,
+            burst_per_turret,
+            extra_turret_count,
+            extra_barrel_count,
+        );
+        if let Some(index) = turret
+            && let Some(part) = self.extra_turrets.get_mut(index)
+        {
+            part.record_phobos();
+        }
+        if let Some(index) = barrel
+            && let Some(part) = self.extra_barrels.get_mut(index)
+        {
+            part.record_phobos();
+        }
+    }
+
+    /// Every extra component advances one frame.
+    pub fn update(&mut self) {
+        for part in &mut self.extra_turrets {
+            part.update();
+        }
+        for part in &mut self.extra_barrels {
+            part.update();
+        }
+    }
 }
 
 impl VoxelRecoil {
@@ -130,6 +249,11 @@ impl VoxelRecoil {
         &self.parts
     }
 
+    /// Whether either primary part is moving.
+    pub fn is_moving(&self) -> bool {
+        self.parts.iter().any(Recoil::is_moving)
+    }
+
     /// A shot arms both parts.
     pub fn fire(&mut self) {
         for part in &mut self.parts {
@@ -141,6 +265,29 @@ impl VoxelRecoil {
     pub fn record_phobos(&mut self) {
         for part in &mut self.parts {
             part.record_phobos();
+        }
+    }
+
+    /// Phobos `UnitExt::RecordRecoilData` primary arm: arm the turret and/or
+    /// barrel only when the burst selection chose the primary component.
+    pub fn record_phobos_selected(
+        &mut self,
+        burst_index: i32,
+        burst_per_turret: i32,
+        extra_turret_count: usize,
+        extra_barrel_count: usize,
+    ) {
+        let (turret, barrel) = phobos_extra_selection(
+            burst_index,
+            burst_per_turret,
+            extra_turret_count,
+            extra_barrel_count,
+        );
+        if turret.is_none() {
+            self.parts[0].record_phobos();
+        }
+        if barrel.is_none() {
+            self.parts[1].record_phobos();
         }
     }
 

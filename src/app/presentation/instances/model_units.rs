@@ -208,6 +208,7 @@ pub(super) struct ModelUnitPose {
 /// Where and how the unit's body draws.
 pub(super) struct ModelUnitDraw<'a> {
     pub entity: &'a crate::app::presentation::frame::ObjectRecord,
+    pub type_id: &'a str,
     /// The body's draw point on screen, in world pixels.
     pub center: [f32; 2],
     pub depth: super::foot_depth::UnitDepth,
@@ -225,11 +226,15 @@ pub(super) struct ModelUnitDraw<'a> {
 /// matrix, as the posed composite does (`unit_atlas` PoseTilt arms); other
 /// bodies take Unit `0x0073BA4C..0x0073BC11`'s per-part matrices, level when
 /// the locomotor gives no ground pose.
-fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4; 3] {
+fn pose_matrices_for_offset(
+    declared: &DeclaredModel,
+    pose: &ModelUnitPose,
+    turret_offset: [i32; 3],
+) -> [glam::Mat4; 3] {
     let half_sizes = declared.half_sizes;
     let ground = |ground: GroundPose| {
         let mounted = GroundPose {
-            turret_offset: pose.turret_offset,
+            turret_offset,
             ..ground
         };
         if let Some((bearing, _)) = pose.radar {
@@ -271,6 +276,9 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
             crate::render::vxl_raster::flight_body_tilt(facing, angles)
         }
         Some(PoseTilt::Jumpjet(angles)) => BodyTilt::Jumpjet { angles, half_sizes },
+        Some(PoseTilt::JumpjetPhobos { angles, extra }) => {
+            BodyTilt::JumpjetPhobos { angles, extra }
+        }
         Some(PoseTilt::Rocket(pitch)) => BodyTilt::Rocket(pitch),
         None => {
             return ground(pose.ground.unwrap_or(GroundPose {
@@ -278,7 +286,7 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
                 tunnel_tilt: None,
                 body_facing: pose.body_facing,
                 slope_blend: pose.slope_blend,
-                turret_offset: pose.turret_offset,
+                turret_offset,
             }));
         }
     };
@@ -290,6 +298,193 @@ fn pose_matrices(declared: &DeclaredModel, pose: &ModelUnitPose) -> [glam::Mat4;
         ..VxlRenderParams::default()
     });
     [matrix; 3]
+}
+
+/// Build the ordered extra mesh copies of a Phobos multi-turret /
+/// multi-barrel unit: every turret group gets its own recoil travel and
+/// turret offset, and every barrel copy gets its lateral `BarrelOffset` and
+/// its own recoil slot (`Ext/Unit/Body.cpp:423`, `Hooks.MatrixOp.cpp:65`).
+fn phobos_unit_copies(
+    declared: &DeclaredModel,
+    pose: &ModelUnitPose,
+    object: &crate::rules::object_type::ObjectType,
+    entity: &crate::app::presentation::frame::ObjectRecord,
+) -> Vec<crate::render::model_draw::ModelUnitCopy> {
+    phobos_unit_copies_from(declared, pose, object, entity, |offset| {
+        pose_matrices_for_offset(declared, pose, offset)
+    })
+}
+
+/// [`phobos_unit_copies`] with the caller's base ground matrices: the body
+/// draw uses the unit pose, the shadow draw uses the flattened shadow facing
+/// and slope so each copy's local matrix is relative to the shadow matrix.
+fn phobos_unit_copies_from(
+    declared: &DeclaredModel,
+    pose: &ModelUnitPose,
+    object: &crate::rules::object_type::ObjectType,
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    mut base_matrices: impl FnMut([i32; 3]) -> [glam::Mat4; 3],
+) -> Vec<crate::render::model_draw::ModelUnitCopy> {
+    use crate::render::model_draw::ModelUnitCopy;
+    let Some(gun) = pose.gun else {
+        return Vec::new();
+    };
+    let extra = entity.recoil_extra.as_deref();
+    let extra_turret_count = object.extra_turret_count().max(0) as usize;
+    let extra_barrel_count = object.extra_barrel_count().max(0) as usize;
+    let extra_barrel_offsets: Vec<i32> = (0..extra_barrel_count)
+        .map(|index| object.extra_barrel_offset(index))
+        .collect();
+    let barrel_offsets_per_turret = extra_barrel_count + 1;
+    let turret_dir = ((pose.turret_facing >> 6) & 3) as u8;
+    let barrel_over_turret = object
+        .barrel_over_turret()
+        .unwrap_or(turret_dir != 0 && turret_dir != 3);
+    let face_right = turret_dir == 0 || turret_dir == 1;
+    let anchor = |offset: [i32; 3]| {
+        let (x, y) = crate::render::vxl_raster::turret_pivot_screen_offset_for_slope_state(
+            offset,
+            pose.body_facing,
+            pose.slope_type,
+            pose.slope_blend,
+            1.0,
+        );
+        [x, y]
+    };
+    let primary_turret_travel = entity.pose.recoil.0[0];
+    let primary_barrel_travel = entity.pose.recoil.0[1];
+    let extra_travel = |list: Option<&[f32]>, index: usize| {
+        list.and_then(|values| values.get(index).copied())
+            .unwrap_or(0.0)
+    };
+    let mut turrets: Vec<(Option<usize>, [i32; 3], [f32; 2])> = Vec::new();
+    turrets.push((None, pose.turret_offset, anchor(pose.turret_offset)));
+    for index in 0..extra_turret_count {
+        let offset = object
+            .extra_turret_offset(index)
+            .map(|flh| [flh.forward, flh.lateral, flh.height])
+            .unwrap_or([0; 3]);
+        turrets.push((Some(index), offset, anchor(offset)));
+    }
+    turrets.sort_by(|a, b| {
+        a.1[2]
+            .cmp(&b.1[2])
+            .then(a.2[1].total_cmp(&b.2[1]))
+            .then(a.2[0].total_cmp(&b.2[0]))
+    });
+    let mut copies = Vec::new();
+    for (slot, offset, _) in turrets {
+        let base = base_matrices(offset);
+        let turret_travel = match slot {
+            Some(index) => extra_travel(extra.map(|e| e.turrets.as_slice()), index),
+            None => primary_turret_travel,
+        };
+        let mut barrels: Vec<(i32, usize, f32, i32)> = Vec::new();
+        let primary_lateral = object.barrel_offset();
+        barrels.push((
+            primary_lateral,
+            0,
+            match slot {
+                Some(index) => extra_travel(
+                    extra.map(|e| e.barrels.as_slice()),
+                    (index + 1) * barrel_offsets_per_turret - 1,
+                ),
+                None => primary_barrel_travel,
+            },
+            primary_lateral,
+        ));
+        for index in 0..extra_barrel_count {
+            let lateral = extra_barrel_offsets[index];
+            let travel = match slot {
+                Some(turret) => extra_travel(
+                    extra.map(|e| e.barrels.as_slice()),
+                    (turret + 1) * barrel_offsets_per_turret + index,
+                ),
+                None => extra_travel(extra.map(|e| e.barrels.as_slice()), index),
+            };
+            barrels.push((lateral, index + 1, travel, lateral));
+        }
+        barrels.sort_by(|a, b| {
+            let order = if face_right {
+                b.0.cmp(&a.0)
+            } else {
+                a.0.cmp(&b.0)
+            };
+            order.then(a.1.cmp(&b.1))
+        });
+        let mut group = Vec::new();
+        let make_turret = || {
+            let mut matrices = base;
+            crate::render::vxl_raster::apply_phobos_unit_part_recoil(
+                &mut matrices,
+                turret_travel,
+                0.0,
+                0,
+            );
+            ModelUnitCopy {
+                part: ModelPart::Turret(gun),
+                matrix: matrices[1],
+                frame_slot: 1,
+            }
+        };
+        let make_barrel = |travel: f32, lateral: i32| {
+            let mut matrices = base;
+            crate::render::vxl_raster::apply_phobos_unit_part_recoil(
+                &mut matrices,
+                turret_travel,
+                travel,
+                lateral,
+            );
+            ModelUnitCopy {
+                part: ModelPart::Barrel(gun),
+                matrix: matrices[2],
+                frame_slot: 0,
+            }
+        };
+        if barrel_over_turret {
+            group.push(make_turret());
+            for (_, _, travel, lateral) in barrels {
+                group.push(make_barrel(travel, lateral));
+            }
+        } else {
+            for (_, _, travel, lateral) in barrels {
+                group.push(make_barrel(travel, lateral));
+            }
+            group.push(make_turret());
+        }
+        copies.extend(group);
+    }
+    copies
+}
+
+/// Extra turret/barrel shadow copies for a Phobos multi-gun `Model=`: the
+/// same copies as the body draw, built from the shadow's ground matrix and
+/// current recoil so the model shadow mask includes every turret and barrel.
+fn phobos_shadow_copies(
+    declared: &DeclaredModel,
+    pose: &ModelUnitPose,
+    object: &crate::rules::object_type::ObjectType,
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    shadow: &ModelShadowDraw,
+) -> Vec<crate::render::model_draw::ModelUnitCopy> {
+    let half_sizes = declared.half_sizes;
+    let facing = shadow.facing;
+    let slope = shadow.slope;
+    phobos_unit_copies_from(declared, pose, object, entity, |offset| {
+        crate::render::vxl_raster::ground_unit_pose_matrices(
+            slope,
+            GroundPose {
+                angles: [0.0, 0.0],
+                tunnel_tilt: None,
+                body_facing: facing,
+                slope_blend: None,
+                turret_offset: offset,
+            },
+            half_sizes,
+            pose.turret_facing,
+            0,
+        )
+    })
 }
 
 /// Draw the admitted model shadow, then its body on the same frame.
@@ -305,10 +500,40 @@ pub(super) fn emit_model_unit(
     let ramp = scene
         .rules
         .and_then(|rules| super::model_art::model_ramp(rules, draw.house));
+    let object = scene
+        .rules
+        .filter(|rules| rules.phobos())
+        .and_then(|rules| rules.object(draw.type_id));
+    let customized = object.is_some_and(|object| {
+        object.extra_turret_count() > 0
+            || object.extra_barrel_count() > 0
+            || object.barrel_offset() != 0
+            || object.barrel_over_turret().is_some()
+    });
+    let primary_offset = pose.turret_offset;
+    let mut matrices = pose_matrices_for_offset(declared, &pose, primary_offset);
+    let [turret_travel, barrel_travel] = draw.entity.pose.recoil.0;
+    let primary_barrel_lateral = object.map_or(0, |object| object.barrel_offset());
+    crate::render::vxl_raster::apply_phobos_unit_part_recoil(
+        &mut matrices,
+        turret_travel,
+        barrel_travel,
+        primary_barrel_lateral,
+    );
+    let (gun, unit_copies) = if customized && pose.gun.is_some() {
+        let object = object.expect("customized implies a Phobos object");
+        (
+            None,
+            phobos_unit_copies(declared, &pose, object, draw.entity),
+        )
+    } else {
+        (pose.gun, Vec::new())
+    };
     let request = ModelPose {
         model: Arc::clone(declared),
-        matrices: pose_matrices(declared, &pose),
-        gun: pose.gun,
+        matrices,
+        unit_copies,
+        gun,
         ramp,
         frames: model_frames(
             draw.entity,
@@ -334,7 +559,27 @@ pub(super) fn emit_model_unit(
         scene.frame.high_terrain_lift(),
     );
     if let Some(shadow) = shadow {
-        emit_model_shadow(scene, models, declared, draw.entity, shadow, depth, pieces);
+        let shadow_copies = if customized && pose.gun.is_some() {
+            phobos_shadow_copies(
+                declared,
+                &pose,
+                object.expect("customized implies a Phobos object"),
+                draw.entity,
+                &shadow,
+            )
+        } else {
+            Vec::new()
+        };
+        emit_model_shadow(
+            scene,
+            models,
+            declared,
+            draw.entity,
+            shadow,
+            shadow_copies,
+            depth,
+            pieces,
+        );
     }
     // The drawn rectangle is the composite's, so the sinking waterline is
     // captured from it as from the voxel composite's (`0x0073BEA4`).
@@ -394,6 +639,7 @@ fn emit_model_shadow(
     declared: &Arc<DeclaredModel>,
     entity: &crate::app::presentation::frame::ObjectRecord,
     shadow: ModelShadowDraw,
+    unit_copies: Vec<crate::render::model_draw::ModelUnitCopy>,
     body_depth: f32,
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
@@ -406,6 +652,7 @@ fn emit_model_shadow(
         }),
         considered_aircraft: shadow.considered_aircraft,
         nodes: ModelNodes::Unit,
+        unit_copies,
     };
     let Some(image) = models.request_shadow(request) else {
         return;

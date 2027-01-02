@@ -32,4 +32,4 @@ Die Erweiterung schaltet sich wie jeder Phobos-Eingang über ihre Schlüssel ein
 - `sim/movement/infantry_action.rs` — `remap_water_action` hält die Wasser-Tabelle samt dem Phobos-Paar; `infantry_do_action` ruft sie für einen wassergebundenen `AmphibiousDestroyer` auf.
 - `rules/ruleset/config_hash.rs` — der Schlüssel geht in den Mehrspieler-Regel-Digest ein, wenn er die Auflösung ändert, weil er bestimmt, welche Sequenz den Schuss taktet.
 
-Restposten: `[General] OnlyUseLandSequences`, der frühe Ausstieg desselben Hooks, der alle Landsequenzen über dem Wasser behält, ist nicht portiert. Ein Spiel, das ihn setzt, behält die Wasser-Umleitung für `Walk`, `Crawl`, `Attack` und `FireProne`.
+`[General] OnlyUseLandSequences` ist der frühe Ausstieg desselben Hooks: Ist er aktiv, behält `Do_Action` auch über dem Wasser jeden angeforderten Datensatz, sodass `Walk`, `Crawl`, `Attack` und `FireProne` ihre Landsequenzen behalten, statt die Wasser-Umleitung zu nehmen. VERA20K implementiert ihn in `remap_water_action`; der ART-Schlüssel je Typ ist auf [der Seite für Infanterie-/Fahrzeugerweiterungen](phobos-infantry-vehicle-extensions.md) dokumentiert.

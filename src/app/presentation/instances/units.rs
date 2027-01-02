@@ -610,6 +610,7 @@ impl VehicleGeometry {
             native.angles,
             native.rocket_pitch,
             object,
+            rules,
             native.fly_bank_direction,
         );
         let location = entity.hud.location;
@@ -1283,17 +1284,31 @@ pub(crate) fn unit_visitor<'a>(
                 let turret_index =
                     object_voxel_turret_index(model_object, entity.current_turret_index());
                 let model = models.get(type_str, turret_index, || {
-                    let turret_offset =
-                        art_reg
-                            .and_then(|art| drawn_model_art_entry(art, type_str, model_object))
-                            .map_or([0; 3], |entry| {
-                                entry.effective_turret_offset(
-                                    rules.is_some_and(|rules| rules.phobos()),
-                                )
-                            });
+                    let turret_offset = art_reg
+                        .and_then(|art| drawn_model_art_entry(art, type_str, model_object))
+                        .map_or([0; 3], |entry| {
+                            entry.effective_turret_offset(rules.is_some_and(|rules| rules.phobos()))
+                        });
                     let (body_frames, turret_frames) =
                         atlas.animation_counts(type_str, turret_index);
                     let voxel = hd_voxels.and_then(|_| rules?.loaded_voxel_model(type_str));
+                    // Phobos multi-turret/multi-barrel units can still draw
+                    // HD pictures: extra turrets repeat the combined gun
+                    // picture, while barrel-level layout requires the pack's
+                    // separate turret and barrel pictures (`hd_units`).
+                    let phobos_custom_gun = rules.is_some_and(|rules| rules.phobos())
+                        && model_object.or(drawn_object).is_some_and(|object| {
+                            object.extra_turret_count() > 0
+                                || object.extra_barrel_count() > 0
+                                || object.barrel_offset() != 0
+                                || object.barrel_over_turret().is_some()
+                        });
+                    let phobos_split_gun = phobos_custom_gun
+                        && model_object.or(drawn_object).is_some_and(|object| {
+                            object.extra_barrel_count() > 0
+                                || object.barrel_offset() != 0
+                                || object.barrel_over_turret().is_some()
+                        });
                     ModelFacts {
                         fixed_gun: groups.is_some()
                             && turret_index == 0
@@ -1319,7 +1334,7 @@ pub(crate) fn unit_visitor<'a>(
                             {
                                 let indexed = object_indexed_turret_count(model_object) > 0;
                                 let index = indexed.then_some(turret_index);
-                                super::hd_units::gun_pictures(hd, voxel, index)
+                                super::hd_units::gun_pictures(hd, voxel, index, phobos_split_gun)
                             }
                             Some(_) => super::hd_units::GunPictures::NoneNeeded,
                             None => super::hd_units::GunPictures::Missing,
@@ -1700,6 +1715,7 @@ pub(crate) fn unit_visitor<'a>(
                         },
                         super::model_units::ModelUnitDraw {
                             entity,
+                            type_id: type_str,
                             center: body_point,
                             depth: unit_depth,
                             lift_correction: geometry.lift_correction,
@@ -1836,6 +1852,8 @@ pub(crate) fn unit_visitor<'a>(
                         ground_pose,
                         pieces,
                         picture_affine,
+                        render_pose.recoil,
+                        entity.recoil_extra.as_deref(),
                     );
                 } else {
                     // A type with indexed gun models shares its bare hull key when
@@ -2376,8 +2394,11 @@ fn unit_body_draw<'a>(
     if !super::helpers::drawn_type_uses_voxel(entity, &model, interner, rules) {
         return None;
     }
-    // DrawIt73D317 dispatches before Ares' WaterType hook73B4A0.
-    let model = water_image_type(entity, interner, rules, cells).map_or(model, Cow::Borrowed);
+    // DrawIt73D317 dispatches before Ares' WaterType hook73B4A0 and Phobos'
+    // damaged/water condition override hook73B4DA.
+    let model = condition_image_type(entity, interner, rules, cells, binary_frame)
+        .or_else(|| water_image_type(entity, interner, rules, cells))
+        .map_or(model, Cow::Borrowed);
     let model_object = drawn_model_object(entity, &model, interner, rules);
     let tilt_crash_jumpjet = model_object.is_some_and(|object| object.tilt_crash_jumpjet);
     // A RESIDUAL remains when actual and drawn types have different
@@ -2424,6 +2445,74 @@ pub(super) fn water_image_type<'a>(
     (cells.land_type(cells.lookup_world(x, y))
         == crate::rules::terrain_rules::LandType::Water.as_index() as i32)
         .then_some(image)
+}
+
+/// Phobos `UnitExt::GetUnitTypeExtra`: the damaged type name a SHP VXL
+/// Vehicle draws instead of its own at yellow/red health. Water cells use
+/// `WaterImage.Condition*` without falling back to the land keys. The result
+/// is a registered `VehicleType` (other categories and unknown names are
+/// discarded as Phobos' typed `UnitTypeClass*` cast does) and the hook only
+/// runs while the local player clearly sees the unit's real type.
+pub(super) fn condition_image_type<'a>(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    interner: &crate::sim::intern::StringInterner,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    binary_frame: u32,
+) -> Option<&'a str> {
+    let rules = rules.filter(|rules| rules.phobos())?;
+    if !entity.category().is_unit()
+        || entity.is_fully_deployed()
+        || crate::render::draw_state::DrawState::draws_disguise(
+            entity,
+            binary_frame,
+            entity.seen.observer,
+        )
+    {
+        return None;
+    }
+    let type_ref = entity
+        .details()
+        .display_type_override
+        .unwrap_or(entity.type_ref());
+    let object = interner.object_type_in_category(
+        type_ref,
+        crate::rules::object_type::ObjectCategory::Vehicle,
+        rules,
+    )?;
+    let on_water = cells.filter(|_| !entity.on_bridge()).is_some_and(|cells| {
+        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+        cells.land_type(cells.lookup_world(x, y))
+            == crate::rules::terrain_rules::LandType::Water.as_index() as i32
+    });
+    let (yellow, red) = if on_water {
+        (
+            object.water_image_condition_yellow(),
+            object.water_image_condition_red(),
+        )
+    } else {
+        (
+            object.image_condition_yellow(),
+            object.image_condition_red(),
+        )
+    };
+    if yellow.is_none() && red.is_none() {
+        return None;
+    }
+    let band = crate::sim::combat::health_category(
+        entity.health.current(),
+        object.strength,
+        rules.general.condition_red,
+        rules.general.condition_yellow,
+    );
+    let selected = match band {
+        0 => red.or(yellow),
+        1 => yellow,
+        _ => None,
+    }?;
+    let selected =
+        rules.object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, selected)?;
+    Some(selected.id.as_str())
 }
 
 /// Resolve a selected model through the object's bound handle when it is
@@ -2508,7 +2597,16 @@ fn body_pose(
     // The pose's rocking angles and rocket pitch.
     let angles = entity.pose.angles;
     let pitch = entity.pose.rocket_pitch;
-    body_pose_with_angles(entity, band, tilt_crash_jumpjet, angles, pitch, None, None)
+    body_pose_with_angles(
+        entity,
+        band,
+        tilt_crash_jumpjet,
+        angles,
+        pitch,
+        None,
+        None,
+        None,
+    )
 }
 
 /// Normal `FlyLocomotionClass::Draw_Matrix @ 0x004CF610`: its non-crash arm
@@ -2564,6 +2662,62 @@ fn normal_fly_pose(
     })
 }
 
+/// Phobos `JumpjetTilt=`: an airborne moving Jumpjet adds its speed and
+/// acceleration forward tilt and, while turning, its sideways tilt. The hook
+/// only runs while no native rocking is active, the unit is alive, and it is
+/// not held by another locomotor (`IsAttackedByLocomotor`). Returns the raw
+/// computed `[sideways, forwards]` radians before the body hook's `DirStruct`
+/// quantisation; the shadow hook uses the same raw angles.
+fn phobos_jumpjet_tilt(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    object_type: Option<&crate::rules::object_type::ObjectType>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    angles: [f32; 2],
+) -> Option<[f32; 2]> {
+    let (Some(object_type), Some(rules)) = (object_type, rules) else {
+        return None;
+    };
+    if !rules.phobos()
+        || !rules.jumpjet_tilt_for(object_type)
+        || crate::map::voxel_pose::voxel_tilt_applies(angles)
+        || entity.health.current() <= 0
+        || entity.details().attacked_by_locomotor
+    {
+        return None;
+    }
+    let Some(Motion::Jumpjet {
+        speed,
+        accel,
+        rotating,
+        rotation_delta,
+        grounded,
+    }) = entity.details().motion
+    else {
+        return None;
+    };
+    if grounded || !(speed > 0.0) {
+        return None;
+    }
+    const BASE_TILT: f32 = std::f32::consts::FRAC_PI_8;
+    const FORWARD_BASE_TILT: f32 = BASE_TILT / 32.0;
+    const SIDEWAYS_BASE_TILT: f32 = BASE_TILT / (32768.0 * 32.0);
+    const MAX_TILT: f32 = std::f32::consts::FRAC_PI_2;
+    let speed = speed as f32;
+    let forward_speed = speed * rules.jumpjet_tilt_forward_speed_factor_for(object_type) as f32;
+    let forward_accel = accel * rules.jumpjet_tilt_forward_accel_factor_for(object_type) as f32;
+    let forward = ((forward_accel + forward_speed) * FORWARD_BASE_TILT).clamp(-MAX_TILT, MAX_TILT);
+    let sideways = if rotating {
+        let sideways_speed =
+            speed * rules.jumpjet_tilt_sideways_speed_factor_for(object_type) as f32;
+        let sideways_rotation =
+            rotation_delta * rules.jumpjet_tilt_sideways_rotation_factor_for(object_type) as f32;
+        (sideways_speed * sideways_rotation * SIDEWAYS_BASE_TILT).clamp(-MAX_TILT, MAX_TILT)
+    } else {
+        0.0
+    };
+    (forward != 0.0 || sideways != 0.0).then_some([sideways, forward])
+}
+
 fn body_pose_with_angles(
     entity: &crate::app::presentation::frame::ObjectRecord,
     band: EntityDrawBand,
@@ -2571,10 +2725,14 @@ fn body_pose_with_angles(
     angles: [f32; 2],
     pitch: f32,
     object_type: Option<&crate::rules::object_type::ObjectType>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     bank_direction: Option<crate::sim::movement::facing_class::RotationDirection>,
 ) -> Option<crate::render::unit_atlas::PoseTilt> {
     use crate::render::unit_atlas::PoseTilt;
     use crate::rules::locomotor_type::LocomotorKind;
+    if let Some(extra) = phobos_jumpjet_tilt(entity, object_type, rules, angles) {
+        return Some(PoseTilt::JumpjetPhobos { angles, extra });
+    }
     // Normal Fly Draw_Matrix has its own airborne/speed gate and does not
     // depend on RockingState (native `Draw_Matrix @ 0x004CF610`).
     if let Some(object_type) = object_type
@@ -3146,7 +3304,7 @@ fn emit_turret_unit_sprites(
     parts: &mut FrameParts,
     poses: &mut VxlPoseFrameCache,
     images: &mut VoxelImageCache,
-    pictures: Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)>,
+    pictures: Option<(ShpSpriteEntry, Option<super::hd_units::GunPicture>)>,
     no_shadow: bool,
     geometry: &VehicleGeometry,
     unit_depth: UnitDepth,
@@ -3174,6 +3332,8 @@ fn emit_turret_unit_sprites(
     mut ground_pose: Option<crate::render::vxl_raster::GroundPose>,
     pieces: &mut Vec<ObjectPieceInstance>,
     picture_affine: [f32; 4],
+    recoil: ([f32; 2], bool),
+    recoil_extra: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoilExtras>,
 ) -> Option<UnitSpriteEntry> {
     let rules = scene.rules;
     let atlas = scene.atlas;
@@ -3290,17 +3450,224 @@ fn emit_turret_unit_sprites(
     // as ONE rect (`UnitClass vtable+0x55C = 0x0073B140`), so all three share
     // the entry-2 seed of the composite rect: its top and height ride
     // `zshape_origin` (the voxel shader's `z_rect`).
-    let [first, second] = native_turret_barrel_order(
-        turret_facing,
-        (&turret_key, turret_image, [tur_ox, tur_oy]),
-        (&barrel_key, barrel_image, [barrel_ox, barrel_oy]),
-    );
+    //
+    // Phobos `ExtraBarrelCount` / `BarrelOffset` / `BarrelOverTurret`: draw
+    // one copy of the barrel sprite per barrel slot, shifted sideways in the
+    // turret frame. Native order is kept when none of those keys apply.
     let mut resolve = |(key, image, offset)| {
         voxel_part_entry(scene, parts, poses, images, drawer, image, key, ground_pose)
             .map(|part| (part.entry, part.source, offset))
     };
-    let turret_layers = [resolve(first), resolve(second)];
-    let turret_layers = || turret_layers.iter().flatten().copied();
+    let recoil_offset = |mut offset: [f32; 2], travel: f32, facing: u8| {
+        let (dx, dy) = crate::render::vxl_raster::recoil_screen_offset(
+            travel,
+            facing,
+            slope_type,
+            slope_blend_for_render_state(slope_state),
+        );
+        offset[0] += dx;
+        offset[1] += dy;
+        offset
+    };
+    let raw_turret = resolve((&turret_key, turret_image, [tur_ox, tur_oy]));
+    let raw_barrel = resolve((&barrel_key, barrel_image, [barrel_ox, barrel_oy]));
+    let extra_turret_travel = |index: usize| {
+        recoil_extra
+            .and_then(|extras| extras.turrets.get(index))
+            .copied()
+            .unwrap_or(0.0)
+    };
+    let extra_barrel_travel = |index: usize| {
+        recoil_extra
+            .and_then(|extras| extras.barrels.get(index))
+            .copied()
+            .unwrap_or(0.0)
+    };
+    let barrel_meta = scene
+        .rules
+        .filter(|rules| rules.phobos())
+        .and_then(|rules| rules.object(type_id))
+        .and_then(|object| {
+            let count = object.extra_barrel_count().max(0) as usize;
+            let turret_count = object.extra_turret_count().max(0) as usize;
+            let extra_turrets = (0..turret_count)
+                .map(|index| {
+                    object
+                        .extra_turret_offset(index)
+                        .map(|flh| [flh.forward, flh.lateral, flh.height])
+                        .unwrap_or([0; 3])
+                })
+                .collect::<Vec<_>>();
+            let customized = count > 0
+                || object.barrel_offset() != 0
+                || object.barrel_over_turret().is_some()
+                || !extra_turrets.is_empty();
+            customized.then(|| {
+                let extras = (0..count)
+                    .map(|index| object.extra_barrel_offset(index))
+                    .collect::<Vec<_>>();
+                (
+                    object.barrel_offset(),
+                    extras,
+                    object.barrel_over_turret(),
+                    extra_turrets,
+                )
+            })
+        });
+    #[derive(Clone, Copy)]
+    enum GunLayerKind {
+        Turret,
+        Barrel,
+    }
+    // Shared by the VXL layers and the HD separate-part pictures: every
+    // emitted turret/barrel copy with its screen offset, in Phobos draw order.
+    let build_gun_layout = |base_turret: [f32; 2],
+                            base_barrel: [f32; 2],
+                            primary_anchor: [f32; 2],
+                            has_turret: bool,
+                            has_barrel: bool|
+     -> Vec<(GunLayerKind, [f32; 2])> {
+        if let Some((primary_offset, ref extras, over, ref extra_turrets)) = barrel_meta {
+            let turret_dir = ((turret_facing >> 14) & 3) as u8;
+            let barrel_over_turret = over.unwrap_or(turret_dir != 0 && turret_dir != 3);
+            let face_right = turret_dir == 0 || turret_dir == 1;
+            let layout_anchor = |offset: [i32; 3]| {
+                let (x, y) = crate::render::vxl_raster::turret_pivot_screen_offset_for_slope_state(
+                    offset,
+                    body_facing,
+                    slope_type,
+                    slope_blend_for_render_state(slope_state),
+                    1.0,
+                );
+                [x, y]
+            };
+            let extra_barrel_count = extras.len();
+            let build_group = |turret_slot: Option<usize>, shift: [f32; 2]| {
+                let turret_travel = match turret_slot {
+                    Some(slot) => extra_turret_travel(slot),
+                    None => recoil.0[0],
+                };
+                let turret_layer = has_turret.then(|| {
+                    let offset = recoil_offset(base_turret, turret_travel, turret_key.facing);
+                    (
+                        GunLayerKind::Turret,
+                        [offset[0] + shift[0], offset[1] + shift[1]],
+                    )
+                });
+                let mut barrels: Vec<(i32, usize, (GunLayerKind, [f32; 2]))> = Vec::new();
+                if has_barrel {
+                    for (order, (index, offset)) in std::iter::once((usize::MAX, primary_offset))
+                        .chain(extras.iter().copied().enumerate())
+                        .enumerate()
+                    {
+                        let travel = match (turret_slot, order) {
+                            (None, 0) => recoil.0[1],
+                            (None, order) => extra_barrel_travel(order - 1),
+                            (Some(slot), 0) => {
+                                extra_barrel_travel((slot + 1) * (extra_barrel_count + 1) - 1)
+                            }
+                            (Some(slot), order) => extra_barrel_travel(
+                                (slot + 1) * (extra_barrel_count + 1) + order - 1,
+                            ),
+                        };
+                        let shifted = recoil_offset(base_barrel, turret_travel, turret_key.facing);
+                        let mut shifted = recoil_offset(shifted, travel, barrel_key.facing);
+                        let (dx, dy) = crate::render::vxl_raster::barrel_lateral_screen_offset(
+                            offset,
+                            turret_key.facing,
+                            slope_type,
+                            slope_blend_for_render_state(slope_state),
+                            1.0,
+                        );
+                        shifted[0] += dx + shift[0];
+                        shifted[1] += dy + shift[1];
+                        let _ = index;
+                        barrels.push((offset, order, (GunLayerKind::Barrel, shifted)));
+                    }
+                }
+                barrels.sort_by(|a, b| {
+                    let order = if face_right {
+                        b.0.cmp(&a.0)
+                    } else {
+                        a.0.cmp(&b.0)
+                    };
+                    order.then(a.1.cmp(&b.1))
+                });
+                let mut layers = Vec::with_capacity(barrels.len() + 1);
+                if barrel_over_turret {
+                    if let Some(turret) = turret_layer {
+                        layers.push(turret);
+                    }
+                    layers.extend(barrels.into_iter().map(|(_, _, layer)| layer));
+                } else {
+                    layers.extend(barrels.into_iter().map(|(_, _, layer)| layer));
+                    if let Some(turret) = turret_layer {
+                        layers.push(turret);
+                    }
+                }
+                layers
+            };
+            let primary_layers = build_group(None, [0.0, 0.0]);
+            let mut groups: Vec<([i32; 3], [f32; 2], Vec<_>)> =
+                vec![(art_offset, layout_anchor(art_offset), primary_layers)];
+            for (slot, offset) in extra_turrets.iter().copied().enumerate() {
+                let anchor = layout_anchor(offset);
+                let shift = [anchor[0] - primary_anchor[0], anchor[1] - primary_anchor[1]];
+                groups.push((offset, anchor, build_group(Some(slot), shift)));
+            }
+            // Phobos sorts extra turrets by height Z, then projected screen Y,
+            // then screen X (`Hooks.MatrixOp.cpp`).
+            groups.sort_by(|a, b| {
+                a.0[2]
+                    .cmp(&b.0[2])
+                    .then(a.1[1].total_cmp(&b.1[1]))
+                    .then(a.1[0].total_cmp(&b.1[0]))
+            });
+            groups.into_iter().flat_map(|(_, _, group)| group).collect()
+        } else {
+            let turret_layer = has_turret.then(|| {
+                (
+                    GunLayerKind::Turret,
+                    recoil_offset(base_turret, recoil.0[0], turret_key.facing),
+                )
+            });
+            let barrel_layer = has_barrel.then(|| {
+                (
+                    GunLayerKind::Barrel,
+                    recoil_offset(base_barrel, recoil.0[1], barrel_key.facing),
+                )
+            });
+            let [first, second] =
+                native_turret_barrel_order(turret_facing, (0u8, turret_layer), (1u8, barrel_layer));
+            [first, second]
+                .into_iter()
+                .filter_map(|(_, layer)| layer)
+                .collect()
+        }
+    };
+    let (vxl_turret_base, vxl_barrel_base) = if ground_pose.is_some() {
+        ([0.0, 0.0], [0.0, 0.0])
+    } else {
+        ([tur_ox, tur_oy], [barrel_ox, barrel_oy])
+    };
+    let vxl_layout = build_gun_layout(
+        vxl_turret_base,
+        vxl_barrel_base,
+        vxl_turret_base,
+        raw_turret.is_some(),
+        raw_barrel.is_some(),
+    );
+    let gun_layers: Vec<_> = vxl_layout
+        .iter()
+        .filter_map(|(kind, offset)| {
+            let (entry, source, _) = match kind {
+                GunLayerKind::Turret => raw_turret?,
+                GunLayerKind::Barrel => raw_barrel?,
+            };
+            Some((entry, source, *offset))
+        })
+        .collect();
+    let turret_layers = || gun_layers.iter().copied();
     let ground_shadow = prepare_ground_unit_shadow(
         poses,
         images.flushes(),
@@ -3369,10 +3736,63 @@ fn emit_turret_unit_sprites(
         };
         super::hd_units::push_picture(body, part, [center_x, center_y], pieces);
         if let Some(gun) = gun {
-            // Ahead of a pose, whose matrices carry the voxel parts' offset.
-            let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
-            let turret_center = [center_x + ox, center_y + oy];
-            super::hd_units::push_picture(gun, part, turret_center, pieces);
+            use super::hd_units::GunPicture;
+            match gun {
+                GunPicture::Whole(gun) => {
+                    if barrel_meta.is_some() {
+                        // Phobos extra turrets repeat the combined gun picture;
+                        // the pack has no separate barrel picture to split here.
+                        let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
+                        let hd_layout =
+                            build_gun_layout([ox, oy], [0.0, 0.0], [ox, oy], true, false);
+                        for (kind, offset) in hd_layout {
+                            if matches!(kind, GunLayerKind::Turret) {
+                                super::hd_units::push_picture(
+                                    gun,
+                                    part,
+                                    [center_x + offset[0], center_y + offset[1]],
+                                    pieces,
+                                );
+                            }
+                        }
+                    } else {
+                        // Ahead of a pose, whose matrices carry the voxel parts' offset.
+                        let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
+                        let turret_center = [center_x + ox, center_y + oy];
+                        super::hd_units::push_picture(gun, part, turret_center, pieces);
+                    }
+                }
+                GunPicture::Parts { turret, barrel } => {
+                    let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
+                    let (pivot_x, pivot_y) = crate::render::vxl_raster::barrel_pivot_screen_offset(
+                        art_offset,
+                        body_facing,
+                        barrel_key.facing,
+                        slope_type,
+                        slope_blend_for_render_state(slope_state),
+                        barrel_key.barrel_pitch,
+                    );
+                    let hd_layout = build_gun_layout(
+                        [ox, oy],
+                        [ox + pivot_x, oy + pivot_y],
+                        [ox, oy],
+                        true,
+                        true,
+                    );
+                    for (kind, offset) in hd_layout {
+                        let entry = match kind {
+                            GunLayerKind::Turret => turret,
+                            GunLayerKind::Barrel => barrel,
+                        };
+                        super::hd_units::push_picture(
+                            entry,
+                            part,
+                            [center_x + offset[0], center_y + offset[1]],
+                            pieces,
+                        );
+                    }
+                }
+            }
         }
     } else {
         let body = body_entry_opt.map(|(entry, source)| (entry, source, [0.0, 0.0]));

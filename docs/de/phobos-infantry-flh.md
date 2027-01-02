@@ -51,7 +51,13 @@ Bei nummeriertem Layout (Phobos `MultiWeapon` ist an oder
 `PrimaryFireFLH` und Slot 1 `SecondaryFireFLH`. Das Präfix `Elite` wählt die
 Elite-Burst-Zeile; fehlt sie, füllt sie die Basiszeile, wie bei der
 gewöhnlichen `Burst.FLH`-Tabelle. `Burst0`, `Burst1`, ... sind Burst-Indizes
-ohne führende Nullen.
+ohne führende Nullen. VERA20K folgt Phobos' `ParseBurstFLHs` und liest jeden
+Waffenslot fortlaufend ab `Burst0`; beim ersten Index, an dem sowohl Basis-
+als auch Elite-Schlüssel fehlen, endet die Tabelle, sodass spätere
+lückenhafte `BurstN`-Zeilen ignoriert werden. Ein nur elitärer Index lässt
+Phobos einen leeren Basis-Eintrag anlegen, der als Nullkoordinate aufgelöst
+wird: VERA20K liefert ebenfalls `[0,0,0]` für die Basisabfrage, während die
+Eliteabfrage die Elite-Zeile nutzt.
 
 ## Suchreihenfolge
 
@@ -102,6 +108,4 @@ Burst und dann Waffen-FLH, während `laser_tracking_update` die Quelle über
 
 ## Reste
 
-- Der gemeinsame `Burst.FLH`-Parser von VERA20K akzeptiert lückenhafte `BurstN`-Zeilen nach einem fehlenden Index; Phobos' `ParseBurstFLHs` bricht für einen Waffenslot beim ersten fehlenden `BurstN` ab. Ein geschriebenes `Burst1` ohne `Burst0` wirkt deshalb in VERA20K, während Phobos es ignoriert.
-- Ist nur `Elite...BurstN` ohne Basiszeile geschrieben, legt Phobos einen leeren Eintrag in der Basistabelle an (ein Nicht-Elite-Burst findet also FLH null); VERA20K behält nur die Elite-Zeile, sodass ein Nicht-Elite-Burst auf den einfachen FLH oder Waffen-FLH zurückfällt. Mit beiden Zeilen oder nur der Basiszeile verhält es sich wie in Phobos.
 - Bei `MultiWeapon=yes` und `WeaponCount <= 0` lässt `ParseBurstFLHs` in Phobos die äußeren Haltungsvektoren leer, sodass `GetBurstFLH` keine Haltungstabelle wählt und der folgende Zugriff `pickedFLHs[weaponIndex]` außerhalb des Bereichs liegen kann. VERA20K wertet die Haltungssuche sicher als nicht gefunden und fällt auf den einfachen Haltungs-FLH oder den Waffen-FLH zurück.

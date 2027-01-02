@@ -1307,3 +1307,71 @@ fn an_unarmed_mover_in_the_reach_block_drops_its_target_and_walks_toward_it() {
         "the destination lies in the mover's zone (rx {rx})"
     );
 }
+
+/// Phobos `Ext/Unit/Hooks.Unload.cpp:38-46,73-86`: a harvester with a radio
+/// link or active unload stays on the harvester arm; `Deploy.NoTiberium`
+/// keeps a loaded one there too, while an empty or unlocked one can deploy.
+#[test]
+fn phobos_harvester_unload_branch_covers_links_unload_and_deploy_no_tiberium() {
+    use super::mission_handlers::phobos_harvester_unload_branch as branch;
+    assert!(branch(true, false, false, false), "radio link");
+    assert!(branch(false, true, false, false), "active unload");
+    assert!(branch(false, false, true, true), "loaded Deploy.NoTiberium");
+    assert!(
+        !branch(false, false, true, false),
+        "empty Deploy.NoTiberium"
+    );
+    assert!(!branch(false, false, false, true), "loaded without the key");
+    assert!(!branch(false, false, false, false), "plain deployer");
+}
+
+#[test]
+fn phobos_deploy_fire_no_passenger_requires_idle_handler_state() {
+    use crate::sim::deploy::unit_fires_on_deploy;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=DFIRE\n1=DFIRESKIP\n\
+         [DFIRE]\nStrength=100\nDeployFire=yes\nPassengers=2\n\
+         Deploy.NoPassenger=yes\nDeploy.SkipPassengerUnload=no\n\
+         [DFIRESKIP]\nStrength=100\nDeployFire=yes\nPassengers=2\n\
+         Deploy.NoPassenger=no\nDeploy.SkipPassengerUnload=yes\n",
+    ))
+    .unwrap();
+    let mut interner = crate::sim::intern::test_interner();
+    let mut entity = GameEntity::test_default(1, "DFIRE", "Americans", 0, 0);
+    entity.set_type_ref_for_test(interner.intern("DFIRE"));
+    assert!(unit_fires_on_deploy(&interner, &entity, Some(0), &rules));
+    assert!(!unit_fires_on_deploy(&interner, &entity, Some(1), &rules));
+    assert!(!unit_fires_on_deploy(&interner, &entity, None, &rules));
+
+    entity.set_type_ref_for_test(interner.intern("DFIRESKIP"));
+    assert!(unit_fires_on_deploy(&interner, &entity, Some(3), &rules));
+}
+
+#[test]
+fn phobos_deploy_no_passenger_requires_idle_handler_state() {
+    use super::mission_handlers::phobos_simple_deployer_skips_passengers as skips;
+    use crate::rules::ini_parser::IniFile;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=SDEP\n\
+         [SDEP]\nStrength=100\nPassengers=2\nIsSimpleDeployer=yes\n\
+         Deploy.NoPassenger=yes\nDeploy.SkipPassengerUnload=no\n",
+    ))
+    .unwrap();
+    let object = rules.object("SDEP").expect("SDEP");
+    assert!(skips(object, 0, Some(0)));
+    assert!(
+        !skips(object, 0, Some(1)),
+        "non-idle handler keeps transport arm"
+    );
+    assert!(!skips(object, 0, None));
+    assert!(!skips(object, 1, Some(0)));
+
+    let always = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=SDEP\n\
+         [SDEP]\nStrength=100\nPassengers=2\nIsSimpleDeployer=yes\n\
+         Deploy.NoPassenger=no\nDeploy.SkipPassengerUnload=yes\n",
+    ))
+    .unwrap();
+    let object = always.object("SDEP").expect("SDEP");
+    assert!(skips(object, 1, Some(3)));
+}

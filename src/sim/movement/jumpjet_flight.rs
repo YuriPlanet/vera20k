@@ -200,7 +200,6 @@ impl JumpjetFlightParams {
     }
 
     /// See the field.
-    #[cfg(any(test, feature = "test-support"))]
     pub const fn accel_bits(&self) -> u32 {
         self.accel_bits
     }
@@ -348,7 +347,6 @@ impl JumpjetFlight {
     }
 
     /// See the field.
-    #[cfg(any(test, feature = "test-support"))]
     pub const fn current_speed_bits(&self) -> u64 {
         self.current_speed_bits
     }

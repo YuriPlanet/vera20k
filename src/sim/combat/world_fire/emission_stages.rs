@@ -276,6 +276,7 @@ pub(super) fn emit_disk_laser(
         rof_weapon,
         next_index,
         rof_occupant,
+        false,
     );
     shot_phases::rearm_firer(
         &mut substrate.entities,
@@ -285,6 +286,7 @@ pub(super) fn emit_disk_laser(
         binary_frame,
         next_index,
         alternate_single_burst,
+        false,
         |_| rof,
     );
     let weapon_id = interner.intern(selected.weapon_id);
@@ -671,6 +673,7 @@ pub(super) fn schedule_rearm_and_last_fire(
     burst: crate::sim::combat::burst::WeaponBurst,
     binary_frame: u32,
     alternate_single_burst: bool,
+    force_full_rearm: bool,
 ) {
     // GetROF (`0x006FCFA0`) reads its weapon through GetWeapon (vt+0x3F8,
     // `0x006FCFCA`), after the advance above. Preserve a missing weapon:
@@ -702,6 +705,7 @@ pub(super) fn schedule_rearm_and_last_fire(
         rof_weapon,
         next_index,
         rof_occupant,
+        force_full_rearm,
     );
 
     // `0x006FF274..0x006FF2CB`, all on the firer: the burst step around GetROF,
@@ -722,6 +726,7 @@ pub(super) fn schedule_rearm_and_last_fire(
         binary_frame,
         next_index,
         alternate_single_burst,
+        force_full_rearm,
         |_| shot_phases::berserk_rearm(rules, obj, berserk, rof),
     );
     if let Some(last_fire) = substrate.entities.last_fire_frame_mut(snap.stable_id) {

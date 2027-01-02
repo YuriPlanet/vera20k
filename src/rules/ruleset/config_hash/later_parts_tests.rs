@@ -74,6 +74,23 @@ fn phobos_build_limit_group_part_is_droppable_for_saves_of_its_layout() {
 }
 
 #[test]
+fn ammo_add_on_deploy_is_folded_by_the_later_vehicle_part() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\nAmmo.AddOnDeploy=3\n",
+    ))
+    .unwrap();
+    let index = LATER_PARTS
+        .iter()
+        .position(|part| part.tag == "phobos-infantry-vehicle-extensions-v1")
+        .expect("later parts");
+    let part = &LATER_PARTS[index];
+    let through_layout = &LATER_PARTS[..=index];
+    let without = rules.digest_with(&LATER_PARTS[..index]);
+    assert_ne!(rules.digest_with(through_layout), without);
+    assert!(rules.matches_without_newest(through_layout, part.under, without));
+}
+
+#[test]
 fn a_part_that_folds_nothing_keeps_the_digest_and_its_tag_goes_in_with_a_value() {
     let rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
     let none = rules.digest_with(&[]);

@@ -67,8 +67,7 @@ pub(crate) fn is_evacuation_civilian(
     !entities.nominal_survivor(id)
         && entities.get(id).is_some_and(|entity| {
             entity.category().is_infantry()
-                && entity_object_type(interner, entity, rules)
-                    .is_some_and(|object| object.civilian)
+                && entity_object_type(interner, entity, rules).is_some_and(|object| object.civilian)
         })
 }
 
@@ -490,8 +489,7 @@ impl Simulation {
             }
         }
         // SHP vehicles also need animation for walk/attack frame cycling.
-        if !uses_voxel && (category.is_unit() || category.is_aircraft())
-        {
+        if !uses_voxel && (category.is_unit() || category.is_aircraft()) {
             hot.install_animation(Animation::new(SequenceKind::Stand));
         }
         if category.is_structure() {

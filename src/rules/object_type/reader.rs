@@ -19,7 +19,7 @@ use super::SelfHealGainType;
 use super::clamp_initial_strength;
 use super::{
     AbilityFlags, AircraftEdgeMode, BarrelVoxelOffsets, BuildCategory,
-    BuildingHiddenOccupancyProfile,
+    BuildingHiddenOccupancyProfile, SlaveChangeOwnerType,
 };
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
 use super::{DEFAULT_MAX_GUARD_RANGE_LEPTONS, InfantryPips, ObjectCategory, ObjectType};
@@ -1427,6 +1427,137 @@ impl ObjectType {
             } else {
                 0
             },
+            ammo_auto_deploy_min: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_int("Ammo.AutoDeployMinimumAmount", -1))
+            } else {
+                -1
+            },
+            ammo_auto_deploy_max: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_int("Ammo.AutoDeployMaximumAmount", -1))
+            } else {
+                -1
+            },
+            ammo_deploy_unlock_min: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_int("Ammo.DeployUnlockMinimumAmount", -1))
+            } else {
+                -1
+            },
+            ammo_deploy_unlock_max: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_int("Ammo.DeployUnlockMaximumAmount", -1))
+            } else {
+                -1
+            },
+            amphibious_enter: phobos_read(|| {
+                section.read_phobos_nullable_bool("AmphibiousEnter", None)
+            }),
+            amphibious_unload: phobos_read(|| {
+                section.read_phobos_nullable_bool("AmphibiousUnload", None)
+            }),
+            image_condition_yellow: phobos_read(|| {
+                section
+                    .read_type_name("Image.ConditionYellow", 0x80)
+                    .map(str::to_owned)
+            }),
+            image_condition_red: phobos_read(|| {
+                section
+                    .read_type_name("Image.ConditionRed", 0x80)
+                    .map(str::to_owned)
+            }),
+            water_image_condition_yellow: if category == ObjectCategory::Vehicle {
+                phobos_read(|| {
+                    section
+                        .read_type_name("WaterImage.ConditionYellow", 0x80)
+                        .map(str::to_owned)
+                })
+            } else {
+                None
+            },
+            water_image_condition_red: if category == ObjectCategory::Vehicle {
+                phobos_read(|| {
+                    section
+                        .read_type_name("WaterImage.ConditionRed", 0x80)
+                        .map(str::to_owned)
+                })
+            } else {
+                None
+            },
+            jumpjet_tilt: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_nullable_bool("JumpjetTilt", None))
+            } else {
+                None
+            },
+            jumpjet_tilt_forward_accel_factor: if category == ObjectCategory::Vehicle {
+                phobos_read(|| {
+                    section.read_phobos_nullable_double("JumpjetTilt.ForwardAccelFactor", None)
+                })
+            } else {
+                None
+            },
+            jumpjet_tilt_forward_speed_factor: if category == ObjectCategory::Vehicle {
+                phobos_read(|| {
+                    section.read_phobos_nullable_double("JumpjetTilt.ForwardSpeedFactor", None)
+                })
+            } else {
+                None
+            },
+            jumpjet_tilt_sideways_rotation_factor: if category == ObjectCategory::Vehicle {
+                phobos_read(|| {
+                    section.read_phobos_nullable_double("JumpjetTilt.SidewaysRotationFactor", None)
+                })
+            } else {
+                None
+            },
+            jumpjet_tilt_sideways_speed_factor: if category == ObjectCategory::Vehicle {
+                phobos_read(|| {
+                    section.read_phobos_nullable_double("JumpjetTilt.SidewaysSpeedFactor", None)
+                })
+            } else {
+                None
+            },
+            turret_response: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_nullable_bool("TurretResponse", None))
+            } else {
+                None
+            },
+            deploy_skip_passenger_unload: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_bool("Deploy.SkipPassengerUnload", false))
+            } else {
+                false
+            },
+            deploy_no_passenger: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_bool("Deploy.NoPassenger", false))
+            } else {
+                false
+            },
+            deploy_no_tiberium: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_bool("Deploy.NoTiberium", false))
+            } else {
+                false
+            },
+            hover_drownable: if category == ObjectCategory::Vehicle {
+                phobos_read(|| section.read_phobos_nullable_bool("HoverDrownable", None))
+            } else {
+                None
+            },
+            default_mirage_disguises: if category == ObjectCategory::Vehicle {
+                phobos_read(|| {
+                    // Phobos `NullableVector<TerrainTypeClass*>::Read` resets
+                    // the override when the whole value is `<default>`; an
+                    // absent/cleared field falls back to `[General]`.
+                    if section
+                        .read_name("DefaultMirageDisguises", 2048)
+                        .is_some_and(|raw| raw.eq_ignore_ascii_case("<default>"))
+                    {
+                        return None;
+                    }
+                    crate::rules::laser_trail_type::read_name_tokens(
+                        section,
+                        "DefaultMirageDisguises",
+                    )
+                })
+            } else {
+                None
+            },
             // TechnoTypeClass::ReadINI71486A..7148B2, raw signed frames.
             // The retained section folds each reached pass with its current
             // member as the next default; no time conversion or clamp.
@@ -1463,6 +1594,7 @@ impl ObjectType {
             // ([`InfantryArt`]). Other types have no such field.
             crawls: category == ObjectCategory::Infantry,
             secondary_fire_sequence_land_only: None,
+            only_use_land_sequences: None,
             fire_up_frame: 0,
             fire_prone_frame: 0,
             secondary_fire_frame: 0,
@@ -1899,6 +2031,58 @@ impl ObjectType {
             // `[InfantryTypes]` section carries it.
             infantry_auto_deploy: if category == ObjectCategory::Infantry {
                 phobos_read(|| section.read_phobos_nullable_bool("InfantryAutoDeploy", None))
+            } else {
+                None
+            },
+            slaved_owner_when_master_killed: if category == ObjectCategory::Infantry {
+                phobos_read(|| {
+                    section.read_string_with(
+                        "Slaved.OwnerWhenMasterKilled",
+                        2048,
+                        SlaveChangeOwnerType::Killer,
+                        |current, raw| match raw.to_ascii_lowercase().as_str() {
+                            "suicide" => SlaveChangeOwnerType::Suicide,
+                            "master" => SlaveChangeOwnerType::Master,
+                            "killer" => SlaveChangeOwnerType::Killer,
+                            "neutral" => SlaveChangeOwnerType::Neutral,
+                            _ => current,
+                        },
+                    )
+                })
+            } else {
+                SlaveChangeOwnerType::Killer
+            },
+            slaved_free_sound: if category == ObjectCategory::Infantry {
+                phobos_read(|| {
+                    section
+                        .read_name("SlavesFreeSound", 0x80)
+                        .map(str::to_owned)
+                })
+            } else {
+                None
+            },
+            not_human_random_death_sequence: if category == ObjectCategory::Infantry {
+                phobos_read(|| {
+                    section.read_phobos_nullable_bool("NotHuman.RandomDeathSequence", None)
+                })
+            } else {
+                None
+            },
+            convert_deploy: if category == ObjectCategory::Infantry {
+                phobos_read(|| {
+                    section
+                        .read_type_name("Convert.Deploy", 0x80)
+                        .map(str::to_owned)
+                })
+            } else {
+                None
+            },
+            convert_undeploy: if category == ObjectCategory::Infantry {
+                phobos_read(|| {
+                    section
+                        .read_type_name("Convert.Undeploy", 0x80)
+                        .map(str::to_owned)
+                })
             } else {
                 None
             },

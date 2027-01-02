@@ -95,9 +95,7 @@ already succeeded.
 
 Known residuals: `FrozenStill`, `SetSpeedPercentage(0)` and `ResetLocomotor`
 have no VERA equivalent field, so the boarded passenger's persistent speed is
-not zeroed; `AmphibiousEnter`/`AmphibiousUnload` are not ported and treated as
-false, so `CanUnloadNow` is false on water and both unload branches take the
-water path. After a successful fast board, VERA ends that object's post-move
+not zeroed. After a successful fast board, VERA ends that object's post-move
 tail for the tick so edge-sound, scatter, piggyback and weapon tails do not
 run against a newly limboed entity; Phobos returns to the native Foot tail.
 `[General] Phobos=no` or a disabled player Phobos setting keeps vanilla

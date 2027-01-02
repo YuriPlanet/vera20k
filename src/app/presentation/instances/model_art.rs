@@ -78,6 +78,7 @@ fn model_entry(
     let pose = ModelPose {
         model: Arc::clone(model),
         matrices,
+        unit_copies: Vec::new(),
         gun: None,
         ramp: draw.ramp,
         frames: draw.frames,
@@ -285,6 +286,7 @@ pub(super) fn voxel_anim_model_entry(
             matrix,
             considered_aircraft: false,
             nodes,
+            unit_copies: Vec::new(),
         })
         .map(entry_of)
         .map(|entry| {

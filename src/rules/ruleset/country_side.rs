@@ -735,6 +735,117 @@ impl RuleSet {
                 .unwrap_or(self.general.secondary_fire_sequence_land_only)
     }
 
+    /// Phobos `OnlyUseLandSequences`, resolved like the water hook at
+    /// `0x0051D7E0`: the infantry image's ART value, then `[General]`,
+    /// defaulting to false. While true every water remap keeps its land
+    /// sequence.
+    pub fn only_use_land_sequences_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Infantry
+            && ty
+                .only_use_land_sequences()
+                .unwrap_or(self.general.only_use_land_sequences)
+    }
+
+    /// Phobos `NotHuman.RandomDeathSequence`: the infantry type's nullable
+    /// value, then `[General]`, default false. Only `NotHuman=yes` deaths
+    /// consume it.
+    pub fn not_human_random_death_sequence_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty.category == crate::rules::object_type::ObjectCategory::Infantry
+            && ty
+                .not_human_random_death_sequence()
+                .unwrap_or(self.general.not_human_random_death_sequence)
+    }
+
+    /// Phobos `[General] AmphibiousEnter` fallback with the VehicleType's
+    /// nullable override.
+    pub fn amphibious_enter_for(&self, ty: &ObjectType) -> bool {
+        self.phobos() && ty.amphibious_enter().unwrap_or(self.general.amphibious_enter)
+    }
+
+    /// Phobos `[General] AmphibiousUnload` fallback with the VehicleType's
+    /// nullable override.
+    pub fn amphibious_unload_for(&self, ty: &ObjectType) -> bool {
+        self.phobos() && ty.amphibious_unload().unwrap_or(self.general.amphibious_unload)
+    }
+
+    /// Phobos `HoverDrownable` with `[General]` default true.
+    pub fn hover_drownable_for(&self, ty: &ObjectType) -> bool {
+        self.phobos() && ty.hover_drownable().unwrap_or(self.general.hover_drownable)
+    }
+
+    /// Phobos jumpjet tilt switch: per-type nullable value, then
+    /// `[AudioVisual]`, default false.
+    pub fn jumpjet_tilt_for(&self, ty: &ObjectType) -> bool {
+        self.phobos() && ty.jumpjet_tilt().unwrap_or(self.general.jumpjet_tilt)
+    }
+
+    pub fn jumpjet_tilt_forward_accel_factor_for(&self, ty: &ObjectType) -> f64 {
+        ty.jumpjet_tilt_forward_accel_factor()
+            .unwrap_or(self.general.jumpjet_tilt_forward_accel_factor)
+    }
+
+    pub fn jumpjet_tilt_forward_speed_factor_for(&self, ty: &ObjectType) -> f64 {
+        ty.jumpjet_tilt_forward_speed_factor()
+            .unwrap_or(self.general.jumpjet_tilt_forward_speed_factor)
+    }
+
+    pub fn jumpjet_tilt_sideways_rotation_factor_for(&self, ty: &ObjectType) -> f64 {
+        ty.jumpjet_tilt_sideways_rotation_factor()
+            .unwrap_or(self.general.jumpjet_tilt_sideways_rotation_factor)
+    }
+
+    pub fn jumpjet_tilt_sideways_speed_factor_for(&self, ty: &ObjectType) -> f64 {
+        ty.jumpjet_tilt_sideways_speed_factor()
+            .unwrap_or(self.general.jumpjet_tilt_sideways_speed_factor)
+    }
+
+    pub fn default_mirage_disguises_for<'a>(&'a self, ty: &'a ObjectType) -> &'a [String] {
+        if !self.phobos() {
+            return self.general.default_mirage_disguises.as_slice();
+        }
+        ty.default_mirage_disguises()
+            .unwrap_or(self.general.default_mirage_disguises.as_slice())
+    }
+
+    /// Registered Vehicle targets of Phobos `Image.Condition*` and
+    /// `WaterImage.Condition*` on `object`, deduplicated by type id. These
+    /// are the model types presentation can draw for a damaged or
+    /// water-damaged unit, so asset coverage must preload them even when no
+    /// live object has that type.
+    pub fn phobos_condition_image_objects<'a>(
+        &'a self,
+        object: &'a ObjectType,
+    ) -> Vec<&'a ObjectType> {
+        if !self.phobos() {
+            return Vec::new();
+        }
+        let mut result = Vec::new();
+        for name in [
+            object.image_condition_yellow(),
+            object.image_condition_red(),
+            object.water_image_condition_yellow(),
+            object.water_image_condition_red(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let Some(target) =
+                self.object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, name)
+            else {
+                continue;
+            };
+            if !result
+                .iter()
+                .any(|known: &&ObjectType| known.id.eq_ignore_ascii_case(&target.id))
+            {
+                result.push(target);
+            }
+        }
+        result
+    }
+
     /// Phobos `MindControl.IgnoreSize`: the type's own nullable, then
     /// `[General]`, constructor default true; stock node counting when Phobos
     /// is off.

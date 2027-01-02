@@ -21,7 +21,8 @@ use crate::util::native_x87::NativeF64Bits;
 use crate::util::voxel_pose::{
     VxlSlopeBlend, compute_slope_blend_rotation, compute_slope_rotation,
     crash_fly_locomotor_matrix as voxel_crash_locomotor_matrix, fly_aircraft_attitude_matrix,
-    ground_locomotor_matrix, normal_fly_locomotor_matrix, voxel_body_facing, voxel_tilt_frame,
+    ground_locomotor_matrix, normal_fly_locomotor_matrix, voxel_body_facing,
+    voxel_table_rotation, voxel_tilt_frame,
 };
 use crate::util::voxel_slope::SLOPE_ROWS;
 
@@ -174,6 +175,69 @@ fn voxel_crash_rotation(step: u8, tilt: [f32; 2], aircraft_pitch: f32) -> Mat4 {
     let crash =
         fly_aircraft_attitude_matrix(voxel_crash_locomotor_matrix(step, tilt), aircraft_pitch);
     affine::matrix_product(voxel_camera_view(), crash).expect("finite voxel rotation")
+}
+
+/// `DirStruct(rad)` for the body-tilt hook (`Hooks.MatrixOp.cpp:487-508`):
+/// `SetRadian<65536>` truncates `rad / (-TwoPi / 65536)` toward zero, adds a
+/// quarter turn and keeps the low 16 bits.
+fn dir_struct_raw_from_radian(radian: f32) -> u16 {
+    let value = f64::from(radian);
+    let offset = if value.is_finite() {
+        let quotient = value / (-std::f64::consts::TAU / 65536.0);
+        // x86 cvttsd2si returns INT_MIN for NaN and out-of-range conversions.
+        if quotient >= f64::from(i32::MIN) && quotient < f64::from(i32::MAX) {
+            quotient as i32
+        } else {
+            i32::MIN
+        }
+    } else {
+        i32::MIN
+    };
+    offset.wrapping_add(16384) as u16
+}
+
+/// `DirStruct::GetValue<7>()`: the low 16-bit raw direction rounded to seven
+/// bits (`Dir.h:100-132`).
+fn dir_struct_value_128(raw: u16) -> u8 {
+    (((u32::from(raw >> 8) + 1) >> 1) & 0x7f) as u8
+}
+
+/// Phobos `JumpjetLocomotionClass_Draw_Matrix_JumpjetTilt` angle faces:
+/// `arsFace = DirStruct(ars).GetFacing<128>(96)` and the same for `arf`
+/// (`Hooks.MatrixOp.cpp:487-517`). A zero face means no rotation.
+pub fn jumpjet_tilt_faces(angles: [f32; 2], extra: [f32; 2]) -> [u8; 2] {
+    [
+        dir_struct_value_128(dir_struct_raw_from_radian(angles[0] + extra[0])).wrapping_add(96)
+            & 0x7f,
+        dir_struct_value_128(dir_struct_raw_from_radian(angles[1] + extra[1])).wrapping_add(96)
+            & 0x7f,
+    ]
+}
+
+/// `DirStruct::GetRadian<128>()` for a nonzero face from
+/// [`jumpjet_tilt_faces`], cast to `float` by `Matrix3D::RotateX/Y`.
+fn dir_struct_radian_128(face: u8) -> f32 {
+    let value = face.wrapping_add(32) & 0x7f;
+    let direction = i32::from(value) - 32;
+    (f64::from(direction) * (-std::f64::consts::TAU / 128.0)) as f32
+}
+
+/// Phobos `JumpjetLocomotionClass_Draw_Matrix_JumpjetTilt`
+/// (`Hooks.MatrixOp.cpp:436-510`): the facing matrix, then `RotateX` by the
+/// quantized sideways face when nonzero and `RotateY` by the quantized
+/// forwards face when nonzero, before the camera.
+fn voxel_jumpjet_phobos_rotation(step: u8, angles: [f32; 2], extra: [f32; 2]) -> Mat4 {
+    let [sideways, forwards] = jumpjet_tilt_faces(angles, extra);
+    let mut body = voxel_body_facing(step);
+    if sideways != 0 {
+        let (sin, cos) = voxel_table_rotation(dir_struct_radian_128(sideways));
+        body = affine::rotate_x(body, sin, cos);
+    }
+    if forwards != 0 {
+        let (sin, cos) = voxel_table_rotation(dir_struct_radian_128(forwards));
+        body = affine::rotate_y(body, sin, cos);
+    }
+    affine::matrix_product(voxel_camera_view(), body).expect("finite voxel rotation")
 }
 
 /// Normal-flight `FlyLocomotionClass::Draw_Matrix @ 0x004CF610` uses
@@ -355,6 +419,9 @@ pub enum BodyTilt {
         angles: [f32; 2],
         half_sizes: [f32; 2],
     },
+    /// Phobos `JumpjetTilt=`: the native Jumpjet tilt angles with the
+    /// locomotion speed/acceleration/turn tilt added as roll and pitch.
+    JumpjetPhobos { angles: [f32; 2], extra: [f32; 2] },
     /// `RocketLocomotionClass::Draw_Matrix` (`0x00663470`): CurrentPitch in
     /// radians above the horizon.
     Rocket(f32),
@@ -435,6 +502,9 @@ fn voxel_params_draw_rotation(params: &VxlRenderParams, step: u8) -> Mat4 {
             voxel_jumpjet_tilt_locomotor_matrix(step, angles, half_sizes),
         )
         .expect("finite tilt matrix"),
+        Some(BodyTilt::JumpjetPhobos { angles, extra }) => {
+            voxel_jumpjet_phobos_rotation(step, angles, extra)
+        }
         Some(BodyTilt::Rocket(pitch)) => affine::matrix_product(
             voxel_camera_view(),
             voxel_rocket_locomotor_matrix(step, pitch),
@@ -546,6 +616,32 @@ pub fn turret_pivot_screen_offset(
     )
 }
 
+/// Apply the Phobos per-part recoil and lateral `BarrelOffset` translations
+/// to voxel-space camera matrices `[body, turret, barrel]` (draw matrices
+/// already carry the camera, whose left multiplication preserves each local
+/// basis column). `turret_travel` translates the turret and its barrel along
+/// local `-X`; `barrel_travel` adds the barrel's own local `-X` recoil;
+/// `barrel_lateral_leptons` translates the barrel along local `Y` by the
+/// native lepton scale (`Hooks.MatrixOp.cpp:145-182`).
+pub fn apply_phobos_unit_part_recoil(
+    matrices: &mut [Mat4; 3],
+    turret_travel: f32,
+    barrel_travel: f32,
+    barrel_lateral_leptons: i32,
+) {
+    if turret_travel != 0.0 {
+        matrices[1] = affine::translate_axis(matrices[1], 0, -turret_travel);
+        matrices[2] = affine::translate_axis(matrices[2], 0, -turret_travel);
+    }
+    if barrel_lateral_leptons != 0 {
+        let lateral = turret_offset_units(barrel_lateral_leptons);
+        matrices[2] = affine::translate_axis(matrices[2], 1, lateral);
+    }
+    if barrel_travel != 0.0 {
+        matrices[2] = affine::translate_axis(matrices[2], 0, -barrel_travel);
+    }
+}
+
 /// Blend-aware form of [`turret_pivot_screen_offset`]. The optional blend is
 /// consumed by the same quaternion-SLERP matrix helper as VXL limb rastering,
 /// so a separated turret/barrel pivot cannot lead the hull to its destination
@@ -605,6 +701,42 @@ pub fn barrel_pivot_screen_offset(
     let turret =
         voxel_draw_rotation_for_state(slope_type, slope_blend, voxel_facing_step(turret_facing));
     let disp = turret.transform_vector3(pitched - t);
+    (disp.x, -disp.y)
+}
+
+/// Screen displacement of a barrel translated sideways in the turret's own
+/// frame by Phobos `BarrelOffset=` / `ExtraBarrelOffsetN=` voxel pixels.
+/// Positive offsets move left in the model, which the camera projects onto
+/// screen.
+pub fn barrel_lateral_screen_offset(
+    offset_px: i32,
+    turret_facing: u8,
+    slope_type: u8,
+    slope_blend: Option<VxlSlopeBlend>,
+    scale: f32,
+) -> (f32, f32) {
+    if offset_px == 0 {
+        return (0.0, 0.0);
+    }
+    let chain =
+        voxel_draw_rotation_for_state(slope_type, slope_blend, voxel_facing_step(turret_facing));
+    let disp = chain.transform_vector3(Vec3::new(0.0, turret_offset_units(offset_px), 0.0));
+    (disp.x * scale, -disp.y * scale)
+}
+
+/// Screen displacement of one recoiling gun part along its local forward
+/// axis (`-TravelSoFar` in Phobos `UnitClass_DrawAsVXL`), in pixels.
+pub fn recoil_screen_offset(
+    travel: f32,
+    facing: u8,
+    slope_type: u8,
+    slope_blend: Option<VxlSlopeBlend>,
+) -> (f32, f32) {
+    if travel == 0.0 {
+        return (0.0, 0.0);
+    }
+    let chain = voxel_draw_rotation_for_state(slope_type, slope_blend, voxel_facing_step(facing));
+    let disp = chain.transform_vector3(Vec3::new(-travel, 0.0, 0.0));
     (disp.x, -disp.y)
 }
 
@@ -2102,6 +2234,43 @@ mod aircraft_attitude_tests {
     }
 
     #[test]
+    fn phobos_barrel_offset_and_recoil_rotate_with_turret_facing() {
+        assert_eq!(barrel_lateral_screen_offset(0, 0, 0, None, 1.0), (0.0, 0.0));
+        assert_eq!(recoil_screen_offset(0.0, 0, 0, None), (0.0, 0.0));
+        let side = barrel_lateral_screen_offset(16, 0, 0, None, 1.0);
+        let side_opposite = barrel_lateral_screen_offset(16, 128, 0, None, 1.0);
+        assert!(side.0.hypot(side.1) > 1.0);
+        assert!(
+            (side.0 + side_opposite.0).abs() < 0.01,
+            "side={side:?} opposite={side_opposite:?}"
+        );
+        assert!((side.1 + side_opposite.1).abs() < 0.01);
+        let recoil = recoil_screen_offset(8.0, 0, 0, None);
+        let recoil_opposite = recoil_screen_offset(8.0, 128, 0, None);
+        assert!(recoil.0.hypot(recoil.1) > 1.0);
+        assert!((recoil.0 + recoil_opposite.0).abs() < 0.01);
+        assert!((recoil.1 + recoil_opposite.1).abs() < 0.01);
+        assert_ne!(side, recoil);
+    }
+
+    #[test]
+    fn phobos_part_recoil_moves_the_turret_and_barrel_along_their_local_axes() {
+        let base = Mat4::from_rotation_z(0.5);
+        let mut matrices = [base; 3];
+        apply_phobos_unit_part_recoil(&mut matrices, 2.0, 3.0, 16);
+        assert_eq!(matrices[0], base);
+        let turret_shift = matrices[1].w_axis.truncate() - base.w_axis.truncate();
+        assert!((turret_shift + base.x_axis.truncate() * 2.0).length() < 0.01);
+        let barrel_shift = matrices[2].w_axis.truncate() - base.w_axis.truncate();
+        let expected =
+            -base.x_axis.truncate() * 5.0 + base.y_axis.truncate() * turret_offset_units(16);
+        assert!(
+            (barrel_shift - expected).length() < 0.01,
+            "barrel shift {barrel_shift:?} expected {expected:?}"
+        );
+    }
+
+    #[test]
     fn kratos_aircraft_pitch_appends_rotate_y_after_crash_fly_matrix() {
         let base = voxel_crash_locomotor_matrix(10, [0.2, 0.1]);
         let expected = fly_aircraft_attitude_matrix(base, 0.3);
@@ -2120,6 +2289,57 @@ mod aircraft_attitude_tests {
         for column in 0..4 {
             for row in 0..4 {
                 assert!((draw.col(column)[row] - expected_draw.col(column)[row]).abs() < 1e-5);
+            }
+        }
+    }
+
+    /// Phobos `JumpjetLocomotionClass_Draw_Matrix_JumpjetTilt`
+    /// (`Hooks.MatrixOp.cpp:487-517`): the body matrix turns by the `DirStruct`
+    /// seven-bit faces, not the raw angles: zero angle is no rotation, and
+    /// each face round-trips through `GetRadian<128>()` to the same `RotateX`
+    /// or `RotateY` product the hook builds.
+    #[test]
+    fn phobos_jumpjet_tilt_quantizes_to_dir_struct_faces() {
+        assert_eq!(jumpjet_tilt_faces([0.0, 0.0], [0.0, 0.0]), [0, 0]);
+        assert_eq!(jumpjet_tilt_faces([1e-4, -1e-4], [0.0, 0.0]), [0, 0]);
+        for face in 0..128u8 {
+            let angle = dir_struct_radian_128(face);
+            assert_eq!(
+                jumpjet_tilt_faces([angle, 0.0], [0.0, 0.0])[0],
+                face,
+                "sideways face {face}"
+            );
+            assert_eq!(
+                jumpjet_tilt_faces([0.0, angle], [0.0, 0.0])[1],
+                face,
+                "forwards face {face}"
+            );
+        }
+        let angles = [0.05, 0.03];
+        let extra = [0.02, 0.05];
+        let faces = jumpjet_tilt_faces(angles, extra);
+        let expected_sideways =
+            dir_struct_value_128(dir_struct_raw_from_radian(angles[0] + extra[0]))
+                .wrapping_add(96)
+                & 0x7f;
+        let expected_forwards =
+            dir_struct_value_128(dir_struct_raw_from_radian(angles[1] + extra[1]))
+                .wrapping_add(96)
+                & 0x7f;
+        assert_eq!(faces, [expected_sideways, expected_forwards]);
+        assert_ne!(faces[0], 0);
+        assert_ne!(faces[1], 0);
+
+        let mut body = voxel_body_facing(12);
+        let (sin, cos) = voxel_table_rotation(dir_struct_radian_128(faces[0]));
+        body = affine::rotate_x(body, sin, cos);
+        let (sin, cos) = voxel_table_rotation(dir_struct_radian_128(faces[1]));
+        body = affine::rotate_y(body, sin, cos);
+        let expected = affine::matrix_product(voxel_camera_view(), body).unwrap();
+        let actual = voxel_jumpjet_phobos_rotation(12, angles, extra);
+        for column in 0..4 {
+            for row in 0..4 {
+                assert!((actual.col(column)[row] - expected.col(column)[row]).abs() < 1e-6);
             }
         }
     }

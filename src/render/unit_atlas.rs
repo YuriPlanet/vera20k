@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 #[path = "unit_shadow_cache.rs"]
 mod shadow_cache;
+pub(super) use shadow_cache::masked_shadow_sprite;
 pub use shadow_cache::{ShadowBody, UnitShadowPart, composite_mask_part};
 
 #[path = "unit_hd.rs"]
@@ -77,13 +78,13 @@ pub enum PoseTilt {
         aircraft_pitch: f32,
     },
     /// An Extended flight keeps its interpolated yaw through voxel rasterization.
-    Flight {
-        facing: u16,
-        angles: [f32; 3],
-    },
+    Flight { facing: u16, angles: [f32; 3] },
     /// `JumpjetLocomotionClass`'s `TiltCrashJumpjet=` arm (`0x0054DCC0`), with
     /// the same roll and pitch.
     Jumpjet([f32; 2]),
+    /// Phobos `JumpjetTilt=`: native Jumpjet tilt plus the extra roll/pitch
+    /// from speed, acceleration and turn difference.
+    JumpjetPhobos { angles: [f32; 2], extra: [f32; 2] },
     /// `RocketLocomotionClass::Draw_Matrix` (`0x00663470`): CurrentPitch in
     /// radians above the horizon, never zero here.
     Rocket(f32),
@@ -709,7 +710,7 @@ impl Resident {
                     );
                     return;
                 };
-let page = self.page_slots.len();
+                let page = self.page_slots.len();
                 log::debug!("Unit atlas page {page} ({}x{})", size[0], size[1]);
                 self.page_slots.push(PageSlot {
                     size,
@@ -1510,6 +1511,53 @@ impl UnitModel {
     /// independently of the selected model's own UseBuffer default.
     /// `depth` rasterizes the requested part, or each part of a Composite,
     /// on the shared depth map; the parts that only size its padding draw clear.
+    /// Phobos `JumpjetTilt=` shadow: the selected shadow sections rendered
+    /// with the raw computed `[sideways, forwards]` rotation. Returns the
+    /// sprite, native draw bounds and the rotated stencil center used by
+    /// low-flight body masking.
+    pub(in crate::render) fn render_shadow_pose(
+        &self,
+        key: &UnitSpriteKey,
+        tilt: [f32; 2],
+        hd: bool,
+    ) -> Option<(VxlSprite, Option<[i32; 4]>, Option<[f32; 2]>)> {
+        let shadow = self.shadow?;
+        let body = self.body.as_ref()?;
+        let params = VxlRenderParams {
+            frame: 0,
+            facing: key.facing,
+            slope_type: key.slope_type,
+            light: self.light,
+            ..VxlRenderParams::default()
+        };
+        let sprite = vxl_raster::shadow::render_sections_with_hd_tilt(
+            body.vxl(),
+            body.hva(),
+            &params,
+            shadow.sections(),
+            shadow.base_scale(),
+            hd,
+            Some(tilt),
+        )?;
+        let bounds = Some([
+            sprite.offset_x as i32,
+            sprite.offset_y as i32,
+            sprite.width as i32,
+            sprite.height as i32,
+        ]);
+        let center = shadow.sections().first().and_then(|section| {
+            vxl_raster::shadow::center_with_tilt(
+                body.vxl(),
+                body.hva(),
+                &params,
+                section.index,
+                shadow.base_scale(),
+                Some(tilt),
+            )
+        });
+        Some((sprite, bounds, center))
+    }
+
     pub fn render_styled(
         &self,
         key: &UnitSpriteKey,
@@ -1824,6 +1872,9 @@ impl UnitModel {
                 half_sizes: crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes(body.vxl())
                     .unwrap_or([0.0; 2]),
             },
+            PoseTilt::JumpjetPhobos { angles, extra } => {
+                vxl_raster::BodyTilt::JumpjetPhobos { angles, extra }
+            }
             PoseTilt::Rocket(pitch) => vxl_raster::BodyTilt::Rocket(pitch),
             PoseTilt::Ground(_) => unreachable!("ground parts returned above"),
         };

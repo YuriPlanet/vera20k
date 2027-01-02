@@ -3,9 +3,9 @@
 #[path = "jumpjet_flight.rs"]
 pub mod jumpjet_flight;
 
-use jumpjet_flight::{FlightOwnerKind, STATE_ASCEND, STATE_DESCEND};
 use super::state::coord_cell;
 use crate::sim::sim_geo::{DriveCoord, WorldCoordinate, cell_center};
+use jumpjet_flight::{FlightOwnerKind, STATE_ASCEND, STATE_DESCEND};
 
 /// Persistent jumpjet instance fields.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -105,6 +105,11 @@ impl JumpjetRuntime {
 
     pub fn flight(&self) -> jumpjet_flight::JumpjetFlight {
         self.flight
+    }
+
+    /// Current flight speed (`JumpjetLocomotionClass+0x70`) as binary64.
+    pub fn current_speed(&self) -> f64 {
+        f64::from_bits(self.flight.current_speed_bits())
     }
 
     pub fn landing_latched(&self) -> bool {
@@ -255,6 +260,15 @@ impl JumpjetRuntime {
             self.flight.lift_to(self.params.height());
         }
         MoveToOutcome { lifted }
+    }
+
+    /// Phobos `UnitExt::DepletedAmmoActions` cancels an auto-deploy while the
+    /// simple deployer is still airborne by forcing a Jumpjet's `State` back
+    /// to `Ascending`. Keep the cruise height target set as a normal take-off
+    /// does so the next Process climbs instead of immediately holding at zero.
+    pub fn force_ascending(&mut self) {
+        self.phase = STATE_ASCEND;
+        self.flight.lift_to(self.params.height());
     }
 
     pub fn stop_moving(&mut self, host: &mut impl JumpjetOrderHost) -> StopOutcome {

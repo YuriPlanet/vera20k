@@ -129,6 +129,10 @@ pub struct RofQuery<'a> {
     pub live: LiveParticles,
     /// The burst index (`+0x3B8`) as the caller left it.
     pub burst_index: i32,
+    /// Phobos `ForceFullRearmDelay` (`TechnoExt`): `GetROF` skips the
+    /// mid-burst branch (`0x6FD054` jumps to `0x6FD09E`) and pays the full
+    /// rearm interval instead.
+    pub force_full_rearm: bool,
     /// A Unit's `BurstDelay0..3=`; `None` for every other class.
     pub unit_burst_delays: Option<[i32; 4]>,
     /// The owner's ROF bias (`House+0x1A8`).
@@ -209,11 +213,17 @@ pub fn get_rof(query: &RofQuery<'_>, rng: &mut SimRng) -> i32 {
         }
         return weapon.rof;
     }
-    if query.burst_index < weapon.burst {
+    if !query.force_full_rearm && query.burst_index < weapon.burst {
         // Phobos `TechnoClass_RearmDelay_BurstDelays` (`0x006FD05E`): index 0
-        // has no burst delay to wait out, so it answers 0 without a draw.
-        if query.burst_index == 0 && query.rof_random_delay.is_some() {
-            return 0;
+        // has no burst delay to wait out, so it answers 0 without a draw;
+        // later indices read `WeaponTypeExt::GetBurstDelay`, which answers
+        // `Burst.Delays=` and falls back to the native Unit `BurstDelayN=`
+        // path and `RandomRanged(3, 5)` when the list yields -1.
+        if query.rof_random_delay.is_some() {
+            let burst_delay = weapon.burst_delay(query.burst_index);
+            if burst_delay >= 0 {
+                return burst_delay;
+            }
         }
         if let Some(delays) = query.unit_burst_delays
             && (1..=4).contains(&query.burst_index)
@@ -342,6 +352,7 @@ mod tests {
                     railgun: railgun_live,
                 },
                 burst_index: int("burst_index", 1),
+                force_full_rearm: false,
                 unit_burst_delays: (class == 1).then_some(delays),
                 house_rof: NativeF64Bits::from_bits(hex("house_bits", "3ff0000000000000")),
                 ae_rof: 1.0,
@@ -392,6 +403,7 @@ mod npatch_tests {
             weapon: Some(&weapon),
             live: LiveParticles::default(),
             burst_index: 1,
+            force_full_rearm: false,
             unit_burst_delays: None,
             house_rof: NativeF64Bits::ONE,
             ae_rof: 1.0,
@@ -438,6 +450,7 @@ mod phobos_tests {
                 weapon: Some(&weapon),
                 live: LiveParticles::default(),
                 burst_index,
+                force_full_rearm: false,
                 unit_burst_delays: None,
                 house_rof: NativeF64Bits::ONE,
                 ae_rof: 1.0,
@@ -476,6 +489,7 @@ mod phobos_tests {
             weapon: Some(&weapon),
             live: LiveParticles::default(),
             burst_index: 1,
+            force_full_rearm: false,
             unit_burst_delays: None,
             house_rof: NativeF64Bits::ONE,
             ae_rof: 1.0,
@@ -524,5 +538,53 @@ mod phobos_tests {
             expected_rng.native_state_hex(),
             "a range draws once more after the stock draw"
         );
+    }
+
+    /// Phobos `TechnoClass_RearmDelay_BurstDelays` (`0x006FD05E`): a
+    /// `Burst.Delays=` entry answers mid-burst and spends no RNG; the full
+    /// rearm path (`ForceFullRearmDelay`) skips it and draws the stock jitter.
+    #[test]
+    fn phobos_burst_delays_and_forced_full_rearm() {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=VEH\n[VEH]\nStrength=100\nPrimary=GUN\n\
+             [WeaponTypes]\n0=GUN\n[GUN]\nDamage=1\nRange=3\nROF=100\nSpeed=100\n\
+             Burst=4\nProjectile=P\nWarhead=W\nBurst.Delays=4, 7\nBurst.FireWithinSequence=yes\n\
+             [Projectiles]\n0=P\n[P]\nInviso=yes\n\
+             [Warheads]\n0=W\n[W]\nVerses=100%\n",
+        );
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules");
+        let weapon = rules.weapon("GUN").expect("GUN weapon");
+        let query = |burst_index, force_full_rearm| RofQuery {
+            npatch: false,
+            building_ammo: None,
+            weapon: Some(weapon),
+            live: LiveParticles::default(),
+            burst_index,
+            force_full_rearm,
+            unit_burst_delays: None,
+            house_rof: NativeF64Bits::ONE,
+            ae_rof: 1.0,
+            attached_rof: None,
+            rof_random_delay: Some(PartialIntPair::single(0)),
+            rof_ability: false,
+            veteran_rof: 0.8,
+            occupants: None,
+            bunkered: false,
+            occupy_rof_multiplier: 1.0,
+            bunker_rof_multiplier: 1.0,
+        };
+        let mut rng = SimRng::new(31);
+        let before = rng.native_state_hex();
+        assert_eq!(get_rof(&query(1, false), &mut rng), 4);
+        assert_eq!(rng.native_state_hex(), before, "configured delay spends no RNG");
+        assert_eq!(get_rof(&query(2, false), &mut rng), 7);
+        assert_eq!(get_rof(&query(3, false), &mut rng), 7, "last entry repeats");
+        assert_eq!(rng.native_state_hex(), before);
+
+        let mut expected_rng = SimRng::new(31);
+        expected_rng.next_range_u32_inclusive(0, 2);
+        let mut full_rng = SimRng::new(31);
+        assert_eq!(get_rof(&query(1, true), &mut full_rng), 100);
+        assert_eq!(full_rng.native_state_hex(), expected_rng.native_state_hex());
     }
 }

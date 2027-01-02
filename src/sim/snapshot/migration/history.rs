@@ -1749,6 +1749,26 @@ const HISTORY: &[Writer] = &[
         after: &[0xFC30_B5E1, 0xCB16_8B2F],
         adds: &[],
     },
+    // Phobos infantry/vehicle extensions: OnlyUseLandSequences and the
+    // FireUp / multi-barrel ART fields.
+    Writer {
+        layout: 0xCDAF_8B2B,
+        after: &[0x8D35_983E],
+        adds: &[
+            Fields("InfantryArt", &["only_use_land_sequences"]),
+            Fields(
+                "WeaponOffsets",
+                &[
+                    "fire_up",
+                    "fire_up_reset_in_retarget",
+                    "barrel_over_turret",
+                    "barrel_offset",
+                    "extra_barrel_count",
+                    "extra_barrel_offsets",
+                ],
+            ),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

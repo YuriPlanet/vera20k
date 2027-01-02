@@ -898,3 +898,96 @@ Turret=no
         "a section without the key never swaps"
     );
 }
+
+#[test]
+fn phobos_condition_image_targets_are_seeded_in_shp_and_vxl_atlases() {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=TANK\n1=VXLDMG\n2=SHPDMG\n3=WATERDMG\n4=NOARTDMG\n\
+         [TANK]\nStrength=400\nImage.ConditionYellow=VXLDMG\nImage.ConditionRed=SHPDMG\n\
+         WaterImage.ConditionYellow=WATERDMG\nWaterImage.ConditionRed=NOARTDMG\n\
+         [VXLDMG]\nStrength=100\n[SHPDMG]\nStrength=100\n[WATERDMG]\nStrength=100\n\
+         [NOARTDMG]\nStrength=100\n",
+    );
+    let art = IniFile::from_str(
+        "[TANK]\nVoxel=yes\n[VXLDMG]\nVoxel=yes\n[SHPDMG]\nVoxel=no\n[WATERDMG]\nVoxel=no\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+
+    let variants = unit_atlas_variants("TANK", Some(&rules));
+    assert!(variants.iter().any(|name| name == "VXLDMG"));
+    assert!(!variants.iter().any(|name| name == "SHPDMG"));
+    assert!(!variants.iter().any(|name| name == "NOARTDMG"));
+
+    let shp_types = crate::render::sprite_atlas::phobos_shp_condition_image_types(Some(&rules));
+    assert!(shp_types.iter().any(|name| *name == "SHPDMG"));
+    assert!(shp_types.iter().any(|name| *name == "WATERDMG"));
+    assert!(shp_types.iter().any(|name| *name == "NOARTDMG"));
+    assert!(!shp_types.iter().any(|name| *name == "VXLDMG"));
+}
+
+#[test]
+fn damaged_image_requires_a_registered_visible_vehicle() {
+    let rules_for = |target: &str| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=TANK\n1=ALT\n[InfantryTypes]\n0=E1\n\
+             [TANK]\nStrength=400\nImage.ConditionRed={target}\n\
+             [ALT]\nStrength=300\n\
+             [E1]\nStrength=125\n"
+        )))
+        .unwrap();
+        rules.set_phobos_for_test(true);
+        rules
+    };
+    let bad_unknown = rules_for("MISSING");
+    let bad_infantry = rules_for("E1");
+    let valid = rules_for("ALT");
+    let mut interner = crate::sim::intern::test_interner();
+    let type_ref = interner.intern("TANK");
+    let mut entity =
+        crate::sim::game_entity::GameEntity::test_default(1, "TANK", "Americans", 0, 0);
+    entity.set_type_ref_for_test(type_ref);
+    let record = |entity: &crate::sim::game_entity::GameEntity, rules: &RuleSet| {
+        let mut record = ObjectRecord::of_test_in(entity, None, rules);
+        record.health = crate::sim::combat::Health::new(50);
+        record
+    };
+
+    let record_bad = record(&entity, &bad_unknown);
+    assert_eq!(
+        super::condition_image_type(&record_bad, &interner, Some(&bad_unknown), None, 0),
+        None,
+        "unknown type names are discarded"
+    );
+    let record_bad = record(&entity, &bad_infantry);
+    assert_eq!(
+        super::condition_image_type(&record_bad, &interner, Some(&bad_infantry), None, 0),
+        None,
+        "non-Vehicle targets are discarded"
+    );
+    let record_valid = record(&entity, &valid);
+    assert_eq!(
+        super::condition_image_type(&record_valid, &interner, Some(&valid), None, 0),
+        Some("ALT")
+    );
+
+    let disguise = interner.intern("E1");
+    entity
+        .disguise_mut_for_test()
+        .acquire(0, Some(disguise), None);
+    let mut hidden = record(&entity, &valid);
+    hidden.seen.observer.disguise_cell_present = true;
+    hidden.seen.observer.disguise_owner_visible = false;
+    hidden.seen.observer.detects_disguise = false;
+    assert_eq!(
+        super::condition_image_type(&hidden, &interner, Some(&valid), None, 0),
+        None,
+        "a disguise that hides the real unit blocks the damaged image"
+    );
+    hidden.seen.observer.detects_disguise = true;
+    assert_eq!(
+        super::condition_image_type(&hidden, &interner, Some(&valid), None, 0),
+        Some("ALT"),
+        "a detected disguise shows the real unit again"
+    );
+}

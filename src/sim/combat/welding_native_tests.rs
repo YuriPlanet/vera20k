@@ -434,6 +434,7 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
         .unwrap(),
         target_type_ref: sim.entities().get(roles["target"]).unwrap().type_ref(),
         is_garrison: false,
+        force_full_rearm: false,
     };
     assert!(shot.selected.weapon.use_spark_particles);
     let before = sim.state_hash();

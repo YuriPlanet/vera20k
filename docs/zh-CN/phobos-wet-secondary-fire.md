@@ -32,4 +32,4 @@ SecondaryFireSequenceLandOnly=      ; 布尔值，默认继承 [General]
 - `sim/movement/infantry_action.rs` — `remap_water_action` 持有水上重映射表，含 Phobos 的这一对记录；`infantry_do_action` 对水上 `AmphibiousDestroyer` 调用它。
 - `rules/ruleset/config_hash.rs` — 该键改变解析结果时进入多人规则摘要，因为它改变了承载开火序列的那一组帧。
 
-残余：同一个钩子里的 `[General] OnlyUseLandSequences`（让所有序列都在水面上按陆地播放的提前返回）尚未移植。设置它的游戏仍会对 `Walk`、`Crawl`、`Attack`、`FireProne` 使用水上重映射。
+`[General] OnlyUseLandSequences` 是同一钩子的提前返回：启用后，`Do_Action` 在水面也会保留原本请求的动作记录，因此 `Walk`、`Crawl`、`Attack`、`FireProne` 继续使用陆地序列，而不走水上重映射。VERA20K 已在 `remap_water_action` 中实现该键；ART 上的类型级键见[步兵与载具扩展页](phobos-infantry-vehicle-extensions.md)。

@@ -160,6 +160,77 @@ fn recoil_original_fireat_gates() {
 
 #[cfg(target_pointer_width = "64")]
 #[test]
+fn phobos_extra_recoil_selects_by_burst_and_stays_off_the_wire() {
+    // Ext/Unit/Body.cpp:423-460 RecordRecoilData picks the turret component
+    // by BurstPerTurret and the barrel component by burst modulo the slot
+    // count; every non-primary pick arms the corresponding extra array entry.
+    for (burst, expected) in [
+        (0, (None, None)),
+        (1, (None, Some(0))),
+        (2, (Some(0), Some(1))),
+        (3, (Some(0), Some(2))),
+        (4, (None, None)),
+        (5, (None, Some(0))),
+        (6, (Some(0), Some(1))),
+        (7, (Some(0), Some(2))),
+    ] {
+        assert_eq!(
+            crate::sim::game_entity::voxel_recoil_state::phobos_extra_selection(burst, 2, 1, 1),
+            expected,
+            "burst {burst}"
+        );
+    }
+
+    let mut section = IniSection::new("T".into());
+    section.set("TurretRecoil", "yes");
+    section.set("TurretTravel", "2");
+    section.set("TurretCompressFrames", "3");
+    section.set("TurretHoldFrames", "2");
+    section.set("TurretRecoverFrames", "5");
+    section.set("BarrelTravel", "8");
+    let mut cfg = RecoilConfig::default();
+    cfg.apply_pass(&section);
+    let mut store = store_for(cfg);
+    store.record_phobos_voxel_recoil_burst(ID, true, 2, 2, cfg, 1, 1);
+    assert_eq!(store.voxel_recoil(ID).0, [0.0, 0.0]);
+    assert!(store.voxel_recoil(ID).1);
+    let state = store
+        .voxel_recoil_extras_state(ID)
+        .expect("extras materialised");
+    assert_eq!(state.extra_turrets().len(), 1);
+    assert_eq!(state.extra_barrels().len(), 3);
+    assert!(state.extra_turrets()[0].is_moving());
+    assert!(state.extra_barrels()[1].is_moving());
+    assert_eq!(state.extra_barrels()[0].travel(), 0.0);
+
+    // Extra components are presentation-only: the primary wire payload is
+    // byte-identical while only extras are armed, and a reload starts them
+    // at rest.
+    let armed_wire = crate::util::save_codec::serialize(row(&store)).unwrap();
+    let mut fresh = store_for(cfg);
+    assert_eq!(
+        armed_wire,
+        crate::util::save_codec::serialize(row(&fresh)).unwrap()
+    );
+    let loaded: Option<Box<VoxelRecoil>> =
+        crate::util::save_codec::deserialize(&armed_wire).unwrap();
+    let loaded_store = store_with(loaded);
+    assert!(loaded_store.voxel_recoil_extras_state(ID).is_none());
+
+    let mut frames = 0;
+    while store.update_voxel_recoil_if_moving(ID) {
+        frames += 1;
+        assert!(frames < 1000, "extra recoil never settled");
+    }
+    assert!(frames > 0);
+    assert!(!store.voxel_recoil_moves(ID));
+    assert!(!store.voxel_recoil(ID).1);
+    fresh.record_phobos_voxel_recoil_burst(ID, true, 3, 2, cfg, 1, 1);
+    assert!(fresh.voxel_recoil_extras_state(ID).is_some());
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
 fn boxed_recoil_keeps_the_record_ceiling_and_old_wire_encoding() {
     assert_eq!(std::mem::size_of::<VoxelRecoil>(), 64);
     assert_eq!(std::mem::size_of::<Option<Box<VoxelRecoil>>>(), 8);

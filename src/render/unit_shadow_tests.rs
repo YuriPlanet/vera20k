@@ -645,3 +645,33 @@ fn packed_coverage_preserves_each_sample_across_odd_rows() {
     assert_eq!(coverage.masked(5, |_, _| 0), samples);
     assert_eq!(coverage.masked(5, |_, _| 15), vec![0; 100]);
 }
+
+#[test]
+fn tilted_shadow_template_masks_body_pixels_with_offset() {
+    let template = || crate::render::vxl_raster::VxlSprite {
+        palette_indices: vec![9; 16],
+        depth: Vec::new(),
+        width: 4,
+        height: 4,
+        offset_x: -2.0,
+        offset_y: -2.0,
+        hd: None,
+    };
+    let masked = masked_shadow_sprite(template(), None, [0, 0], false, |body| {
+        body.stamp(&[1], None, [1, 1], [127, 127]);
+        true
+    })
+    .unwrap();
+    let mut expected = vec![9; 16];
+    expected[5] = 0;
+    assert_eq!(masked.palette_indices, expected);
+    assert!(masked_shadow_sprite(template(), None, [0, 0], false, |_| false).is_none());
+    let shifted = masked_shadow_sprite(template(), Some([0.0, 0.0]), [1, 0], false, |body| {
+        body.stamp(&[1], None, [1, 1], [127, 127]);
+        true
+    })
+    .unwrap();
+    let mut expected = vec![9; 16];
+    expected[4] = 0;
+    assert_eq!(shifted.palette_indices, expected);
+}

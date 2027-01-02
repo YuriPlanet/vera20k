@@ -63,7 +63,13 @@ When the layout is numbered (Phobos `MultiWeapon` is on, or
 `PrimaryFireFLH` and slot 1 is `SecondaryFireFLH`. The `Elite` prefix
 chooses the elite burst row; when the elite row is omitted, the base row
 fills it, as for the ordinary `Burst.FLH` table. `Burst0`, `Burst1`, ... are
-burst indices, with no leading zeroes.
+burst indices, with no leading zeroes. VERA20K follows Phobos
+`ParseBurstFLHs` and reads each weapon slot contiguously from `Burst0`,
+stopping at the first index where both the base and elite keys are missing;
+later sparse `BurstN` rows are ignored. An elite-only index makes Phobos push
+an empty base entry, which resolves to the zero coordinate: VERA20K likewise
+returns `[0,0,0]` for the base lookup while the elite lookup uses the elite
+row.
 
 ## Lookup order
 
@@ -129,15 +135,6 @@ while `laser_tracking_update` recomputes the source through `fire_coordinate`.
 
 ## Residuals
 
-- VERA20K's shared `Burst.FLH` parser accepts sparse `BurstN` rows after a
-  missing index; Phobos' `ParseBurstFLHs` stops at the first missing `BurstN`
-  for a weapon slot. An authored `Burst1` without `Burst0` therefore takes
-  effect in VERA20K and is ignored by Phobos.
-- When an `Elite...BurstN` row is authored without its base row, Phobos stores
-  an empty entry in the base table (so a non-elite burst finds a zero FLH);
-  VERA20K keeps only the elite row, so a non-elite burst falls through to the
-  simple or weapon FLH. Both rows authored, or only the base row authored,
-  behave as in Phobos.
 - With `MultiWeapon=yes` and `WeaponCount <= 0`, Phobos' `ParseBurstFLHs`
   leaves the posture outer vectors empty, so `GetBurstFLH` does not select a
   posture table and its later `pickedFLHs[weaponIndex]` access can go out of

@@ -112,12 +112,27 @@ const _: () = assert!(
     "model_draw.wgsl writes these"
 );
 
+/// One extra mesh part drawn at a unit pose's matrix, used by Phobos
+/// `ExtraTurretCount` / `ExtraBarrelCount`: the same `turretN` or `barrelN`
+/// model part at another draw matrix and HVA frame slot, as the voxel path
+/// draws each copy of its turret/barrel sprite.
+pub struct ModelUnitCopy {
+    pub part: ModelPart,
+    pub matrix: Mat4,
+    /// Index into [`ModelPose::frames`] (0 body, 1 turret), as
+    /// [`Layout::drawn`] reads it.
+    pub frame_slot: u8,
+}
+
 /// One object's model in one pose.
 pub struct ModelPose {
     pub model: Arc<DeclaredModel>,
     /// The camera-space draw matrices of the body, the turret and the barrel,
     /// in voxel units (`vxl_raster::ground_unit_pose_matrices`).
     pub matrices: [Mat4; 3],
+    /// Extra turret/barrel copies drawn after the body, turret and barrel
+    /// above, in the order their pieces draw (Phobos multi-turret units).
+    pub unit_copies: Vec<ModelUnitCopy>,
     /// The gun whose `turretN` and `barrelN` nodes draw, when the model has
     /// them; None draws the body alone.
     pub gun: Option<u32>,
@@ -161,6 +176,10 @@ pub struct ModelShadow {
     /// The nodes the shadow is cast from ([`Layout::shadow_of`]): a unit's
     /// `shadow`, else `body`; a debris piece's drawn nodes.
     pub nodes: ModelNodes,
+    /// Extra unit turret/barrel copies cast into the same shadow mask (Phobos
+    /// multi-turret `Model=`); their matrices carry the shadow's own camera
+    /// space, so the request flattens them together with the base part.
+    pub unit_copies: Vec<ModelUnitCopy>,
 }
 
 /// VERA-only, experimental (`docs/en/picture-model-art.md`): which nodes a
@@ -198,10 +217,18 @@ pub struct ModelImage {
 }
 
 #[derive(PartialEq, Eq, Hash)]
+struct ModelUnitCopyKey {
+    matrix: [u32; 16],
+    part: ModelPart,
+    frame_slot: u8,
+}
+
+#[derive(PartialEq, Eq, Hash)]
 enum PoseKey {
     Body {
         model: usize,
         matrices: [[u32; 16]; 3],
+        copies: Vec<ModelUnitCopyKey>,
         gun: Option<u32>,
         ramp: Option<[[u8; 3]; 16]>,
         frames: [u32; 2],
@@ -213,7 +240,66 @@ enum PoseKey {
         matrix: [u32; 16],
         considered_aircraft: bool,
         nodes: ModelNodes,
+        copies: Vec<ModelUnitCopyKey>,
     },
+}
+
+/// The cache key of a body pose: extra unit copies participate only for
+/// `ModelNodes::Unit`, where the request draws them, so a building's gun or
+/// debris pose sharing the matrices still shares its cached image.
+fn body_pose_key(model: usize, pose: &ModelPose, nodes: ModelNodes) -> PoseKey {
+    let animated = !pose.model.model.animations.is_empty();
+    let copies: Vec<ModelUnitCopyKey> = if matches!(nodes, ModelNodes::Unit) {
+        pose.unit_copies
+            .iter()
+            .map(|copy| ModelUnitCopyKey {
+                matrix: copy.matrix.to_cols_array().map(f32::to_bits),
+                part: copy.part,
+                frame_slot: copy.frame_slot,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    PoseKey::Body {
+        model,
+        matrices: pose
+            .matrices
+            .map(|matrix| matrix.to_cols_array().map(f32::to_bits)),
+        copies,
+        gun: pose.gun,
+        ramp: pose.ramp,
+        // Frames select nothing in a model without animations, so its equal
+        // poses share whatever the frames.
+        frames: if animated { pose.frames } else { [0; 2] },
+        nodes,
+        light: pose.light,
+    }
+}
+
+/// The cache key of a shadow; extra unit copies are flattened into the mask
+/// only for `ModelNodes::Unit`, as in [`body_pose_key`].
+fn shadow_pose_key(model: usize, shadow: &ModelShadow) -> PoseKey {
+    let copies: Vec<ModelUnitCopyKey> = if matches!(shadow.nodes, ModelNodes::Unit) {
+        shadow
+            .unit_copies
+            .iter()
+            .map(|copy| ModelUnitCopyKey {
+                matrix: copy.matrix.to_cols_array().map(f32::to_bits),
+                part: copy.part,
+                frame_slot: copy.frame_slot,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    PoseKey::Shadow {
+        model,
+        matrix: shadow.matrix.to_cols_array().map(f32::to_bits),
+        considered_aircraft: shadow.considered_aircraft,
+        nodes: shadow.nodes,
+        copies,
+    }
 }
 
 /// One mesh node of a part.
@@ -710,20 +796,7 @@ impl ModelFrame {
     pub fn request_nodes(&mut self, pose: ModelPose, nodes: ModelNodes) -> Option<ModelImage> {
         self.page.as_ref()?;
         let model = self.hold(&pose.model);
-        let animated = !pose.model.model.animations.is_empty();
-        let key = PoseKey::Body {
-            model,
-            matrices: pose
-                .matrices
-                .map(|matrix| matrix.to_cols_array().map(f32::to_bits)),
-            gun: pose.gun,
-            ramp: pose.ramp,
-            // Frames select nothing in a model without animations, so its
-            // equal poses share whatever the frames.
-            frames: if animated { pose.frames } else { [0; 2] },
-            nodes,
-            light: pose.light,
-        };
+        let key = body_pose_key(model, &pose, nodes);
         if let Some(image) = self.keys.get(&key) {
             return Some(*image);
         }
@@ -733,15 +806,13 @@ impl ModelFrame {
             .or_insert_with(|| Layout::of(&pose.model));
         let mut extents = Extents::new();
         let mut draws = Vec::new();
-        for (matrix, part, frame) in layout.drawn(nodes, pose.gun) {
-            let to_camera = pose.matrices[matrix] * layout.to_voxels;
+        let mut add_part = |part: &PartLayout, matrix: Mat4, frame_slot: Option<usize>| {
+            let to_camera = matrix * layout.to_voxels;
             // The voxel light lights in the draw's model space with the
             // viewer at its +Z (`vxl_normals::blinn_phong_pages`); in the
             // camera's space that viewer is the draw matrix's +Z.
-            let viewer = pose.matrices[matrix]
-                .transform_vector3(Vec3::Z)
-                .normalize_or(Vec3::Z);
-            let frame = frame.map(|frame| pose.frames[frame]);
+            let viewer = matrix.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
+            let frame = frame_slot.map(|slot| pose.frames[slot]);
             let posed = part.clip.is_some() && frame.is_some();
             // A part at rest keeps its tight rest bounds; a posed part takes
             // its nodes' boxes, as a voxel draw takes its sections' boxes
@@ -754,6 +825,16 @@ impl ModelFrame {
                     extents.add(to_camera * world, local);
                 }
                 draws.push((node.node, to_camera * world, viewer));
+            }
+        };
+        for (matrix, part, frame) in layout.drawn(nodes, pose.gun) {
+            add_part(part, pose.matrices[matrix], frame);
+        }
+        if matches!(nodes, ModelNodes::Unit) {
+            for copy in &pose.unit_copies {
+                if let Some(part) = layout.part(copy.part) {
+                    add_part(part, copy.matrix, Some(usize::from(copy.frame_slot)));
+                }
             }
         }
         let rect = extents.rect()?;
@@ -777,12 +858,7 @@ impl ModelFrame {
     pub fn request_shadow(&mut self, shadow: ModelShadow) -> Option<ModelImage> {
         self.page.as_ref()?;
         let model = self.hold(&shadow.model);
-        let key = PoseKey::Shadow {
-            model,
-            matrix: shadow.matrix.to_cols_array().map(f32::to_bits),
-            considered_aircraft: shadow.considered_aircraft,
-            nodes: shadow.nodes,
-        };
+        let key = shadow_pose_key(model, &shadow);
         if let Some(image) = self.keys.get(&key) {
             return Some(*image);
         }
@@ -791,10 +867,23 @@ impl ModelFrame {
             .entry(model)
             .or_insert_with(|| Layout::of(&shadow.model));
         let (part, frame) = layout.shadow_of(shadow.nodes)?;
-        let nodes: Vec<(usize, Mat4, Option<ModelBounds>)> = part
+        let mut nodes: Vec<(usize, Mat4, Option<ModelBounds>)> = part
             .posed(&shadow.model.model, frame)
             .map(|(node, world)| (node.node, layout.to_voxels * world, node.local))
             .collect();
+        if matches!(shadow.nodes, ModelNodes::Unit) {
+            let shadow_inverse = shadow.matrix.inverse();
+            for copy in &shadow.unit_copies {
+                let Some(copy_part) = layout.part(copy.part) else {
+                    continue;
+                };
+                let local = shadow_inverse * copy.matrix;
+                let copy_to_voxels = local * layout.to_voxels;
+                for (node, world) in copy_part.posed(&shadow.model.model, Some(0)) {
+                    nodes.push((node.node, copy_to_voxels * world, node.local));
+                }
+            }
+        }
         // The bottom face: the lowest voxel z of the nodes' boxes.
         let bottom = nodes
             .iter()
@@ -2000,5 +2089,105 @@ mod tests {
             near(aircraft, Vec3::new(5.0 + light, 2.5, 0.0)),
             "{aircraft}"
         );
+    }
+
+    /// Extra unit copies are part of a unit pose's cache key, so two bursts
+    /// at different extra-turret recoil do not share one cached image; other
+    /// node modes ignore copies.
+    #[test]
+    fn unit_copies_enter_only_unit_pose_keys() {
+        let glb = crate::assets::model_file::test_glb::box_model(2.0, 1.0, 4.0, &["turret"]);
+        let model = Arc::new(DeclaredModel::for_test(
+            Arc::new(Model::from_glb(&glb).unwrap()),
+            256,
+        ));
+        let pose = |copies| ModelPose {
+            model: Arc::clone(&model),
+            matrices: [Mat4::IDENTITY; 3],
+            unit_copies: copies,
+            gun: Some(0),
+            ramp: None,
+            frames: [0; 2],
+            light: ModelLight::Unit,
+        };
+        let copy = || ModelUnitCopy {
+            part: ModelPart::Turret(0),
+            matrix: Mat4::IDENTITY,
+            frame_slot: 1,
+        };
+        let plain = body_pose_key(1, &pose(Vec::new()), ModelNodes::Unit);
+        let copied = body_pose_key(1, &pose(vec![copy()]), ModelNodes::Unit);
+        assert!(plain != copied);
+        assert!(copied == body_pose_key(1, &pose(vec![copy()]), ModelNodes::Unit));
+        assert!(
+            body_pose_key(1, &pose(Vec::new()), ModelNodes::BuildingGuns { turret: true })
+                == body_pose_key(
+                    1,
+                    &pose(vec![copy()]),
+                    ModelNodes::BuildingGuns { turret: true }
+                )
+        );
+        let shadow = |copies| ModelShadow {
+            model: Arc::clone(&model),
+            matrix: Mat4::IDENTITY,
+            considered_aircraft: false,
+            nodes: ModelNodes::Unit,
+            unit_copies: copies,
+        };
+        let plain_shadow = shadow_pose_key(1, &shadow(Vec::new()));
+        let copied_shadow = shadow_pose_key(1, &shadow(vec![copy()]));
+        assert!(plain_shadow != copied_shadow);
+        let part_shadow = |copies| ModelShadow {
+            model: Arc::clone(&model),
+            matrix: Mat4::IDENTITY,
+            considered_aircraft: false,
+            nodes: ModelNodes::Part(ModelPart::Body),
+            unit_copies: copies,
+        };
+        assert!(
+            shadow_pose_key(1, &part_shadow(Vec::new()))
+                == shadow_pose_key(1, &part_shadow(vec![copy()]))
+        );
+    }
+
+    /// `phobos_shadow_copies` builds copies from
+    /// `ground_unit_pose_matrices(..., angles: [0, 0])`, then the request
+    /// recovers each local copy as `shadow.matrix.inverse() * copy.matrix`;
+    /// that recovery is the copy's body-space transform only when a level
+    /// ground pose's body matrix equals `body_draw_matrix`.
+    #[test]
+    fn level_ground_body_matrix_matches_the_shadow_draw_matrix() {
+        use crate::render::vxl_raster::{
+            GroundPose, body_draw_matrix, ground_unit_pose_matrices, VxlRenderParams,
+        };
+        for facing in [0u8, 40, 128, 216] {
+            for slope in [0u8, 2, 7] {
+                let shadow = body_draw_matrix(&VxlRenderParams {
+                    facing,
+                    slope_type: slope,
+                    ..VxlRenderParams::default()
+                });
+                let ground = ground_unit_pose_matrices(
+                    slope,
+                    GroundPose {
+                        angles: [0.0, 0.0],
+                        tunnel_tilt: None,
+                        body_facing: facing,
+                        slope_blend: None,
+                        turret_offset: [0; 3],
+                    },
+                    [25.0, 17.5],
+                    0,
+                    0,
+                )[0];
+                let diff = shadow
+                    .to_cols_array()
+                    .into_iter()
+                    .zip(ground.to_cols_array())
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0f32, f32::max);
+                assert!(diff < 1e-4, "facing {facing} slope {slope}: {diff}");
+            }
+        }
     }
 }

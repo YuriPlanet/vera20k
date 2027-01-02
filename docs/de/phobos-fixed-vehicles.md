@@ -29,13 +29,13 @@ Speed=0                    ; dieser Fahrzeugtyp ist fixiert
 - Ein Ziel außerhalb der Reichweite antwortet mit `ILLEGAL`, nicht `RANGE`: Der Hook bei `0x0074132B` wandelt die Reichweitenablehnung um, sodass ein fixiertes Fahrzeug Ziele außerhalb seiner Waffenreichweite weder behält noch verfolgt.
 - **Nicht für baubare Fahrzeuge verwenden.** Ein in der Fabrik gebautes Fahrzeug kann die Fabrik nicht verlassen; die Warnung entspricht der von Phobos.
 - Diese Funktion hat keinen eigenen ini-Schlüssel. `[General] Phobos=yes` oder ein anderer Phobos-Schlüssel in Regeln, Modus oder Karte muss den Schalter einschalten.
-- Phobos' `MovementRestrictedTo` wirkt ebenfalls auf `FootExt::CannotMove`; dieser Geländetyp-Zweig ist hier nicht portiert. Nur `Speed=0` fixiert ein VERA20K-Fahrzeug.
+- Phobos' `MovementRestrictedTo` wirkt ebenfalls auf `FootExt::CannotMove`; die `TurretResponse`-Leerlaufprüfung nutzt diesen Geländetyp-Test hier, einschließlich der Zweige für `LocomotorSource`, `Tunnel` und Brücken über Water/Beach. Die übrigen `CannotMove`-Hooks behandeln weiterhin nur `Speed=0`-Fahrzeuge als fixiert.
 
 ## Native Stellen
 
 - `FootExt::CannotMove` (`src/Ext/Foot/Body.cpp`) antwortet für `pType->Speed == 0` mit wahr; das native Feld ist `TechnoTypeClass+0x678`.
 - Ziel: `DEFINE_HOOK(0x741AA7, UnitClass_AssignDestination_DisallowMoving, 0x6)` springt nach `0x743173`. Die Prüfung auf gleiches Ziel bei `0x741A80..0x741A96` läuft vor dem Hook; VERA20K behält diesen frühen Rücksprung vor seiner Ablehnung.
-- Rumpfdrehung: `DEFINE_HOOK(0x736B60, UnitClass_RotationAI_DisallowMoving, 0x6)` springt bei einem fixierten Typ nach `0x736AFB` (vorbehalten der Phobos-`TurretResponse`-Überschreibung, die VERA20K nicht schreibt).
+- Rumpfdrehung: `DEFINE_HOOK(0x736B60, UnitClass_RotationAI_DisallowMoving, 0x6)` springt bei einem fixierten Typ nach `0x736AFB`; VERA20Ks `sim/movement/turret.rs` implementiert Phobos' `TurretResponse`-Überschreibung samt ihrer `FootExt::CannotMove`-Eingänge.
 - Reichweite: `DEFINE_HOOK(0x74132B, UnitClass_GetFireError_DisallowMoving, 0x6)` antwortet mit `ILLEGAL` für `RANGE`, wenn `FootExt::CannotMove` wahr ist.
 - Bewegungsmission: `DEFINE_HOOK(0x73EFC4, UnitClass_Mission_Hunt_DisallowMoving, 0x6)` ruft `HandleHunt` auf, das `Guard` einreiht; `DEFINE_HOOK(0x4D4203, FootClass_Mission_Move_DisallowMoving, 0x6)` geht in den Idle-Zustand. VERA20K beantwortet beide über die gemeinsame Missionsbehandlung mit `Guard`.
 - Quellen: `src/Ext/Foot/Body.cpp`, `src/Ext/Foot/Hooks.DisallowMoving.cpp` und `src/Ext/UnitType/Body.h`.

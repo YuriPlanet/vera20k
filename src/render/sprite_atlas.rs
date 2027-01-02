@@ -1668,7 +1668,7 @@ impl SpriteAtlas {
             max_dim,
             |[width, height]| {
                 let size = [width, height].map(|side| GROWTH_PAGE_SIZE.max(side).min(max_dim));
-let page = first_new + sizes.len();
+                let page = first_new + sizes.len();
                 sizes.push(size);
                 (page, size)
             },
@@ -1937,9 +1937,7 @@ fn drop_pod_object_pairs(
     };
     entities
         .values()
-        .filter(|entity| {
-            entity.category().is_infantry() && entity.ares_drop_pod().is_some()
-        })
+        .filter(|entity| entity.category().is_infantry() && entity.ares_drop_pod().is_some())
         .filter_map(|entity| {
             let image = drop_pod_image(rules, interner.resolve(entity.type_ref()))?;
             let color = house_colors
@@ -2060,6 +2058,7 @@ impl<'r> EntityAtlasCoverage<'r> {
         let anim_demand =
             crate::render::sprite_atlas_demand::AnimDemand::collect(sim, rules, &mut extra_types);
         extra_types.extend(ares_shp_water_image_types(rules));
+        extra_types.extend(phobos_shp_condition_image_types(rules));
         // VERA: the types a module's `ImageOverride` draws objects as.
         if let Some(rules) = rules {
             for image in sim.ext_module_images() {
@@ -2138,6 +2137,37 @@ pub fn ares_shp_water_image_types(rules: Option<&RuleSet>) -> Vec<&str> {
             && !result.iter().any(|id| id.eq_ignore_ascii_case(&water.id))
         {
             result.push(&water.id);
+        }
+    }
+    result
+}
+
+/// SHP VehicleTypes named by Phobos `Image.Condition*` or
+/// `WaterImage.Condition*` on any Vehicle. The Phobos draw hooks select these
+/// types by id on yellow/red health, so the SHP atlas preloads their frames
+/// before any live object of the target type exists. Voxel targets are left
+/// to the unit atlas.
+pub fn phobos_shp_condition_image_types(rules: Option<&RuleSet>) -> Vec<&str> {
+    let Some(rules) = rules.filter(|rules| rules.phobos()) else {
+        return Vec::new();
+    };
+    let mut result: Vec<&str> = Vec::new();
+    for object in rules.all_objects() {
+        if object.category != crate::rules::object_type::ObjectCategory::Vehicle {
+            continue;
+        }
+        for target in rules.phobos_condition_image_objects(object) {
+            let voxel = rules
+                .art()
+                .resolve_metadata_entry(&target.id, &target.image)
+                .is_some_and(|entry| entry.voxel);
+            if !voxel
+                && !result
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(&target.id))
+            {
+                result.push(&target.id);
+            }
         }
     }
     result
@@ -3235,6 +3265,66 @@ fn insert_new_object_keys(
                 // to the selected body frame. Infantry51958A calls this same
                 // Techno draw; retain its companions too, including nonempty
                 // mod masks (many retail infantry shadows are empty).
+                // Phobos `<Image>tur.shp` independent SHP turret: the turret
+                // frames live in a separate file and start at frame 0. Admit
+                // its 32 facing frames under a synthetic uppercase type name
+                // with the unit palette, so the normal atlas path can cache it.
+                if category.is_unit()
+                    && let Some(rules) = rules.filter(|rules| rules.phobos())
+                {
+                    let turreted = rules
+                        .animation_sequence_in_category(
+                            crate::rules::object_type::ObjectCategory::Vehicle,
+                            type_str,
+                        )
+                        .and_then(|set| set.shp_vehicle_turret())
+                        .is_some();
+                    if turreted {
+                        let rules_image = rules
+                            .object(type_str)
+                            .map(|object| object.image.clone())
+                            .unwrap_or_else(|| type_str.to_string());
+                        let image = art
+                            .map(|art| art.resolve_effective_image_id(type_str, &rules_image))
+                            .unwrap_or(rules_image)
+                            .to_ascii_uppercase();
+                        let synthetic = format!("{image}tur");
+                        if !sources.contains_key(&(ShpImageKind::Object, synthetic.clone())) {
+                            let file = format!("{image}tur.SHP");
+                            let source = load_shp_source(
+                                asset_manager,
+                                &synthetic,
+                                Some(&file),
+                                theater_ext,
+                                theater_name,
+                                Some(rules),
+                                art,
+                                ShpImageKind::Object,
+                            )
+                            .map(|mut source| {
+                                source.draw_offsets =
+                                    separate_turret_draw_offsets(art, type_str);
+                                source
+                            });
+                            sources.insert((ShpImageKind::Object, synthetic.clone()), source);
+                        }
+                        if let Some(source) = sources
+                            .get(&(ShpImageKind::Object, synthetic.clone()))
+                            .and_then(|source| source.as_ref())
+                        {
+                            let count = source.shp.frames.len().min(64) as u16;
+                            for frame in 0..count {
+                                needed.insert(ShpSpriteKey {
+                                    palette_context: ShpPaletteContext::SelectedScheme,
+                                    type_id: synthetic.as_str().into(),
+                                    facing: 0,
+                                    frame,
+                                    house_color: *color_idx,
+                                });
+                            }
+                        }
+                    }
+                }
                 needed.extend(
                     body_keys
                         .into_iter()
@@ -4221,6 +4311,14 @@ fn find_shp_source(
         name: found_name.to_string(),
         draw_offsets: art_draw_offsets(art, type_id, kind),
     })
+}
+
+/// A separate `<Image>tur.SHP` shares the unit's ART draw offsets. The
+/// synthetic `{IMAGE}tur` type has no ART entry, so its source must inherit
+/// `XDrawOffset`/`YDrawOffset` from the drawn unit type or the turret and its
+/// shadow shift relative to the body.
+fn separate_turret_draw_offsets(art: Option<&ArtRegistry>, type_id: &str) -> (i32, i32) {
+    art_draw_offsets(art, type_id, ShpImageKind::Object)
 }
 
 /// The art XDrawOffset/YDrawOffset a type's `kind` image is drawn at.

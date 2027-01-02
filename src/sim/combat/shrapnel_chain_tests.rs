@@ -156,6 +156,7 @@ impl PrismScene {
             target_coords,
             target_type_ref,
             is_garrison: false,
+            force_full_rearm: false,
         };
         world_fire::emit_admitted_fire(
             &mut self.world,

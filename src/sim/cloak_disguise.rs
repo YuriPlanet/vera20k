@@ -572,26 +572,40 @@ pub(crate) fn update_unit_disguise(
             state.clear_unit();
         }
         DisguiseStep::Pick => {
-            //Native has no empty-vector guard and reaches an invalid slot.
-            //Stop this unsupported input explicitly; do not invent a tree
-            //or silently spend a different Scenario draw. Retail has4.
-            let last = rules
-                .general
-                .default_mirage_disguises
-                .len()
-                .checked_sub(1)
-                .ok_or_else(|| {
-                    "UpdateDisguise7468C0: DefaultMirageDisguises is empty".to_owned()
-                })?;
-            let picked = rng.next_range_i32_inclusive(0, last as i32) as usize;
-            let disguise_type = interner.intern(&rules.general.default_mirage_disguises[picked]);
-            substrate.entities.note_look(id);
-            substrate
-                .entities
-                .get_mut(id)
-                .expect("live disguise owner")
-                .disguise_mut(frame)
-                .acquire(frame, Some(disguise_type), None);
+            let disguise_name = {
+                let pool = substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+                    .map(|object| rules.default_mirage_disguises_for(object))
+                    .unwrap_or(rules.general.default_mirage_disguises.as_slice());
+                // Phobos `UnitClass_UpdateDisguise_DefaultMirageDisguises`
+                // resolves each entry to a registered TerrainType and skips
+                // the RNG draw and `Apply` when none remains. Invalid names
+                // are dropped before choosing so the native slot distribution
+                // and no-draw empty case both match.
+                let valid: Vec<&str> = pool
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|name| rules.terrain_object_type_case_insensitive(name).is_some())
+                    .collect();
+                if valid.is_empty() {
+                    None
+                } else {
+                    let picked = rng.next_range_i32_inclusive(0, valid.len() as i32 - 1) as usize;
+                    Some(valid[picked].to_owned())
+                }
+            };
+            if let Some(disguise_name) = disguise_name {
+                let disguise_type = interner.intern(&disguise_name);
+                substrate.entities.note_look(id);
+                substrate
+                    .entities
+                    .get_mut(id)
+                    .expect("live disguise owner")
+                    .disguise_mut(frame)
+                    .acquire(frame, Some(disguise_type), None);
+            }
         }
     }
     //Clear/acquire invoke native radar dirtiness70CCF0. RadarTracker owns

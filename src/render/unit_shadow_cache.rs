@@ -264,6 +264,74 @@ impl UnitAtlas {
     }
 }
 
+/// Compose a live body mask over a caller-rendered shadow template. Used by
+/// Phobos `JumpjetTilt=` shadows, whose rotated stencil is frame-local rather
+/// than resident in the atlas.
+pub(in crate::render) fn masked_shadow_sprite(
+    template: super::vxl_raster::VxlSprite,
+    center: Option<[f32; 2]>,
+    body_offset: [i32; 2],
+    hd: bool,
+    stamp: impl FnOnce(&mut ShadowBody) -> bool,
+) -> Option<super::vxl_raster::VxlSprite> {
+    let super::vxl_raster::VxlSprite {
+        palette_indices: mut pixels,
+        width,
+        height,
+        offset_x,
+        offset_y,
+        hd: template_hd,
+        ..
+    } = template;
+    let offset = [offset_x, offset_y];
+    let template_coverage = template_hd
+        .as_ref()
+        .map(|hd| Coverage::new(&hd.palette_indices, width));
+    let mut body = ShadowBody::new(hd && template_hd.is_some());
+    if !stamp(&mut body) {
+        return None;
+    }
+    let sample_offset = if body_offset == [0, 0] {
+        [0, 0]
+    } else {
+        super::vxl_raster::shadow::body_sample_offset(center?, body_offset)?
+    };
+    let hd = if let Some(mask) = &body.subpixels {
+        let template = template_coverage.as_ref()?;
+        let samples = template.masked(width, |x, y| {
+            let x = 128 + offset[0] as i32 + sample_offset[0] + x;
+            let y = 128 + offset[1] as i32 + sample_offset[1] + y;
+            if (0..256).contains(&x) && (0..256).contains(&y) {
+                mask[(y * 256 + x) as usize]
+            } else {
+                0
+            }
+        });
+        Some(std::sync::Arc::new(super::vxl_raster::VxlHd {
+            palette_indices: samples,
+            depth: Vec::new(),
+        }))
+    } else {
+        None
+    };
+    super::vxl_raster::shadow::mask_body(
+        &mut pixels,
+        width,
+        offset.map(|v| v as i32),
+        &body.native,
+        sample_offset,
+    )?;
+    Some(super::vxl_raster::VxlSprite {
+        palette_indices: pixels,
+        depth: Vec::new(),
+        width,
+        height,
+        offset_x,
+        offset_y,
+        hd,
+    })
+}
+
 /// 4914C0 inner indexed copy skips zero source; later parts overwrite only
 /// nonzero pixels. For the shadow query the composed nonzero domain suffices.
 pub fn composite_mask_part(

@@ -2666,6 +2666,26 @@ pub(crate) fn slave_deposit(
     }
 }
 
+/// Phobos `NullableIdx<VocClass>` keeps an explicit `none`/`<none>` as a set
+/// null index, so it suppresses the global `[AudioVisual] SlavesFreeSound`
+/// rather than falling back to it. Only a missing unit key falls back.
+fn resolve_slaves_free_sound_name<'a>(
+    global: Option<&'a str>,
+    type_sound: Option<&'a str>,
+) -> Option<&'a str> {
+    match type_sound {
+        Some(name)
+            if name.is_empty()
+                || name.eq_ignore_ascii_case("none")
+                || name.eq_ignore_ascii_case("<none>") =>
+        {
+            None
+        }
+        Some(name) => Some(name),
+        None => global,
+    }
+}
+
 impl Simulation {
     /// RemoveSlave (`0x006B0A20`), from the dying slave's receiver
     /// (`0x0051808E`) and destructor (`0x00517E22`): the last node holding it
@@ -2787,6 +2807,22 @@ impl Simulation {
             else {
                 continue;
             };
+            let Some((type_ref, current_owner)) = self
+                .substrate
+                .entities
+                .get(slave)
+                .map(|entity| (entity.type_ref(), entity.owner()))
+            else {
+                continue;
+            };
+            let owner_choice = if rules.phobos() {
+                self.interner
+                    .object_type(type_ref, rules)
+                    .map(|object| object.slaved_owner_when_master_killed())
+                    .unwrap_or_default()
+            } else {
+                crate::rules::object_type::SlaveChangeOwnerType::Killer
+            };
             let Some((entity, status)) = self.substrate.entities.get_mut_with_status(slave) else {
                 continue;
             };
@@ -2795,13 +2831,33 @@ impl Simulation {
                 self.slave_dies_inside(slave, killer, rules, frame_effects);
                 continue;
             }
-            let Some(new_house) = new_house else {
+            let target_house = match owner_choice {
+                crate::rules::object_type::SlaveChangeOwnerType::Suicide => {
+                    slave_dies_unfreed(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        slave,
+                        rules,
+                        true,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    continue;
+                }
+                crate::rules::object_type::SlaveChangeOwnerType::Master => Some(current_owner),
+                crate::rules::object_type::SlaveChangeOwnerType::Neutral => {
+                    self.houses.find_neutral(&self.interner).or(new_house)
+                }
+                crate::rules::object_type::SlaveChangeOwnerType::Killer => new_house,
+            };
+            let Some(new_house) = target_house else {
                 slave_dies_unfreed(
                     &self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
                     &mut self.interner,
                     slave,
                     rules,
+                    false,
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
                 continue;
@@ -2861,14 +2917,31 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             first_freed.get_or_insert(slave);
         }
-        if let (Some(slave), Some(sound)) =
-            (first_freed, rules.general.slaves_free_sound.as_deref())
+        if let Some(slave) = first_freed
             && let Some(entity) = self.substrate.entities.get(slave)
         {
-            self.sound_events.emit(SimSoundEvent::voc_at(
-                rules.sound_name(sound),
-                &entity.position,
-            ));
+            let type_ref = entity.type_ref();
+            let type_sound = if rules.phobos() {
+                self.interner
+                    .object_type(type_ref, rules)
+                    .and_then(|object| object.slaved_free_sound())
+            } else {
+                None
+            };
+            let sound_name = if rules.phobos() {
+                resolve_slaves_free_sound_name(
+                    rules.general.slaves_free_sound.as_deref(),
+                    type_sound,
+                )
+            } else {
+                rules.general.slaves_free_sound.as_deref()
+            };
+            if let Some(sound) = sound_name.map(|name| rules.sound_name(name).to_owned()) {
+                self.sound_events.emit(SimSoundEvent::voc_at(
+                    sound,
+                    &entity.position,
+                ));
+            }
         }
         // 6B0C67 clears the manager's owner only after callbacks and sound.
         self.substrate.take_slave_manager_record(master)
@@ -3055,6 +3128,7 @@ fn slave_dies_unfreed(
     interner: &mut StringInterner,
     slave: u64,
     rules: &RuleSet,
+    ignore_defenses: bool,
 ) {
     let Some(health) = entities.health(slave).map(|health| health.current()) else {
         return;
@@ -3068,7 +3142,7 @@ fn slave_dies_unfreed(
         None,
         c4,
         crate::sim::combat::ReceiverCallFlags {
-            ignore_defenses: false,
+            ignore_defenses,
             arg6: false,
         },
     );
@@ -3189,6 +3263,26 @@ impl crate::sim::world::ObjectSubstrate {
 mod tests {
     use super::*;
     use crate::sim::timer::CdTimer;
+
+    #[test]
+    fn explicit_none_slaves_free_sound_suppresses_global_fallback() {
+        assert_eq!(
+            resolve_slaves_free_sound_name(Some("GlobalFree"), Some("none")),
+            None
+        );
+        assert_eq!(
+            resolve_slaves_free_sound_name(Some("GlobalFree"), Some("<none>")),
+            None
+        );
+        assert_eq!(
+            resolve_slaves_free_sound_name(Some("GlobalFree"), Some("SlaveFree")),
+            Some("SlaveFree")
+        );
+        assert_eq!(
+            resolve_slaves_free_sound_name(Some("GlobalFree"), None),
+            Some("GlobalFree")
+        );
+    }
 
     #[test]
     fn sparse_slave_link_avoids_default_storage_and_roundtrips() {

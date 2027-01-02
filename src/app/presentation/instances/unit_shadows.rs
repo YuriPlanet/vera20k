@@ -1,8 +1,8 @@
 //! Ground, lifted and aircraft shadows emitted in body draw order.
 use super::super::{foot_depth, model_units};
 use super::{
-    DrawState, EntityDrawBand, LocomotorKind, ObjectPieceInstance, ObjectRecord,
-    ObjectTexture, SpriteInstance, UnitRenderSlopeState, UnitScene, UnitSpriteEntry, UnitSpriteKey,
+    DrawState, EntityDrawBand, LocomotorKind, ObjectPieceInstance, ObjectRecord, ObjectTexture,
+    SpriteInstance, UnitRenderSlopeState, UnitScene, UnitSpriteEntry, UnitSpriteKey,
     UnitTextureSource, VehicleGeometry, VoxelDrawer, VxlLayer, VxlPoseFrameCache,
     atlas_get_with_frame_fallback, body_sort_depth, canonical_unit_facing, compute_sprite_depth,
     push_unit_sprite, voxel_shadow_z_gradient,
@@ -606,16 +606,61 @@ pub(super) fn emit_lifted_unit_shadow(
     // Track/Wheel type keys its grounded mask apart and its low flight -1;
     // any other type (stock SCHP, SHAD, HIND, the Hover types) keeps its
     // plain key.
-    let keyed_by_mask = rules
-        .and_then(|rules| view.interner().object_type(entity.type_ref(), rules))
-        .is_some_and(|object| {
-            object.balloon_hover
-                || matches!(
-                    object.speed_type,
-                    crate::rules::locomotor_type::SpeedType::Track
-                        | crate::rules::locomotor_type::SpeedType::Wheel
-                )
-        });
+    let object_type = rules.and_then(|rules| view.interner().object_type(entity.type_ref(), rules));
+    let keyed_by_mask = object_type.is_some_and(|object| {
+        object.balloon_hover
+            || matches!(
+                object.speed_type,
+                crate::rules::locomotor_type::SpeedType::Track
+                    | crate::rules::locomotor_type::SpeedType::Wheel
+            )
+    });
+    // Phobos `JumpjetTilt=` also rotates the shadow stencil by the same raw
+    // computed angles (`Hooks.MatrixOp.cpp:690-790`), but without the body
+    // hook's `DirStruct` quantisation and only past the native 0.005 gate.
+    let shadow_tilt = super::phobos_jumpjet_tilt(entity, object_type, rules, entity.pose.angles)
+        .filter(|tilt| crate::map::voxel_pose::voxel_tilt_applies(*tilt));
+    if let Some(tilt) = shadow_tilt
+        && let Some(live) = scene.images
+    {
+        let mask_parts = (mask != UnitShadowMask::None)
+            .then(|| lifted_shadow_mask_parts(pieces, body_anchor).collect::<Vec<_>>());
+        let mask_offset = if mask == UnitShadowMask::Retained {
+            [0, 0]
+        } else {
+            pose.mask_offset
+        };
+        let Some(entry) =
+            cache.render_tilted_unit_shadow(live, atlas, &key, tilt, mask_offset, mask_parts)
+        else {
+            return;
+        };
+        let depth = body_sort_depth(
+            scene.presentation,
+            entity,
+            pose.anchor[1] + entry.offset_y + entry.pixel_size[1],
+            entity.position.z(),
+            geometry.lift_correction,
+            scene.frame.high_terrain_lift(),
+        );
+        let arm = if entity.locomotor == Some(LocomotorKind::Jumpjet) {
+            ShadowHeightArm::Jumpjet
+        } else {
+            ShadowHeightArm::Lifted
+        };
+        emit_shadow_stencil(
+            entry,
+            UnitTextureSource::Pose(entry.page),
+            pose.anchor,
+            depth,
+            z_adjust as f32,
+            draw_state,
+            true,
+            shadow_height_scale(rules, type_id, pose.height, arm),
+            pieces,
+        );
+        return;
+    }
     let image = if locomotor_shadow_uncached(entity, slope_state, geometry.pose.angles) {
         None
     } else {

@@ -240,6 +240,9 @@ pub mod phobos_weeds_counter;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_wet_secondary_fire_tests.rs"]
 mod phobos_wet_secondary_fire_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_infantry_vehicle_extensions_tests.rs"]
+mod phobos_infantry_vehicle_extensions_tests;
 pub mod targeting_delay;
 pub mod threat_coefficients;
 /// False in every build: `phobos` is no Cargo feature, so the unported Phobos

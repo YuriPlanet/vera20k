@@ -56,6 +56,11 @@ impl UnitFiringCounter {
         self.value
     }
 
+    /// Cancel the firing animation and return to the resting -1 state.
+    pub fn reset(&mut self) {
+        self.value = -1;
+    }
+
     pub fn advance(&mut self) {
         self.value = self.value.wrapping_sub(1).max(-1);
     }

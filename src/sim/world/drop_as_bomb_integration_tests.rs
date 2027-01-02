@@ -32,6 +32,20 @@ const EXTRA: &str = "[General]\nWake=DROPWAKE\nAlliedCrew=ENGINEER\nAlliedSurviv
     [FORCEDC4]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\nInfDeath=3\n";
 const ART: &str = "[DROPWAKE]\nEnd=40\n[DROPSMALL]\nEnd=40\n\
     [DROPLARGE]\nEnd=40\n[DROPBOOM]\nEnd=40\n";
+const HOVER_DROWN_EXTRA: &str = "[General]\nPhobos=yes\nWake=DROPWAKE\n\
+    AlliedCrew=ENGINEER\nAlliedSurvivorDivisor=1\n\
+    [VehicleTypes]\n0=HOVERBOMB\n1=SPEEDHOVER\n\
+    [HOVERBOMB]\nStrength=200\nSpeed=6\nSpeedType=Wheel\nMovementZone=Amphibious\n\
+    HoverDrownable=no\n\
+    Locomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\n\
+    [SPEEDHOVER]\nStrength=200\nSpeed=6\nSpeedType=Hover\nMovementZone=Amphibious\n\
+    HoverDrownable=no\n\
+    Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+    [CombatDamage]\nC4Warhead=FORCEDC4\nSplashList=DROPSMALL,DROPLARGE\n\
+    FallingDownDamage=100%\n\
+    [Animations]\n0=DROPSMALL\n1=DROPLARGE\n\
+    [Warheads]\n2=FORCEDC4\n\
+    [FORCEDC4]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\nInfDeath=3\n";
 const CUSTOM_EXTRA: &str = "[General]\nWake=DROPWAKE\nAlliedCrew=ENGINEER\nAlliedSurvivorDivisor=1\n\
     [VehicleTypes]\n0=TRANSPORT\n1=TESTCAR\n\
     [TESTCAR]\nStrength=200\nSpeed=6\nSize=2\nCost=1000\n\
@@ -953,6 +967,80 @@ fn in_air_type_conversion_over_a_bridges_outer_lane_arms_a_bomb() {
         let landed = sim.substrate.entities.get(transport);
         assert_eq!(landed.is_none(), crashes, "{flags:#x}");
         assert!(landed.is_none_or(|entity| !entity.is_falling_down()));
+    }
+}
+
+/// Phobos `HoverShutdown` is set only by the Hover locomotor's shutdown
+/// (`0x514C07`), and `HoverDrownable` tests that flag rather than a matching
+/// `SpeedType`. A Hover locomotor with `SpeedType=Wheel` still takes the
+/// custom branch and survives `HoverDrownable=no`; a Drive unit configured
+/// with `SpeedType=Hover` keeps the ordinary falling-damage landing.
+#[test]
+fn hover_drownable_follows_the_hover_locomotor_not_speed_type() {
+    for (kind, survives) in [("HOVERBOMB", true), ("SPEEDHOVER", false)] {
+        let (mut sim, mut rules, registry) =
+            super::entry_test_fixture::fixture_with_rules_and_fixed_art(
+                HOVER_DROWN_EXTRA,
+                &IniFile::from_str(ART),
+            );
+        for name in ["DROPWAKE", "DROPSMALL", "DROPLARGE", "DROPBOOM"] {
+            rules.bind_anim_frame_count_for_test(name, 40);
+        }
+        houses(&mut sim);
+        crate::map::resolved_terrain::install_water_repair_test_catalog(
+            sim.map.resolved_terrain.as_mut().unwrap(),
+        );
+        let id = sim
+            .spawn_object(kind, "Americans", CELL.0, CELL.1, 0, &rules)
+            .unwrap();
+        let cell = sim
+            .map
+            .resolved_terrain
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(CELL.0, CELL.1)
+            .unwrap();
+        cell.final_tile_index = 1;
+        cell.final_sub_tile = 0;
+        cell.land_type = LandType::Water.as_index();
+        cell.base_land_type = cell.land_type;
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .set_powered_for_test(false);
+        assert!(!rules.hover_drownable_for(rules.object(kind).unwrap()));
+        let expected_kind = if kind == "HOVERBOMB" {
+            crate::rules::locomotor_type::LocomotorKind::Hover
+        } else {
+            crate::rules::locomotor_type::LocomotorKind::Drive
+        };
+        assert_eq!(entity.locomotor.as_ref().unwrap().active_kind(), expected_kind);
+        entity.position.set_exact_z_leptons_for_test(Some(0));
+        entity.set_fall_rate_for_test(0);
+        entity.begin_bomb_fall();
+        sim.object_ai_fall(id, &rules, Some(&registry), &mut FrameEffects::default())
+            .unwrap();
+        if survives {
+            let (entity, core) = sim
+                .substrate
+                .entities
+                .get_with_core(id)
+                .expect("Hover locomotor with HoverDrownable=no survives shutdown");
+            assert_eq!(core.health().current(), 200);
+            assert!(!entity.was_dropped_as_bomb());
+        } else {
+            let dead = sim
+                .substrate
+                .entities
+                .get_with_core(id)
+                .is_none_or(|(_, core)| core.health().current() == 0);
+            assert!(
+                dead,
+                "a non-Hover locomotor with SpeedType=Hover takes falling damage"
+            );
+        }
     }
 }
 

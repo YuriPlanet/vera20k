@@ -5,6 +5,24 @@ use crate::assets::asset_manager::MediaArchiveMode;
 use crate::util::save_codec;
 
 #[test]
+fn separate_turret_source_inherits_the_drawn_type_art_offsets() {
+    let ini = crate::rules::ini_parser::IniFile::from_str(
+        "[MTNK]\nXDrawOffset=12\nYDrawOffset=-7\n",
+    );
+    let art = crate::rules::art_data::ArtRegistry::from_ini(&ini);
+    assert_eq!(
+        art_draw_offsets(Some(&art), "MTNKtur", ShpImageKind::Object),
+        (0, 0),
+        "the synthetic turret type has no ART section of its own"
+    );
+    assert_eq!(
+        separate_turret_draw_offsets(Some(&art), "MTNK"),
+        (12, -7),
+        "the separate turret source draws at the unit image's ART offsets"
+    );
+}
+
+#[test]
 fn occupied_house_keeps_its_civilian_colours_on_a_fresh_atlas() {
     use crate::sim::game_entity_state::GameEntity;
     use crate::sim::intern::{test_intern, test_interner};

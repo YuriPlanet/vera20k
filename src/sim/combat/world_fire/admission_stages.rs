@@ -827,6 +827,7 @@ pub(super) fn finish_admitted_fire<'r>(
     target_coords: TargetCoords,
     target_type_ref: InternedId,
     is_garrison: bool,
+    force_full_rearm: bool,
     infantry_fire: bool,
 ) -> Option<AdmittedFire<'r>> {
     // Keep emission's FLH/heading/prone snapshot in the native post-action
@@ -868,5 +869,6 @@ pub(super) fn finish_admitted_fire<'r>(
         target_coords,
         target_type_ref,
         is_garrison,
+        force_full_rearm,
     })
 }

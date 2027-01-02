@@ -99,10 +99,8 @@ nur, wenn zuvor im selben Aufruf bereits ein Auswerfen gelungen ist.
 
 Bekannte Restpunkte: `FrozenStill`, `SetSpeedPercentage(0)` und
 `ResetLocomotor` haben keine VERA-Entsprechung; die dauerhafte Geschwindigkeit
-des eingestiegenen Passagiers wird daher nicht auf null gesetzt.
-`AmphibiousEnter`/`AmphibiousUnload` sind nicht portiert und gelten als
-false, daher ist `CanUnloadNow` auf Wasser false und beide Ausstiegszweige
-behandeln Wasser gleich. Nach erfolgreichem schnellem Einsteigen beendet VERA
+des eingestiegenen Passagiers wird daher nicht auf null gesetzt. Nach
+erfolgreichem schnellem Einsteigen beendet VERA
 den Post-Move-Tail des Objekts für diesen Tick, damit Rand-Sound, Streuen,
 Piggyback und Waffen-Tails nicht auf einem frisch in Limbo gesetzten Objekt
 laufen; Phobos kehrt in den nativen Foot-Tail zurück. `[General] Phobos=no`

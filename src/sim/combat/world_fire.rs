@@ -256,6 +256,21 @@ pub(super) fn admit_attacker_fire<'r>(
             selected,
         } => (weapon_index, selected),
     };
+    // Phobos `UnitClass::UpdateFiring` runs after the weapon pick and gates
+    // the shot on the firing animation; `Burst.FireWithinSequence` needs the
+    // selected weapon for its delay table.
+    let fire_up_decision = match selected.as_ref() {
+        Some(selected_weapon) => super::fire_up::blocks_shot(
+            world,
+            rules,
+            snap,
+            Some(selected_weapon.weapon),
+        ),
+        None => Default::default(),
+    };
+    if fire_up_decision.block {
+        return None;
+    }
 
     let firing_at_entry = admission_stages::check_infantry_fire_frame(
         &world.substrate.entities,
@@ -542,6 +557,7 @@ pub(super) fn admit_attacker_fire<'r>(
         target_coords,
         target_type_ref,
         is_garrison,
+        fire_up_decision.force_full_rearm,
         infantry_fire,
     )
 }
@@ -909,6 +925,9 @@ pub(super) struct AdmittedFire<'a> {
     pub(super) target_coords: (u16, u16, SimFixed, SimFixed),
     pub(super) target_type_ref: InternedId,
     pub(super) is_garrison: bool,
+    /// Phobos `Burst.FireWithinSequence` projected the next burst shot past
+    /// the firing animation: this shot pays a full rearm and resets the burst.
+    pub(super) force_full_rearm: bool,
 }
 
 /// Object `id`'s GetCoords (`vt+0x48`,
@@ -1986,6 +2005,7 @@ fn fireat_get_rof(
         rof_weapon,
         next_index,
         None,
+        false,
     )
 }
 
@@ -2000,6 +2020,7 @@ fn fireat_get_rof_for_occupant(
     rof_weapon: Option<&WeaponType>,
     next_index: i32,
     rof_occupant: Option<i32>,
+    force_full_rearm: bool,
 ) -> i32 {
     let live = substrate
         .entities
@@ -2018,6 +2039,7 @@ fn fireat_get_rof_for_occupant(
         live,
         next_index,
         rof_occupant,
+        force_full_rearm,
     )
 }
 
@@ -2050,6 +2072,7 @@ pub(crate) fn snapshot_get_rof(
         live,
         burst_index,
         None,
+        false,
     )
 }
 
@@ -2065,6 +2088,7 @@ fn snapshot_get_rof_for_occupant(
     live: super::rof::LiveParticles,
     burst_index: i32,
     rof_occupant: Option<i32>,
+    force_full_rearm: bool,
 ) -> i32 {
     let firer = substrate.entities.get_if_object_alive(snap.stable_id);
     let bunker = firer
@@ -2084,6 +2108,7 @@ fn snapshot_get_rof_for_occupant(
             weapon: rof_weapon,
             live,
             burst_index,
+            force_full_rearm,
             unit_burst_delays: (snap.category.is_unit()).then_some(obj.burst_delays),
             house_rof: houses
                 .get(&snap.owner)
@@ -2290,6 +2315,7 @@ fn emit_admitted_fire_with_launch(
         target_coords,
         target_type_ref,
         is_garrison,
+        force_full_rearm,
     } = shot;
     if let Some(crew) = selected.air_garrison() {
         snap.garrison = Some(crew);
@@ -2797,6 +2823,7 @@ fn emit_admitted_fire_with_launch(
         burst,
         binary_frame,
         alternate_single_burst,
+        force_full_rearm,
     );
     emission_stages::play_report_sound(
         &world.receiver_fixture,
@@ -3721,6 +3748,7 @@ pub(crate) fn visit_fire(
                         target_coords: coords,
                         target_type_ref: type_ref,
                         is_garrison: false,
+                        force_full_rearm: false,
                     },
                     launch_override,
                     kratos_burst,

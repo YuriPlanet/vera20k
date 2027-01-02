@@ -3059,7 +3059,85 @@ pub(super) fn unit_techno_bracket(
     }
     target_reach_step(sim, id, rules, ctx.overlay_registry, &mut ctx.effects);
     techno_common_post(sim, id, rules, &mut ctx.effects);
+    unit_depleted_ammo_actions(sim, id, rules, &mut ctx.effects);
     BracketReach::Dispatched
+}
+
+/// Phobos `UnitExt::DepletedAmmoActions`: queue or cancel Unload from the
+/// unit's remaining ammo after the Unit AI body.
+fn unit_depleted_ammo_actions(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    if !rules.phobos() {
+        return;
+    }
+    let Some(entity) = sim.substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let min = object.ammo_auto_deploy_min();
+    let max = object.ammo_auto_deploy_max();
+    if min < 0 && max < 0 {
+        return;
+    }
+    if object.ammo <= 0 {
+        return;
+    }
+    if !object.is_simple_deployer
+        && object.deploys_into.is_none()
+        && !object.deploy_fire
+        && object.passengers < 1
+        && entity.passenger_role().passenger_count() < 1
+    {
+        return;
+    }
+    let ammo = entity.ammo().map_or(-1, |ammo| ammo.current());
+    let mission = sim.substrate.entities.mission(id);
+    let is_deploying = mission.is_some_and(|mission| {
+        mission.current().known() == Some(crate::sim::mission::MissionType::Unload)
+            || mission.queued().known() == Some(crate::sim::mission::MissionType::Unload)
+    });
+    let can_deploy = crate::sim::deploy::unit_has_ammo_to_deploy(object, ammo)
+        && (min < 0 || ammo >= min)
+        && (max < 0 || ammo <= max);
+    if can_deploy && !is_deploying {
+        let now = sim.session.binary_frame();
+        let _ = sim.mission_queue_exact(
+            id,
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Unload),
+            1,
+            now,
+            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+        );
+        sim.apply_call_follow_ups(rules, effects);
+    } else if !can_deploy && is_deploying {
+        let now = sim.session.binary_frame();
+        let _ = sim.mission_queue_exact(
+            id,
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+            1,
+            now,
+            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+        );
+        // Phobos `UnitExt::DepletedAmmoActions` cancels an in-air simple
+        // deployer's Jumpjet landing by forcing State back to Ascending.
+        if object.is_simple_deployer
+            && let Some(entity) = sim.substrate.entities.get_mut(id)
+            && entity.landing_for_deploy()
+            && let Some(jet) = entity
+                .locomotor
+                .as_mut()
+                .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+        {
+            jet.force_ascending();
+        }
+        sim.apply_call_follow_ups(rules, effects);
+    }
 }
 
 // ===== Passive / opportunity target acquisition =====
@@ -3149,3 +3227,7 @@ pub(in crate::sim::world) fn off_mission_clear_drops(
         && passive_scan.acquired()
         && PASSIVE_TARGET_CLEAR_MISSIONS.contains(&GameEntity::passive_acquire_mission(mission))
 }
+
+#[cfg(all(test, tests_sim_world_techno))]
+#[path = "common_body_tests.rs"]
+mod tests;

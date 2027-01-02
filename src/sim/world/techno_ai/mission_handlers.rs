@@ -1301,6 +1301,66 @@ fn dispatch_unit_guard_family(
     Ok(Some(evaluation))
 }
 
+/// Phobos `Ext/Unit/Hooks.Unload.cpp:38-46` and `73-86`: a Harvester/Weeder
+/// with any radio link or an active unload latch returns straight to the
+/// harvester arm, and `Deploy.NoTiberium` keeps a loaded harvester on that arm
+/// instead of skipping it to the deploy/passenger actions.
+pub(super) fn phobos_harvester_unload_branch(
+    has_any_link: bool,
+    unloading: bool,
+    deploy_no_tiberium: bool,
+    loaded: bool,
+) -> bool {
+    has_any_link || unloading || (deploy_no_tiberium && loaded)
+}
+
+/// Phobos `Hooks.Unload.cpp:53-56`: `Deploy.NoPassenger` skips the transport
+/// arm only on an empty, state-0 handler; `Deploy.SkipPassengerUnload` wins
+/// regardless of cargo or handler state.
+pub(super) fn phobos_simple_deployer_skips_passengers(
+    object: &crate::rules::object_type::ObjectType,
+    passenger_count: u32,
+    handler_state: Option<u32>,
+) -> bool {
+    object.is_simple_deployer
+        && !object.harvester
+        && !object.weeder
+        && object.deploys_into.is_none()
+        && object.passengers > 0
+        && (object.deploy_skip_passenger_unload()
+            || (object.deploy_no_passenger() && passenger_count == 0 && handler_state == Some(0)))
+}
+
+fn phobos_harvester_takes_unload_branch(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
+    let Some(entity) = sim.substrate.entities.get(id) else {
+        return false;
+    };
+    if !entity.category().is_unit() {
+        return false;
+    }
+    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    if !(object.harvester || object.weeder) {
+        return false;
+    }
+    let Some(miner) = sim.miner(id) else {
+        return false;
+    };
+    let has_any_link = !entity.seldom.radio_contacts.is_empty();
+    let unloading = miner.unload_active();
+    let loaded = miner
+        .cargo()
+        .iter()
+        .map(|bale| u32::from(bale.value))
+        .sum::<u32>()
+        > 0;
+    phobos_harvester_unload_branch(has_any_link, unloading, object.deploy_no_tiberium(), loaded)
+}
+
 fn dispatch_foot_unload(
     sim: &mut Simulation,
     id: u64,
@@ -1321,12 +1381,34 @@ fn dispatch_foot_unload(
             };
             MissionHandlerEvaluation::cadence(delay)
         }
+        // Phobos `Ext/Unit/Hooks.Unload.cpp:38-46`: miners with a link or an
+        // active unload take the harvester arm before the deploy-fire and
+        // transport arms; `Deploy.NoTiberium` (`Hooks.Unload.cpp:73-86`) keeps
+        // a loaded harvester on that arm instead of skipping to deployments.
+        (EntityCategory::Unit, Some(MissionType::Unload))
+            if !bunker_unload && phobos_harvester_takes_unload_branch(sim, id, rules) =>
+        {
+            MissionHandlerEvaluation::cadence(crate::sim::miner::mission_unload(
+                sim,
+                rules,
+                id,
+                &mut ctx.effects,
+            ))
+        }
         // `UnitClass::Mission_Unload @ 0x0073D630` opens with its deploy-fire
         // arm, which returns its own delay.
         (EntityCategory::Unit, Some(MissionType::Unload))
             if !bunker_unload
                 && sim.substrate.entities.get(id).is_some_and(|entity| {
-                    crate::sim::deploy::unit_fires_on_deploy(&sim.interner, entity, rules)
+                    crate::sim::deploy::unit_fires_on_deploy(
+                        &sim.interner,
+                        entity,
+                        sim.substrate
+                            .entities
+                            .mission(id)
+                            .map(|mission| mission.handler_state()),
+                        rules,
+                    )
                 }) =>
         {
             let delay =
@@ -1343,11 +1425,25 @@ fn dispatch_foot_unload(
         (EntityCategory::Unit, Some(MissionType::Unload))
             if !bunker_unload
                 && sim.substrate.entities.get(id).is_some_and(|entity| {
-                    crate::sim::transport_unload::is_vehicle_transport_type(
+                    let is_transport = crate::sim::transport_unload::is_vehicle_transport_type(
                         &sim.interner,
                         entity,
                         rules,
-                    )
+                    );
+                    let skip_passenger_unload =
+                        rules.phobos()
+                            && sim
+                                .interner
+                                .object_type(entity.type_ref(), rules)
+                                .is_some_and(|object| {
+                                    object.deploy_skip_passenger_unload()
+                                        || (object.deploy_no_passenger()
+                                            && entity.passenger_role().passenger_count() <= 0
+                                            && sim.substrate.entities.mission(id).is_some_and(
+                                                |mission| mission.handler_state() == 0,
+                                            ))
+                                });
+                    is_transport && !skip_passenger_unload
                 }) =>
         {
             MissionHandlerEvaluation::cadence(crate::sim::transport_unload::unit_mission_unload(
@@ -1358,11 +1454,28 @@ fn dispatch_foot_unload(
             ))
         }
         (EntityCategory::Unit, Some(MissionType::Unload))
-            if sim
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|e| crate::sim::mcv_deploy::is_mcv(&sim.interner, e, rules)) =>
+            if sim.substrate.entities.get(id).is_some_and(|e| {
+                crate::sim::mcv_deploy::is_mcv(&sim.interner, e, rules)
+                    || (rules.phobos()
+                        && e.category().is_unit()
+                        && sim
+                            .interner
+                            .object_type(e.type_ref(), rules)
+                            .is_some_and(|object| {
+                                object
+                                    .deploys_into
+                                    .as_deref()
+                                    .is_some_and(|name| rules.object(name).is_some())
+                                    && !object.harvester
+                                    && object.passengers > 0
+                                    && (object.deploy_skip_passenger_unload()
+                                        || (object.deploy_no_passenger()
+                                            && e.passenger_role().passenger_count() <= 0
+                                            && sim.substrate.entities.mission(id).is_some_and(
+                                                |mission| mission.handler_state() == 0,
+                                            )))
+                            }))
+            }) =>
         {
             MissionHandlerEvaluation::cadence(crate::sim::mcv_deploy::mission_unload(
                 sim,
@@ -1375,6 +1488,20 @@ fn dispatch_foot_unload(
         (EntityCategory::Unit, Some(MissionType::Unload))
             if sim.substrate.entities.get(id).is_some_and(|entity| {
                 crate::sim::unit_simple_deploy::is_simple_deployer(&sim.interner, entity, rules)
+                    || (rules.phobos()
+                        && sim
+                            .interner
+                            .object_type(entity.type_ref(), rules)
+                            .is_some_and(|object| {
+                                phobos_simple_deployer_skips_passengers(
+                                    object,
+                                    entity.passenger_role().passenger_count(),
+                                    sim.substrate
+                                        .entities
+                                        .mission(id)
+                                        .map(|mission| mission.handler_state()),
+                                )
+                            }))
             }) =>
         {
             let Ok(delay) = sim.unit_simple_mission_unload(id, rules, &mut ctx.effects) else {

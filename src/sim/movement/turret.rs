@@ -411,11 +411,18 @@ fn facing_update_with_hot(
             // bunker or deployed-simple-deployer test (YR 0x00736B2F..
             // 0x00736B7C) and no +0x6AD test (YR 0x00736BB1), so an idle
             // turret turns back on the first frame its target is gone.
-            let idle_return_allowed = rules.ra2()
+            let idle_return_allowed = (rules.ra2()
                 || (dwell_elapsed
                     && !bunkered
                     && !deployed_simple_deployer
-                    && !lifted_with_destination);
+                    && !lifted_with_destination))
+                && turret_response_allows(
+                    obj,
+                    entity,
+                    entity_store.on_bridge(entity.stable_id()),
+                    terrain,
+                    rules,
+                );
             if idle_return_allowed {
                 let hull = body_facing.current(binary_frame);
                 let native = || {
@@ -456,6 +463,59 @@ pub(crate) fn turret_spin_destination(current: u16) -> u16 {
     u16::from(crate::util::direction_tables::round_facing16_to_8(current))
         .wrapping_add(8)
         .wrapping_shl(8)
+}
+
+/// Phobos `UnitClass_RotationAI_TurretResponse` (hook `0x00736B60`): when the
+/// vehicle loses its target, `TurretResponse=false` keeps the turret where it
+/// points; unset keeps the native "cannot move" condition (`Speed=0` or a
+/// `MovementRestrictedTo` mismatch). Explicit `TurretResponse=true` overrides
+/// that condition and lets the turret return to the hull.
+fn turret_response_allows(
+    obj: Option<&crate::rules::object_type::ObjectType>,
+    entity: &GameEntity,
+    on_bridge: bool,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+) -> bool {
+    if !rules.phobos() {
+        return true;
+    }
+    if let Some(explicit) = obj.and_then(|obj| obj.turret_response()) {
+        return explicit;
+    }
+    let Some(obj) = obj else {
+        return true;
+    };
+    // Phobos `FootExt::CannotMove`: a lifted object's holder is its
+    // `LocomotorSource`, so it is never treated as unable to move.
+    if entity.lift().source().is_some() {
+        return true;
+    }
+    if entity.driver_killed() || obj.speed == 0 {
+        return false;
+    }
+    let Some(restricted) = obj.movement_restricted_to else {
+        return true;
+    };
+    let Some(mut land_type) = terrain
+        .and_then(|terrain| terrain.cell(entity.position.rx(), entity.position.ry()))
+        .map(|cell| cell.land_type)
+    else {
+        return true;
+    };
+    // Tunnel movement ignores `MovementRestrictedTo` except for Jumpjets.
+    if land_type == crate::rules::terrain_rules::LandType::Tunnel.as_index()
+        && obj.locomotor != crate::rules::locomotor_type::LocomotorKind::Jumpjet
+    {
+        return true;
+    }
+    // A deck over water or beach is compared as Road.
+    let water = crate::rules::terrain_rules::LandType::Water.as_index();
+    let beach = crate::rules::terrain_rules::LandType::Beach.as_index();
+    if on_bridge && (land_type == water || land_type == beach) {
+        land_type = crate::rules::terrain_rules::LandType::Road.as_index();
+    }
+    restricted.as_index() == land_type
 }
 
 /// The `+5` the idle-return comparison adds to `GuardAreaTargetingDelay`
@@ -908,5 +968,125 @@ mod halted_tests {
         // Lost power alone holds no turret.
         assert_eq!(turret_after(false, true, 120), [0, 0]);
         assert_eq!(turret_after(true, true, 120), [0, 0]);
+    }
+
+    #[test]
+    fn turret_response_uses_phobos_cannot_move_branches() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::terrain_rules::LandType;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=TANK\n1=JET\n2=ROAD\n3=FIXED\n\
+             [TANK]\nStrength=100\nSpeed=5\nMovementRestrictedTo=Water\n\
+             [JET]\nStrength=100\nSpeed=5\nMovementRestrictedTo=Water\n\
+             Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n\
+             [ROAD]\nStrength=100\nSpeed=5\nMovementRestrictedTo=Road\n\
+             [FIXED]\nStrength=100\nSpeed=0\nMovementRestrictedTo=Water\n",
+        ))
+        .unwrap();
+        let terrain = |land: LandType| {
+            crate::map::resolved_terrain::test_grid(16, 16, |rx, ry| {
+                let mut cell = crate::map::resolved_terrain::test_flat_cell(rx, ry);
+                if (rx, ry) == (5, 5) {
+                    cell.land_type = land.as_index();
+                    cell.base_land_type = land.as_index();
+                }
+                cell
+            })
+        };
+        let tank = GameEntity::test_default(1, "TANK", "Americans", 5, 5);
+        let tank_obj = rules.object("TANK");
+        let jet = GameEntity::test_default(2, "JET", "Americans", 5, 5);
+        let jet_obj = rules.object("JET");
+        let road = GameEntity::test_default(3, "ROAD", "Americans", 5, 5);
+        let road_obj = rules.object("ROAD");
+        let fixed = GameEntity::test_default(4, "FIXED", "Americans", 5, 5);
+        let fixed_obj = rules.object("FIXED");
+
+        let water = terrain(LandType::Water);
+        let clear = terrain(LandType::Clear);
+        let beach = terrain(LandType::Beach);
+        let tunnel = terrain(LandType::Tunnel);
+
+        assert!(turret_response_allows(
+            tank_obj,
+            &tank,
+            false,
+            Some(&water),
+            &rules
+        ));
+        assert!(!turret_response_allows(
+            tank_obj,
+            &tank,
+            false,
+            Some(&clear),
+            &rules
+        ));
+        assert!(!turret_response_allows(
+            tank_obj,
+            &tank,
+            true,
+            Some(&water),
+            &rules
+        ));
+        assert!(turret_response_allows(
+            road_obj,
+            &road,
+            true,
+            Some(&water),
+            &rules
+        ));
+        assert!(turret_response_allows(
+            road_obj,
+            &road,
+            true,
+            Some(&beach),
+            &rules
+        ));
+        assert!(turret_response_allows(
+            tank_obj,
+            &tank,
+            false,
+            Some(&tunnel),
+            &rules
+        ));
+        assert!(!turret_response_allows(
+            jet_obj,
+            &jet,
+            false,
+            Some(&tunnel),
+            &rules
+        ));
+        assert!(!turret_response_allows(
+            tank_obj,
+            &tank,
+            false,
+            Some(&clear),
+            &rules
+        ));
+        let mut lifted = tank.clone();
+        lifted.lift_mut().lift_by(99);
+        assert!(turret_response_allows(
+            tank_obj,
+            &lifted,
+            false,
+            Some(&clear),
+            &rules
+        ));
+        assert!(!turret_response_allows(
+            fixed_obj,
+            &fixed,
+            false,
+            Some(&water),
+            &rules
+        ));
+        let mut lifted_fixed = fixed.clone();
+        lifted_fixed.lift_mut().lift_by(99);
+        assert!(turret_response_allows(
+            fixed_obj,
+            &lifted_fixed,
+            false,
+            Some(&water),
+            &rules
+        ));
     }
 }

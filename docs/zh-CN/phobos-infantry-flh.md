@@ -43,7 +43,7 @@ Phobos 从 InfantryType 的 `Image=` 所指 ART 区段读取这些键（`Ext/Inf
 - `(Elite)Prone(Primary|Secondary)FireFLH.BurstN`
 - `(Elite)Deployed(Primary|Secondary)FireFLH.BurstN`
 
-当布局为编号形式（Phobos `MultiWeapon` 开启，或 `TurretCount > 0 && WeaponCount > 0`）时，槽位部分改为 `Weapon1FLH`、`Weapon2FLH`……一直到 `WeaponCount`；否则槽 0 为 `PrimaryFireFLH`、槽 1 为 `SecondaryFireFLH`。`Elite` 前缀选择精英连射行；精英行缺省时由基础行填充，与普通 `Burst.FLH` 表相同。`Burst0`、`Burst1`……是连射序号，不能带前导零。
+当布局为编号形式（Phobos `MultiWeapon` 开启，或 `TurretCount > 0 && WeaponCount > 0`）时，槽位部分改为 `Weapon1FLH`、`Weapon2FLH`……一直到 `WeaponCount`；否则槽 0 为 `PrimaryFireFLH`、槽 1 为 `SecondaryFireFLH`。`Elite` 前缀选择精英连射行；精英行缺省时由基础行填充，与普通 `Burst.FLH` 表相同。`Burst0`、`Burst1`……是连射序号，不能带前导零。VERA20K 按 `ParseBurstFLHs` 从 `Burst0` 起连续读取：某个槽位首次出现基础与精英键都缺失的索引即停止，之后的稀疏 `BurstN` 不再读取；只写精英键时，Phobos 会在基础表推入空条目并解析为零坐标，VERA20K 同样让基础查询命中 `[0,0,0]`，而精英查询使用精英行。
 
 ## 查找顺序
 
@@ -79,6 +79,4 @@ Phobos 的 `LaserRT` 通过 `SetLaserTrackingData`（`Misc/Hooks.LaserDraw.cpp:1
 
 ## 残留
 
-- VERA20K 公共的 `Burst.FLH` 解析器接受缺失序号后的稀疏 `BurstN` 行；Phobos 的 `ParseBurstFLHs` 在某个武器槽遇到第一个缺失的 `BurstN` 就停止。因此只编写 `Burst1` 而没有 `Burst0` 时，VERA20K 会采用它，而 Phobos 会忽略。
-- 当只编写 `Elite...BurstN` 而未编写基础行时，Phobos 会在基础表中存入一个空条目（普通连射命中零 FLH）；VERA20K 只保留精英行，普通连射会回退到简单 FLH 或武器 FLH。两行都写或只写基础行时与 Phobos 一致。
 - 当 `MultiWeapon=yes` 且 `WeaponCount <= 0` 时，Phobos 的 `ParseBurstFLHs` 会让姿态外层 vector 保持为空，`GetBurstFLH` 实际不会选择姿态表，随后访问 `pickedFLHs[weaponIndex]` 还可能越界。VERA20K 将姿态查找安全地视为未找到，并回退到姿态简单 FLH 或武器 FLH。

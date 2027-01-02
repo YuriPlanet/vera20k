@@ -36,7 +36,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::deploy::infantry_deploy_completion;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
@@ -118,12 +117,17 @@ pub(crate) const DO_STRUGGLE: i32 = crate::rules::infantry_sequence::DO_STRUGGLE
 /// `SecondaryFireSequenceLandOnly` resolves true (its default), so a swimming
 /// man fires his secondary weapon with the water sequence; `false` keeps
 /// Yuri's Revenge's own behaviour of playing the land sequence above water.
-/// The same hook's `OnlyUseLandSequences` early-out is a separate residual.
+/// The same hook's `OnlyUseLandSequences` early-out returns the requested
+/// record unchanged for every action when enabled.
 pub(crate) fn remap_water_action(
     requested: i32,
     npatch_fixes: bool,
     secondary_fire_sequence_land_only: bool,
+    only_use_land_sequences: bool,
 ) -> i32 {
+    if only_use_land_sequences {
+        return requested;
+    }
     match requested {
         0 | 2 => DO_TREAD,
         // NPatch (NPExt item 69, #2983): the native table leaves Down out of
@@ -872,9 +876,10 @@ pub(super) fn apply_infantry_do_action(
         };
         let on_land = !matches!(land, 2 | 6) || on_bridge;
         if !on_land {
-            let land_only =
-                rules.secondary_fire_sequence_land_only_for(rules.object_by_handle(facts.handle));
-            requested = remap_water_action(requested, rules.npatch_fixes(), land_only);
+            let object = rules.object_by_handle(facts.handle);
+            let land_only = rules.secondary_fire_sequence_land_only_for(object);
+            let only_land = rules.only_use_land_sequences_for(object);
+            requested = remap_water_action(requested, rules.npatch_fixes(), land_only, only_land);
         }
         let old_water_state = actor.mission_leaf.as_infantry().unwrap().water_state();
         let object = rules.object_by_handle(facts.handle);
@@ -1232,29 +1237,7 @@ impl Simulation {
                     false
                 }
                 DO_DEPLOY | 31 => {
-                    let completion = infantry_deploy_completion(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.debug_tools,
-                        &self.object_placement_scope,
-                        &mut self.scenario_rng,
-                        &self.fog,
-                        &self.house_alliances,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &*self.team_script_vm,
-                        &self.houses,
-                        &self.map,
-                        &self.ares_firestorm,
-                        &self.trigger_runtime,
-                        id,
-                        doing,
-                        rules,
-                    );
+                    let completion = self.infantry_deploy_completion(id, doing, rules, effects);
                     // Wasm module `Deployed` (1 deployed, 0 undeployed).
                     if let Ok(deployed) = completion {
                         let event = ModuleEvent::deployed(id, None, deployed);

@@ -277,6 +277,7 @@ pub(super) fn rearm_firer(
     binary_frame: u32,
     next_index: i32,
     alternate_single_burst: bool,
+    force_full_rearm: bool,
     rearm: impl FnOnce(&crate::sim::game_entity::GameEntity) -> i32,
 ) {
     let Some((entity, rearm_timer)) = entities.get_mut_with_rearm_timer(snap.stable_id) else {
@@ -305,6 +306,12 @@ pub(super) fn rearm_firer(
             rules.npatch_fixes(),
             alternate_single_burst,
         ));
+    if force_full_rearm {
+        // Phobos `TechnoClass_FireAt_LateLogic` (`0x6FF660`, hooks
+        // `Hooks.Firing.cpp:965-970`): after the native increment/remainder
+        // the forced full-rearm flag clears the burst index.
+        entity.seldom.weapon_burst.reset();
+    }
 }
 
 /// The frames a berserk firer (`+0x298`) rearms in: half of GetROF's, signed
@@ -763,6 +770,8 @@ pub(super) fn arm_recoil(
     } else {
         obj.has_turret
     };
+    let burst_index = entity.seldom.weapon_burst.index();
+    let burst_per_turret = obj.burst_per_turret();
     let is_unit = entity.category().is_unit();
     // Phobos `TechnoClass_FireAt_TurretRecoil` (`0x6FF0DD`,
     // `Ext/Techno/Hooks.Firing.cpp:820-833`): a weapon whose
@@ -778,7 +787,15 @@ pub(super) fn arm_recoil(
     let phobos = rules.phobos();
     if !weapon.turret_recoil_suppressed(phobos) {
         if phobos && is_unit {
-            entities.record_phobos_voxel_recoil(firer_id, has_turret);
+            entities.record_phobos_voxel_recoil_burst(
+                firer_id,
+                has_turret,
+                burst_index,
+                burst_per_turret,
+                obj.recoil,
+                obj.extra_turret_count().max(0) as usize,
+                obj.extra_barrel_count().max(0) as usize,
+            );
         } else {
             entities.fire_voxel_recoil(firer_id, has_turret);
         }
@@ -980,7 +997,9 @@ pub(super) fn settle_class_fire(
             .object_type(snap.type_id, rules)
             .and_then(|object| rules.unit_shp_read_state_of(object))
             .map_or(0, |layout| layout.firing_frames());
-        if let Some(counter) = entities.unit_firing_counter_mut(snap.stable_id) {
+        if !crate::sim::combat::fire_up::controls_firing_counter(rules, interner, snap.type_id)
+            && let Some(counter) = entities.unit_firing_counter_mut(snap.stable_id)
+        {
             crate::sim::animation::commit_unit_firing_counter(counter, frames);
         }
         if let Some(shot_bullet) = shot_bullet
@@ -1212,5 +1231,6 @@ pub(super) fn direct_shot<'r>(
         target_coords,
         target_type_ref,
         is_garrison: false,
+        force_full_rearm: false,
     })
 }
