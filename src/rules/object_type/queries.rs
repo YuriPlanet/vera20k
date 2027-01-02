@@ -1786,6 +1786,15 @@ impl ObjectType {
         self.building_upgrade = upgrade;
     }
 
+    pub(crate) fn project_phobos_spy_effect_super_weapons(
+        &mut self,
+        victim: Option<String>,
+        infiltrator: Option<String>,
+    ) {
+        self.spy_effect_victim_super_weapon = victim;
+        self.spy_effect_infiltrator_super_weapon = infiltrator;
+    }
+
     pub const fn carries_crate(&self) -> bool {
         self.carries_crate
     }

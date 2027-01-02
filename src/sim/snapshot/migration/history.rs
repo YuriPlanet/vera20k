@@ -1764,6 +1764,21 @@ const HISTORY: &[Writer] = &[
             Filled("BuildingUpgradeRules", "owner", YES),
         ],
     },
+    // Phobos SpyEffect building superweapon references retained with the
+    // processed rules. Each pass updates a reference only when its
+    // ValueableIdx read resolves a known SuperWeaponType or a blank sentinel;
+    // the previous resolved ID survives unknown text.
+    Writer {
+        layout: 0xC4C4_929A,
+        after: &[0xB9A8_F25C],
+        adds: &[Fields(
+            "ProcessedType",
+            &[
+                "phobos_spy_effect_infiltrator_super_weapon",
+                "phobos_spy_effect_victim_super_weapon",
+            ],
+        )],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

@@ -937,6 +937,13 @@ impl RuleSet {
                 building.project_building_upgrade(upgrade);
             }
         }
+        for (name, victim, infiltrator) in processed.building_spy_effect_super_weapon_states() {
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let building = &mut self.object_list[handle.0 as usize];
+                building
+                    .project_phobos_spy_effect_super_weapons(victim.clone(), infiltrator.clone());
+            }
+        }
         for (name, extra_power) in processed.building_extra_power_states() {
             if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
                 let building = &mut self.object_list[handle.0 as usize];

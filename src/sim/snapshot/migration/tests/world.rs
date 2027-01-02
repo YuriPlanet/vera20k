@@ -516,7 +516,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // no elevated cells. This fixture has no live bridge runtime.
         // Its building upgrade state predates the Phobos host list and owner
         // filter, so it gains empty legacy host and host list strings plus
-        // false hosts_explicit and owner defaulting to OWNER.
+        // false hosts_explicit and owner defaulting to OWNER. The processed
+        // type also gains two absent Phobos SpyEffect superweapon references.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -558,6 +559,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + EMPTY_MAP.len()
                 + 2 * EMPTY_MAP.len()
                 + 2
+                + 2 * NONE_OPTION.len()
         );
         let restored = GameSnapshot::load_with_resources(&bytes).unwrap();
         assert!(restored.sim.bridge_state().is_none());

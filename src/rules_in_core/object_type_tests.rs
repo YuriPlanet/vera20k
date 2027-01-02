@@ -1238,6 +1238,69 @@ fn building_spy_effect_custom_is_read_for_phobos_without_ares() {
 }
 
 #[test]
+fn phobos_building_spy_effect_superweapon_layers_retain_valueable_idx_values() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let read = |layers: &RulesLayerStack| {
+        let rules = RuleSet::from_rules_layers(layers).expect("layered building rules");
+        let building = rules.object("HOST").expect("HOST");
+        (
+            building.spy_effect_victim_super_weapon().map(str::to_owned),
+            building
+                .spy_effect_infiltrator_super_weapon()
+                .map(str::to_owned),
+        )
+    };
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n\
+         [SuperWeaponTypes]\n0=GOODSW\n[GOODSW]\nType=Nuke\n\
+         [HOST]\nStrength=100\nSpyEffect.Custom=yes\n\
+         SpyEffect.VictimSuperWeapon=GOODSW\n\
+         SpyEffect.InfiltratorSuperWeapon=GOODSW\n",
+    ));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str(
+            "[HOST]\nSpyEffect.VictimSuperWeapon=MISSING\n\
+             SpyEffect.InfiltratorSuperWeapon=<none>\n",
+        ),
+    );
+    assert_eq!(
+        read(&layers),
+        (Some("GOODSW".to_owned()), None),
+        "an unknown later name keeps the resolved superweapon, while `<none>` clears it"
+    );
+
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[HOST]\nSpyEffect.VictimSuperWeapon=goodsw\n"),
+    );
+    assert_eq!(
+        read(&layers),
+        (Some("GOODSW".to_owned()), None),
+        "a valid name resolves to its canonical ID and an absent key retains the prior value"
+    );
+
+    let mut late = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n\
+         [HOST]\nStrength=100\nSpyEffect.Custom=yes\n\
+         SpyEffect.VictimSuperWeapon=LATESW\n",
+    ));
+    late.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[SuperWeaponTypes]\n0=LATESW\n[LATESW]\nType=Nuke\n"),
+    );
+    assert_eq!(
+        read(&late),
+        (None, None),
+        "a building pass cannot resolve a superweapon first allocated by a later layer"
+    );
+}
+
+#[test]
 fn phobos_building_extensions_are_dormant_when_phobos_is_off() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
