@@ -405,12 +405,15 @@ impl SimRuntime {
                 .commander_profiles_mut()
                 .restore_replay_trips(extra.trips);
             if let Some(cells) = &extra.cells {
+                let map = &mut restored.map;
                 ensure!(
-                    restored
-                        .map
-                        .resolved_terrain
-                        .as_mut()
-                        .is_some_and(|grid| grid.resume_replay_cells(cells)),
+                    map.resolved_terrain.as_mut().is_some_and(|grid| {
+                        grid.resume_replay_cells_with_blocks(cells, |x, y| {
+                            if let Some(path) = &mut map.path_grid {
+                                std::sync::Arc::make_mut(path).block_structure_cell(x, y);
+                            }
+                        })
+                    }),
                     "replay terrain differs"
                 );
             }
@@ -494,6 +497,57 @@ mod tests {
             .use_recorded_commander(false);
         assert_ne!(altered.state_hash(), hash);
         assert_eq!(viewer.simulation.state_hash(), hash);
+    }
+
+    #[test]
+    fn a_jump_keeps_water_blocked_after_the_overlay_itself_has_gone() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid, zone_class};
+        use crate::rules::terrain_rules::LandType;
+        let mut sim = Simulation::with_seed(197);
+        let owner = sim.intern("Commander");
+        sim.houses
+            .register(HouseState::new(owner, 0, Some(owner), false, 1000, 10));
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.session.publish_started();
+        sim.play_computer_inputs().unwrap();
+        let terrain = test_grid(20, 20, |x, y| {
+            let mut cell = test_flat_cell(x, y);
+            if y == 9 {
+                cell.land_type = LandType::Water.as_index();
+                cell.base_land_type = cell.land_type;
+                cell.zone_type = zone_class::WATER;
+                cell.ground_walk_blocked = true;
+                cell.base_ground_walk_blocked = true;
+            }
+            cell
+        });
+        sim.install_resolved_terrain_for_new_map(terrain);
+        *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(20, 20));
+        sim.rebuild_zone_grid(&crate::sim::pathfinding::PathGrid::new(20, 20));
+        sim.prepare_authored_replay_world();
+        let before = sim.replay_point().unwrap();
+        let viewer = SimRuntime::from_simulation(sim.clone());
+        let cell = sim
+            .map
+            .resolved_terrain
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(9, 9)
+            .unwrap();
+        cell.overlay_blocks = true;
+        cell.overlay_zone_type = Some(zone_class::IMPASSABLE);
+        cell.zone_type = zone_class::IMPASSABLE;
+        let point = sim.replay_point().unwrap();
+        let restored = viewer.restore_replay_point(&point).unwrap();
+        assert_eq!(restored.simulation.state_hash(), point.hash);
+        let grid = restored.simulation.path_grid().unwrap();
+        assert!(!grid.cell(9, 9).unwrap().ground_walkable);
+        assert!(grid.cell(10, 9).unwrap().ground_walkable);
+        let rewound = restored.restore_replay_point(&before).unwrap();
+        assert!(rewound.simulation.path_grid().unwrap().cell(9, 9).unwrap().ground_walkable);
+        let forward = rewound.restore_replay_point(&point).unwrap();
+        assert!(!forward.simulation.path_grid().unwrap().cell(9, 9).unwrap().ground_walkable);
     }
 
     #[test]
