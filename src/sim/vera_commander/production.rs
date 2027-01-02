@@ -893,6 +893,7 @@ pub(crate) fn plan_with_roster(
     };
     let mut mobile_air_count = 0;
     let mut air_wing_cost: i64 = 0;
+    let mut bomber_cost: i64 = 0;
     let mut airport_bound: i32 = 0;
     let mut infantry_value: i64 = 0;
     let mut siege_value: i64 = 0;
@@ -926,6 +927,7 @@ pub(crate) fn plan_with_roster(
             {
                 mobile_air_count += 1;
             }
+            if super::army::bomb_drop(p) { bomber_cost += c; }
             air_wing_cost += c;
         }
         if p.airport_bound {
@@ -1543,7 +1545,23 @@ pub(crate) fn plan_with_roster(
             // Mobile AA can follow an airship around a fixed defense.
             // Price that exposure even when there are no mind controllers.
             if bomber && mobile_screen && entry.0 > 0 {
-                entry.0 = bomber_bid(entry.0, air_wing_cost, i64::from(cost), air_defense);
+                // Gunships cannot absorb the fire expected on a bombing run.
+                // A real opening can justify the first airship despite a
+                // mobile screen elsewhere. Never boost its original score.
+                let opening = bomber_cost == 0 && view.contacts().any(|e| {
+                    e.kind.building() && !e.invulnerable && e.hp > 0
+                        && profiles.get(e.type_id).is_some_and(|b| !b.is_wall && !b.is_insignificant
+                            && (b.construction_yard || b.is_tech_building || b.factory.is_some() || b.refinery)
+                            && b.cost >= cost / 2 && profile.rate_vs(b) > 0)
+                        && !view.contacts().any(|gun| {
+                            let r = aa_reach(gun);
+                            r > 0 && distance_sq(gun.cell, e.cell) <= (r.min(64) + 8).pow(2)
+                        })
+                });
+                if !opening {
+                    entry.0 = bomber_bid(entry.0, bomber_cost, i64::from(cost), air_defense);
+                    if air_defense >= i64::from(cost) * 4 { entry.0 /= 2; }
+                }
             }
             if pressure && entry.0>0 && (profile.hits_ground() || drone(profile)) {
                 let immune = profile.immune_psionics;

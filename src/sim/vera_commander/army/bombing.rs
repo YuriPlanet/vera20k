@@ -55,7 +55,10 @@ fn benefit(p: &Profile, hp: i32, redundant: bool) -> i64 {
 }
 
 fn tile_time(p:&Profile)->i64 {
-    let speed = p.jumpjet_pace.unwrap_or(p.speed);
+    // Jumpjet pace is already in leptons per frame. Ordinary Speed
+    // is a fraction of a cell per frame.
+    let speed = p.jumpjet_pace.unwrap_or_else(||
+        vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(p.speed));
     256*i64::from(route::TILE)/i64::from(speed.max(1))
 }
 
@@ -71,6 +74,39 @@ fn airships_need_a_survivor_and_a_profitable_objective() {
     assert_eq!(proceeds(6000,2000,1100,1),0);
     assert_eq!(proceeds(1000,2000,1100,3),0);
     assert_eq!(proceeds(6000,2000,1100,3),3800);
+}
+
+// Air defenses that can move into the last stretch may be outside
+// the route grid today. Price a short interception and the first drop.
+// Use this as a floor so a gun in the current lane is never counted twice.
+fn terminal_loss(view: &View, profiles: &Profiles, u: &Own, bomber: &Profile, at: Cell) -> i64 {
+    let frames = (tile_time(bomber) / i64::from(route::TILE)).clamp(1, 100);
+    let approach = toward(at, u.cell, isqrt(distance_sq(u.cell, at)).min(8));
+    let delay = frames * i64::from(isqrt(distance_sq(u.cell, at)).min(12));
+    let mut loss = 0i64;
+    for e in view.contacts().filter(|e| e.hp > 0) {
+        let Some(hull) = profiles.get(e.type_id) else { continue };
+        let gap = isqrt(distance_to_way_sq(e.cell, approach, at));
+        let charge = |gun: &Profile| {
+            if !gun.hits_air() || gun.air_range <= 0 { return 0; }
+            let reach = gun.air_range.min(64);
+            let steps = (gap - reach).max(0);
+            let closing = if hull.speed > 0 && !e.kind.building() {
+                let speed = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(hull.speed);
+                (delay * i64::from(speed.max(0)) / 256).min(7)
+            } else { 0 };
+            if i64::from(steps) > closing { return 0; }
+            let time = if steps > 0 { frames * 2 } else { frames * 3 + 12 };
+            gun.rate_vs(bomber).max(0).saturating_mul(time)
+        };
+        if !hull.gunner || e.cargo.is_empty() { loss = loss.saturating_add(charge(hull)); }
+        for &id in &e.cargo {
+            let part = if hull.gunner { Part::Gunner(e.type_id,id) }
+                else { Part::Rider(e.type_id,id) };
+            if let Some(gun) = profiles.part(part) { loss = loss.saturating_add(charge(gun)); }
+        }
+    }
+    loss / i64::from(u.hp.max(1))
 }
 
 fn flight(
@@ -276,7 +312,7 @@ pub(super) fn choose<'a>(
             cells += i64::from(isqrt(distance_sq(last, at)));
             last = at;
         }
-        let risk = path.lost.max(0);
+        let risk = path.lost.max(terminal_loss(view, profiles, u, gun, e.cell));
         let value = if let Some(count)=ready_wing {
             proceeds(value,i64::from(gun.cost.max(1)),risk,count)
         } else {value};
@@ -342,7 +378,11 @@ pub(super) fn navigate<'a>(
     let review = prior.is_some_and(|r| view.frame.saturating_sub(r.checked) >= 180);
     if prior.is_none() || (review && !arrival) {
         let fire = danger.map(|d| d.fire_at(profiles, p)).unwrap_or_default();
-        let mut path = flight(sim, danger, &fire, u, p, goal.cell);
+        let lane = |at| flight(sim, danger, &fire, u, p, at).map(|mut way| {
+            way.lost = way.lost.max(terminal_loss(view, profiles, u, p, at));
+            way
+        });
+        let mut path = lane(goal.cell);
         let mut diverted = prior.is_some_and(|r| r.diverted);
         if review
             && !diverted
@@ -359,7 +399,7 @@ pub(super) fn navigate<'a>(
                 None,
             )
             && better.id != goal.id
-            && let Some(safer) = flight(sim, danger, &fire, u, p, better.cell)
+            && let Some(safer) = lane(better.cell)
             && path.as_ref().is_none_or(|w| safer.lost + 250 < w.lost)
         {
             diverted = true;
@@ -746,6 +786,20 @@ mod tests {
             cell: (46, 46),
             ..goal.clone()
         };
+        // A mobile gun just outside firing range can reach the release
+        // point during a slow approach. A stationary one there cannot.
+        let p = ps.get(u.type_id).unwrap();
+        let mobile = ps.get(key("HTK")).unwrap();
+        let cell = (goal.cell.0,goal.cell.1 + mobile.air_range as u16 + 2);
+        view.seen = vec![Seen { type_id:key("HTK"), cell, kind: Kind::Vehicle, ..tower.clone() }];
+        let exposed = terminal_loss(&view,&ps,&u,p,goal.cell);
+        assert!(exposed > 0);
+        view.seen[0].cell.1 += 12;
+        assert_eq!(terminal_loss(&view,&ps,&u,p,goal.cell),0);
+        view.seen[0].type_id = tower.type_id;
+        view.seen[0].kind = Kind::Defense;
+        view.seen[0].cell.1 = goal.cell.1 + ps.get(tower.type_id).unwrap().air_range as u16 + 2;
+        assert_eq!(terminal_loss(&view,&ps,&u,p,goal.cell),0);
         view.seen = vec![goal.clone(), tower.clone()];
         let mut memory = Memory::default();
         view.remember(&mut memory);
