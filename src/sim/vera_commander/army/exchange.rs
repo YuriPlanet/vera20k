@@ -113,7 +113,26 @@ impl Exchange<'_> {
         }
         let locked =
             self.locked(u, e) || last.is_some_and(|o| o.kind == ATTACK && o.target == e.id);
-        (locked || d <= (r + 2).pow(2))
+        // An attack order also exists while approaching from far away.
+        // Only extend the edge check across a long gap if a weapon is
+        // still cycling from the exchange. BREAK_CONTACT above persists
+        // independently of the distance and the reload timer.
+        let fired = |id| {
+            self.sim
+                .entities()
+                .rearm_timer(id)
+                .is_some_and(|timer| timer.remaining(self.sim.session().binary_frame() as i32) > 0)
+        };
+        let traded = locked
+            && (fired(u.id)
+                || self
+                    .sim
+                    .entities()
+                    .attack_target_of(e.id)
+                    .and_then(|t| t.object_id())
+                    == Some(u.id)
+                    && fired(e.id));
+        (traded || d <= (r + 2).pow(2))
             && self
                 .sim
                 .entities()
@@ -464,6 +483,22 @@ fn a_retreating_peer_cannot_pull_a_lone_tank_out_of_line() {
         orders.coordinate_fire(&sim, r, &v, &profiles);
         let mut unit = v.unit(gun).unwrap().clone();
         unit.mission = Some(MissionType::Attack);
+        // A distant objective moving away has never exchanged fire.
+        // A live attack order alone is not evidence of a pursuit.
+        let mut distant = v.contact(victim).unwrap().clone();
+        distant.cell.0 = 45;
+        let exchange = Exchange {
+            sim: &sim,
+            rules: r,
+            view: &v,
+            profiles: &profiles,
+        };
+        let last = LastOrder {
+            kind: ATTACK,
+            target: victim,
+            frame: 0,
+        };
+        assert!(!exchange.leaving(&unit, &distant, range, Some(&last)));
         orders.attack(&mut state, &[&unit], v.contact(victim).unwrap());
         let cmd = &orders.groups()[0][0].payload;
         assert_eq!(matches!(cmd, Command::Attack { .. }), reinforced, "{cmd:?}");
