@@ -70,7 +70,7 @@ def package_host(stage, destination, network, lan=False, label=None):
         host = ''.join(f"import './{name}';\n" for name in network_files) + host
         page = page.replace(
             'Single player. Select your extracted Yuri’s Revenge game folder. Files stay on this computer.',
-            'Select your extracted Yuri’s Revenge game folder. Online play can share selected maps; other game resources stay on this computer.',
+            'Online play can share selected maps and their previews with the room. Other game resources stay on this device.',
         )
         for name in network_files:
             shutil.copyfile(HOST / name, stage / name)
@@ -96,6 +96,11 @@ def package_host(stage, destination, network, lan=False, label=None):
             shutil.copyfile(stage / name, destination / name)
         elif name in optional_files:
             (destination / name).unlink(missing_ok=True)
+    assets_src = HOST / 'assets'
+    assets_dest = destination / 'assets'
+    shutil.rmtree(assets_dest, ignore_errors=True)
+    if assets_src.is_dir():
+        shutil.copytree(assets_src, assets_dest, ignore=shutil.ignore_patterns('.*'))
 
 
 def package_fonts(destination):
