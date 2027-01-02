@@ -300,34 +300,40 @@ pub(super) fn finish_raid(
                     && distance_sq(u.cell, goal.cell) <= (p.ground_range.clamp(1, 64) + 5).pow(2)
             })
             .collect();
-        if local.len() < 3
-            || !local.iter().any(|(u, _, lock)| {
-                *lock == Some(goal.id)
-                    || state.orders.get(&u.id).is_some_and(|o| {
-                        o.kind == ATTACK
-                            && o.target == goal.id
-                            && view.frame.saturating_sub(o.frame) <= 120
-                    })
-            })
-        {
+        let engaged = local.iter().filter(|(u, _, lock)| {
+            *lock == Some(goal.id)
+                || state.orders.get(&u.id).is_some_and(|o| {
+                    o.kind == ATTACK && o.target == goal.id
+                        && view.frame.saturating_sub(o.frame) <= 120
+                })
+        }).count();
+        if local.len() < 3 || engaged < 2 {
             continue;
         }
         let mut defenders = BTreeMap::new();
-        let mut defended = false;
+        let mut surface = 0i64;
+        let mut incoming = 0i64;
         for (e, hull, gun, r) in air_defenses(view, profiles) {
-            if !local.iter().any(|(u, p, _)| {
-                gun.rate_vs(p) > 0
-                    && distance_to_way_sq(e.cell, u.cell, goal.cell) <= (r.clamp(1, 64) + 2).pow(2)
-            }) {
-                continue;
-            }
+            let risk = local.iter().filter_map(|(u,p,_)| {
+                let gap = isqrt(distance_sq(u.cell, goal.cell));
+                let at = toward(u.cell, goal.cell, (gap - p.ground_range).max(0));
+                (distance_to_way_sq(e.cell, u.cell, at) <= (r.clamp(1, 64) + 2).pow(2))
+                    .then(|| gun.rate_vs(p))
+            }).max().unwrap_or(0);
+            if risk <= 0 { continue; }
+            incoming = incoming.saturating_add(risk);
             if !hull.flies || e.invulnerable {
-                defended = true;
-                break;
+                surface = surface.saturating_add(risk);
+            } else {
+                defenders.insert(e.id, (e, hull));
             }
-            defenders.insert(e.id, (e, hull));
         }
-        if defended || defenders.len() * 2 >= local.len() {
+        let hp: i64 = local.iter().map(|(u,_,_)| i64::from(u.hp)).sum();
+        let fire: i64 = local.iter().map(|(_,p,_)| p.rate_vs(asset)).sum();
+        if defenders.len() * 2 >= local.len()
+            || incoming.saturating_mul(90) >= hp * 350
+            || (surface > 0 && !can_press(local.len(), fire, hp, 60, incoming, goal.hp))
+        {
             continue;
         }
         // An unopposed attack already in progress also keeps its target
@@ -402,7 +408,7 @@ fn one_local_interceptor_does_not_take_the_whole_wing_off_a_yard() {
     view.seen.push(target(2001, Kind::Air, "JUMPJET", (45, 45)));
     let check = |v: &View| {
         let mut state = ArmyState::default();
-        Orders::new(v.owner, 60, 60).attack(&mut state, &[&v.own[4]], &v.seen[0]);
+        Orders::new(v.owner, 60, 60).attack(&mut state, &[&v.own[3], &v.own[4]], &v.seen[0]);
         let mut orders = Orders::new(v.owner, 120, 120);
         let mut assigned = BTreeSet::new();
         finish_raid(
@@ -419,6 +425,7 @@ fn one_local_interceptor_does_not_take_the_whole_wing_off_a_yard() {
             state.orders.values().filter(|o| o.target == 2001).count(),
         )
     };
+    view.seen[0].hp = 1000;
     assert_eq!(check(&view), (5, 1));
     view.seen
         .push(target(2002, Kind::Defense, "NASAM", (47, 48)));
