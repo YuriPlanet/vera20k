@@ -497,19 +497,18 @@ fn try_chronosphere(
         find_ready_super(sim, rules, view.owner, SuperWeaponKind::ChronoSphere)
     else {
         state.pair_wait[1] = None;
-        // The launcher may still be under construction. Only the reserved
-        // guns leave the factory exit for a safe square during this phase.
-        if tuning.next_gen && state.warp_plan.is_some_and(|p| p.eta > countdown::FINAL_APPROACH) {
+        // A short recharge in the rules is only an estimate until the
+        // launcher is online. Keep the factory exit clear even then.
+        let final_approach = tuning.next_gen
+            && sphere_eta(sim, rules, view.owner).is_some_and(|eta| eta <= countdown::FINAL_APPROACH);
+        if !final_approach && tuning.next_gen && state.warp_plan.is_some() {
             let crew: Vec<_> = main.iter().copied().filter(|u| orders.warp_member(u.id)).collect();
             if !crew.is_empty() {
                 grid::gather(sim, view, profiles, state, orders, &crew, true);
             }
             return grid::assembling(&crew, state, orders);
         }
-        if tuning.next_gen && !enemy_buildings.is_empty()
-            && sphere_eta(sim,rules,view.owner).is_some_and(|eta| eta<=countdown::FINAL_APPROACH)
-            && state.mode != Mode::Retreat
-        {
+        if final_approach && !enemy_buildings.is_empty() && state.mode != Mode::Retreat {
             let mut waiting: Vec<_> = main.iter().copied().filter(|u| {
                 !out_with_attack(state, u.id) && !orders.held(u.id)
                     && distance_sq(u.cell, view.base_center) <= 32 * 32

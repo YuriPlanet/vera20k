@@ -367,6 +367,24 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     assert!(gather(&sim, &view, &profiles, &mut first, &mut orders, &[&view.own[4]], true));
     assert!(orders.held(view.own[4].id));
     assert!(!super::strike::ready(1, 1));
+    // A short recharge in a custom ruleset must not stop the very first
+    // gun from staging before the launcher has finished construction.
+    let mut pending = early.clone();
+    let plan = pending.warp_plan.as_mut().unwrap();
+    plan.eta = 600;
+    plan.striker = Some(view.own[4].type_id);
+    let mut queue = Orders::new(view.owner, 100, 100);
+    super::countdown::claim(&sim, &view, &profiles, &pending, &mut queue);
+    assert!(queue.warp_member(view.own[4].id));
+    assert!(!queue.warp_member(view.own[0].id));
+    let staged = queue.direct_warp(|o| {
+        super::try_chronosphere(
+            &sim, &rules, &view, &Memory::default(), &profiles,
+            &BrainTuning { next_gen: true, ..Default::default() },
+            &mut pending, o, &[&view.own[4]], &[], &[], &mut Vec::new(),
+        )
+    });
+    assert_eq!(staged, [view.own[4].id]);
     for frame in [100, 2200] {
         view.frame = frame;
         let mut orders = Orders::new(view.owner, frame.into(), frame);
