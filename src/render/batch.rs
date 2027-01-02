@@ -31,6 +31,14 @@ pub const ZDEPTH_SHADER: &str = concat!(
     include_str!("ice.wgsl"),
 );
 
+// The same terrain pass with painted ice instead of the procedural surface.
+// The tile cutout, zoom filters, lighting and depth writes stay identical.
+const SIMPLE_ZDEPTH_SHADER: &str = concat!(
+    include_str!("zdepth_shader.wgsl"),
+    "\n",
+    include_str!("ice_simple.wgsl"),
+);
+
 /// WGSL of the ground draw with HD art's materials over the tile's own colour
 /// (`render::hd_ground`): the Z-depth shader with `ground_over` called where
 /// it marks the place, on the fragment's continuous texel and world pixel.
@@ -58,7 +66,7 @@ pub struct GroundPipeline {
 }
 
 impl GroundPipelineMaker {
-    pub fn make(&self, device: &wgpu::Device) -> GroundPipeline {
+    pub fn make(&self, device: &wgpu::Device) -> Option<GroundPipeline> {
         let picture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -98,14 +106,20 @@ impl GroundPipelineMaker {
                 },
             ],
         });
-        let pipeline = zdepth_pipeline(
-            device,
-            "HD Ground",
-            &crate::render::tactical_shader::world_source(&ground_shader()),
-            &[Some(&self.camera), Some(&self.tiles), Some(&layout)],
-            self.format,
-        );
-        GroundPipeline { pipeline, layout }
+        // This optional pass includes the full terrain shader too. A failed
+        // material pass leaves the map on its already working tile pipeline.
+        let pipeline = try_terrain_pipeline(device, |device| {
+            zdepth_pipeline(
+                device,
+                "HD Ground",
+                &crate::render::tactical_shader::world_source(&ground_shader()),
+                &[Some(&self.camera), Some(&self.tiles), Some(&layout)],
+                self.format,
+            )
+        })
+        .inspect_err(|error| log::warn!("Metal refused HD ground, using tile art: {error}"))
+        .ok()?;
+        Some(GroundPipeline { pipeline, layout })
     }
 }
 
@@ -2157,17 +2171,26 @@ impl BatchRenderer {
                 usage: wgpu::BufferUsages::UNIFORM,
             });
 
-        // Z-depth pipeline: per-pixel depth via frag_depth, Less compare.
-        let zdepth_pipeline = zdepth_pipeline(
-            device,
-            "ZDepth",
-            &crate::render::tactical_shader::world_source(ZDEPTH_SHADER),
-            &[
-                Some(&camera_bind_group_layout),
-                Some(&zdepth_texture_bind_group_layout),
-            ],
-            surface_format,
-        );
+        let make_terrain = |device: &wgpu::Device, label, shader| {
+            zdepth_pipeline(
+                device,
+                label,
+                &crate::render::tactical_shader::world_source(shader),
+                &[
+                    Some(&camera_bind_group_layout),
+                    Some(&zdepth_texture_bind_group_layout),
+                ],
+                surface_format,
+            )
+        };
+        let zdepth_pipeline = try_terrain_pipeline(device, |device| {
+            make_terrain(device, "ZDepth", ZDEPTH_SHADER)
+        })
+        .unwrap_or_else(|error| {
+            log::warn!("Metal refused ZDepth, retrying with simpler ice: {error}");
+            // Outside the scope: never keep a second rejected pipeline.
+            make_terrain(device, "ZDepth (simple ice)", SIMPLE_ZDEPTH_SHADER)
+        });
 
         // Z-shape bind group layout (group 2 of the zsprite pipelines): the
         // z-shape and the skip table.
@@ -4817,6 +4840,28 @@ impl BatchRenderer {
     }
 }
 
+/// Metal can accept the device and storage probe, then reject a particular
+/// render pipeline at link time (Radeon Pro 560X). wgpu 31 classifies that
+/// compiler failure as Internal even when its text starts with "Validation
+/// Error". Leave actual validation, device loss and OOM with their handlers.
+fn try_terrain_pipeline(
+    device: &wgpu::Device,
+    create: impl FnOnce(&wgpu::Device) -> wgpu::RenderPipeline,
+) -> Result<wgpu::RenderPipeline, wgpu::Error> {
+    #[cfg(target_os = "macos")]
+    if device.adapter_info().backend == wgpu::Backend::Metal {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let pipeline = create(device);
+        #[cfg(all(test, tests_render_a_r))]
+        tests::inject_terrain_failure(device);
+        if let Some(error) = crate::render::gpu::block_on(scope.pop()) {
+            return Err(error);
+        }
+        return Ok(pipeline);
+    }
+    Ok(create(device))
+}
+
 /// A ground draw's pipeline: `shader`'s `vs_main` and `fs_main` over sprite
 /// instances, writing the fragment's own depth.
 fn zdepth_pipeline(
@@ -5028,6 +5073,59 @@ fn camera_group(
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simple_terrain_shader_validates() {
+        let source = crate::render::tactical_shader::world_source(SIMPLE_ZDEPTH_SHADER);
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    thread_local! {
+        static FAIL_TERRAIN_LINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn inject_terrain_failure(device: &wgpu::Device) {
+        if FAIL_TERRAIN_LINK.with(|fail| fail.replace(false)) {
+            device.as_core().unwrap().handle_error_nolabel(
+                wgpu::wgc::pipeline::CreatePipelineError::Internal {
+                    stage: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    message: "Injected Metal link failure".into(),
+                },
+                "Device::create_render_pipeline",
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires a Metal adapter"]
+    fn metal_link_failure_retries_tiles_and_skips_optional_materials() {
+        use wgpu::wgc::resource::Labeled;
+        let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+        let device = &gpu.device;
+        assert_eq!(device.adapter_info().backend, wgpu::Backend::Metal);
+        FAIL_TERRAIN_LINK.with(|fail| fail.set(true));
+        let batch =
+            BatchRenderer::new_with_device(device, &gpu.queue, wgpu::TextureFormat::Bgra8UnormSrgb);
+        assert_eq!(
+            batch.zdepth_pipeline.as_core().unwrap().label(),
+            "ZDepth (simple ice)"
+        );
+        // A rejected pipeline is unusable, even for a layout lookup.
+        let _ = batch.zdepth_pipeline.get_bind_group_layout(1);
+        FAIL_TERRAIN_LINK.with(|fail| fail.set(true));
+        assert!(batch.ground_pipeline_maker().make(device).is_none());
+        assert!(!FAIL_TERRAIN_LINK.with(|fail| fail.get()));
+    }
 
     #[test]
     fn horizon_uploads_cover_whole_rows_and_reject_short_levels() {

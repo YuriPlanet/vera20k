@@ -323,14 +323,6 @@ pub(crate) struct InfantryArt {
     secondary_fire_sequence_land_only: Option<bool>,
     #[serde(default)]
     only_use_land_sequences: Option<bool>,
-    #[serde(default)]
-    prone_primary_fire_flh: Option<[i32; 3]>,
-    #[serde(default)]
-    prone_secondary_fire_flh: Option<[i32; 3]>,
-    #[serde(default)]
-    deployed_primary_fire_flh: Option<[i32; 3]>,
-    #[serde(default)]
-    deployed_secondary_fire_flh: Option<[i32; 3]>,
 }
 
 impl Default for InfantryArt {
@@ -340,10 +332,6 @@ impl Default for InfantryArt {
             discharge_frames: [0; 4],
             secondary_fire_sequence_land_only: None,
             only_use_land_sequences: None,
-            prone_primary_fire_flh: None,
-            prone_secondary_fire_flh: None,
-            deployed_primary_fire_flh: None,
-            deployed_secondary_fire_flh: None,
         }
     }
 }
@@ -362,19 +350,6 @@ impl InfantryArt {
         self.only_use_land_sequences = crate::rules::phobos_switch::phobos_read(|| {
             section.read_phobos_nullable_bool("OnlyUseLandSequences", self.only_use_land_sequences)
         });
-        for (key, target) in [
-            ("PronePrimaryFireFLH", &mut self.prone_primary_fire_flh),
-            ("ProneSecondaryFireFLH", &mut self.prone_secondary_fire_flh),
-            ("DeployedPrimaryFireFLH", &mut self.deployed_primary_fire_flh),
-            (
-                "DeployedSecondaryFireFLH",
-                &mut self.deployed_secondary_fire_flh,
-            ),
-        ] {
-            *target = crate::rules::phobos_switch::phobos_read(|| {
-                section.read_phobos_nullable_coord3(key, *target)
-            });
-        }
     }
 }
 
@@ -1008,6 +983,15 @@ pub struct ObjectType {
     /// constructor 0 at `0x0052375A`): a death completion with no own
     /// `DeadBodies=` leaves no `[General] DeadBodies=` corpse (`0x00520C42`).
     pub not_human: bool,
+    /// Phobos `TechnoTypeExt::SuppressKillWeapons` / `SuppressKillWeapons.Types`.
+    pub suppress_kill_weapons: bool,
+    pub suppress_kill_weapon_types: Vec<String>,
+    /// Phobos `TechnoTypeExt::PenetratesTransport` group (`Body.cpp:1238..1241`).
+    /// `level` inherits `[CombatDamage] PenetratesTransport.Level` when unset.
+    pub penetrates_transport_level: Option<i32>,
+    pub penetrates_transport_pass_through_multiplier: f64,
+    pub penetrates_transport_fatal_rate_multiplier: f64,
+    pub penetrates_transport_damage_multiplier: f64,
     /// Hit points (health). 0 = invincible or not applicable.
     pub strength: i32,
     /// Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`): the
@@ -2540,12 +2524,6 @@ pub struct ObjectType {
     /// Phobos `InfantryTypeExt::OnlyUseLandSequences`: ART key from the
     /// Image section. Unset defers to `[General] OnlyUseLandSequences`.
     pub(crate) only_use_land_sequences: Option<bool>,
-    /// Phobos `InfantryTypeExt::Prone*FireFLH` / `Deployed*FireFLH` ART
-    /// overrides for an infantryman's prone and deployed muzzle positions.
-    pub(crate) prone_primary_fire_flh: Option<[i32; 3]>,
-    pub(crate) prone_secondary_fire_flh: Option<[i32; 3]>,
-    pub(crate) deployed_primary_fire_flh: Option<[i32; 3]>,
-    pub(crate) deployed_secondary_fire_flh: Option<[i32; 3]>,
     /// Phobos `InfantryTypeExt::Slaved.OwnerWhenMasterKilled`: what happens to
     /// this slave when its master dies. Defaults to `Killer`.
     pub slaved_owner_when_master_killed: crate::rules::object_type::SlaveChangeOwnerType,

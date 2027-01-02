@@ -238,6 +238,25 @@ impl ObjectType {
             // Constructor empty; only the ordered Process owner reads it.
             dead_bodies: Vec::new(),
             not_human: category == ObjectCategory::Infantry && section.read_bool("NotHuman", false),
+            suppress_kill_weapons: phobos_read(|| section.read_bool("SuppressKillWeapons", false)),
+            suppress_kill_weapon_types: phobos_read(|| {
+                section
+                    .read_list("SuppressKillWeapons.Types", 2048)
+                    .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            }),
+            penetrates_transport_level: phobos_read(|| {
+                section.read_phobos_nullable_int("PenetratesTransport.Level", None)
+            }),
+            penetrates_transport_pass_through_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.PassThroughMultiplier", 1.0)
+            }),
+            penetrates_transport_fatal_rate_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.FatalRateMultiplier", 1.0)
+            }),
+            penetrates_transport_damage_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.DamageMultiplier", 1.0)
+            }),
             strength,
             // Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`), a
             // nullable integer clamped to `1..=Strength` when authored.
@@ -1469,30 +1488,21 @@ impl ObjectType {
             },
             jumpjet_tilt_forward_accel_factor: if category == ObjectCategory::Vehicle {
                 phobos_read(|| {
-                    section.read_phobos_nullable_double(
-                        "JumpjetTilt.ForwardAccelFactor",
-                        None,
-                    )
+                    section.read_phobos_nullable_double("JumpjetTilt.ForwardAccelFactor", None)
                 })
             } else {
                 None
             },
             jumpjet_tilt_forward_speed_factor: if category == ObjectCategory::Vehicle {
                 phobos_read(|| {
-                    section.read_phobos_nullable_double(
-                        "JumpjetTilt.ForwardSpeedFactor",
-                        None,
-                    )
+                    section.read_phobos_nullable_double("JumpjetTilt.ForwardSpeedFactor", None)
                 })
             } else {
                 None
             },
             jumpjet_tilt_sideways_rotation_factor: if category == ObjectCategory::Vehicle {
                 phobos_read(|| {
-                    section.read_phobos_nullable_double(
-                        "JumpjetTilt.SidewaysRotationFactor",
-                        None,
-                    )
+                    section.read_phobos_nullable_double("JumpjetTilt.SidewaysRotationFactor", None)
                 })
             } else {
                 None
@@ -1585,10 +1595,6 @@ impl ObjectType {
             crawls: category == ObjectCategory::Infantry,
             secondary_fire_sequence_land_only: None,
             only_use_land_sequences: None,
-            prone_primary_fire_flh: None,
-            prone_secondary_fire_flh: None,
-            deployed_primary_fire_flh: None,
-            deployed_secondary_fire_flh: None,
             fire_up_frame: 0,
             fire_prone_frame: 0,
             secondary_fire_frame: 0,
@@ -2047,7 +2053,11 @@ impl ObjectType {
                 SlaveChangeOwnerType::Killer
             },
             slaved_free_sound: if category == ObjectCategory::Infantry {
-                phobos_read(|| section.read_name("SlavesFreeSound", 0x80).map(str::to_owned))
+                phobos_read(|| {
+                    section
+                        .read_name("SlavesFreeSound", 0x80)
+                        .map(str::to_owned)
+                })
             } else {
                 None
             },

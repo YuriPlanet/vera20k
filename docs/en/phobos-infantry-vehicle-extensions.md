@@ -19,19 +19,6 @@ batch. Keys read through `phobos_read` remain off when Phobos is not active.
   `[General] OnlyUseLandSequences=true` and the image leaves it unset, water
   actions keep their land sequence and skip every water remap (including the
   `SecondaryFireSequenceLandOnly` remap).
-- `PronePrimaryFireFLH=`, `ProneSecondaryFireFLH=`,
-  `DeployedPrimaryFireFLH=`, and `DeployedSecondaryFireFLH=` override the
-  muzzle coordinate while crawling (`Prone`) or deployed. `GetBurstFLH` picks
-  the `Prone`/`Deployed` burst tables first; the state table replaces the
-  regular `Burst.FLH` table even when it has no entry, and a missing entry
-  falls through to the state simple FLH, then to the weapon FLH. Numbered
-  infantry (`MultiWeapon` or `TurretCount > 0 && WeaponCount > 0`) use
-  `ProneWeapon%dFLH.BurstN` / `DeployedWeapon%dFLH.BurstN`; other infantry
-  use `PronePrimaryFireFLH.BurstN` / `ProneSecondaryFireFLH.BurstN` and the
-  `Deployed` pair. `Elite...` prefixes keep their elite tables. Burst keys are
-  read contiguously from `Burst0`; the first index with neither the base nor
-  elite key ends that weapon's table, and an elite-only entry leaves its base
-  slot at zero.
 - `Convert.Deploy=` / `Convert.Undeploy=` convert a deployer after its
   Deploy/Undeploy sequence completes. A `Deployer=yes` infantry with
   `Convert.Deploy=` and an empty `Deploy` sequence converts immediately from

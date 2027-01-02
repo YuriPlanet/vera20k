@@ -137,10 +137,51 @@ pub(super) fn direct_step(from: Point, next: Point, goal: Point) -> bool {
     delta(from, next) == heading(from, goal)
 }
 
+/// Two shortest steps can make the same progress but put a unit on very
+/// different sides of a long order. Keep going in runs, turning between
+/// straight and diagonal when continuing would drift over 1.5 cells away.
+/// The cross product measures that offset in units of the longer axis.
+#[inline]
+pub(super) fn line_step(
+    start: Point,
+    from: Point,
+    goal: Point,
+    incoming: Option<(i32, i32)>,
+) -> Point {
+    let (dx, dy) = delta(from, goal);
+    let straight = heading(from, goal);
+    let diagonal = (dx.signum(), dy.signum());
+    let step = |(x, y): (i32, i32)| {
+        (
+            (i32::from(from.0) + x) as u16,
+            (i32::from(from.1) + y) as u16,
+        )
+    };
+    if straight == diagonal {
+        return step(straight);
+    }
+    let (u, v) = delta(start, goal);
+    let offset = |next| {
+        let (x, y) = delta(start, next);
+        (i64::from(u) * i64::from(y) - i64::from(v) * i64::from(x)).abs()
+    };
+    let (keep, turn) = if incoming == Some(diagonal) {
+        (step(diagonal), step(straight))
+    } else {
+        (step(straight), step(diagonal))
+    };
+    let drift = offset(keep);
+    if 2 * drift > 3 * i64::from(distance(start, goal)) && offset(turn) < drift {
+        turn
+    } else {
+        keep
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Traffic {
-    Alone,
     Formation,
+    Independent,
     Other,
 }
 
@@ -154,7 +195,7 @@ pub(super) fn traffic<E: SearchFootEntry + ?Sized>(
     goal: Point,
 ) -> Traffic {
     if !entry.corridor_driver() {
-        return Traffic::Other;
+        return Traffic::Independent;
     }
     let (x, y) = start;
     let (dx, dy) = delta(start, goal);
@@ -179,13 +220,18 @@ pub(super) fn traffic<E: SearchFootEntry + ?Sized>(
         }
     }
     if alone {
-        Traffic::Alone
-    } else if aligned >= 3
-        && entry
-            .corridor_window()
-            .is_some_and(|window| clear_run(grid, start, goal, window))
+        Traffic::Independent
+    } else if entry
+        .corridor_window()
+        .is_some_and(|window| clear_run(grid, start, goal, window))
     {
-        Traffic::Formation
+        // Loose groups can try the direct step too, but only a formation
+        // can count on a vehicle ahead vacating its cell.
+        if aligned >= 3 {
+            Traffic::Formation
+        } else {
+            Traffic::Independent
+        }
     } else {
         Traffic::Other
     }
@@ -219,10 +265,12 @@ fn clear_run(grid: &PathGrid, mut here: Point, goal: Point, window: u16) -> bool
     if window == 0 || origin.has_structural_bridge() || origin.slope_type != 0 {
         return false;
     }
+    let start = here;
+    let mut incoming = None;
     for _ in 0..distance(here, goal).min(window) {
-        let (sx, sy) = heading(here, goal);
-        let x = i32::from(here.0) + sx;
-        let y = i32::from(here.1) + sy;
+        let next = line_step(start, here, goal, incoming);
+        let (sx, sy) = delta(here, next);
+        let (x, y) = (i32::from(next.0), i32::from(next.1));
         for side in -1..=1 {
             let (Ok(i), Ok(j)) = (u16::try_from(x - side * sy), u16::try_from(y + side * sx))
             else {
@@ -239,7 +287,8 @@ fn clear_run(grid: &PathGrid, mut here: Point, goal: Point, window: u16) -> bool
                 return false;
             }
         }
-        here = (x as u16, y as u16);
+        here = next;
+        incoming = Some((sx, sy));
     }
     true
 }

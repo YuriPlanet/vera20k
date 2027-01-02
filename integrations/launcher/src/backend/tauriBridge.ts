@@ -724,12 +724,14 @@ export async function launchCampaign(req: CampaignLaunchPayload): Promise<Launch
 export async function launchVeraDirect(
   veraBin: string,
   ra2Dir: string,
-  modFolder: string | null
+  modFolder: string | null,
+  opts?: { exitLauncher?: boolean }
 ): Promise<LaunchResponse> {
   return invoke<LaunchResponse>('launch_vera_game', {
     veraBin,
     ra2Dir,
     modFolder,
+    ...(opts?.exitLauncher ? { exitLauncher: true } : {}),
   });
 }
 
@@ -1545,6 +1547,11 @@ export async function deleteReplayFile(
   await invoke('delete_replay', { veraBin, replayPath });
 }
 
+export async function getClassicMenuPreview(ra2Dir: string): Promise<string | null> {
+  if (!isTauriRuntime() || !ra2Dir.trim()) return null;
+  return invoke<string | null>('get_classic_menu_preview', { ra2Dir });
+}
+
 export async function checkUpdates(
   currentEngineVersion: string | null
 ): Promise<UpdateCheckResult | null> {
@@ -1640,4 +1647,10 @@ export async function requestWindowAttention(critical = false): Promise<boolean>
 export async function revealMainWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke('reveal_main_window');
+}
+
+/** Expands the window from the compact startup chooser to the full launcher bounds. */
+export async function enterFullLauncher(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('enter_full_launcher');
 }

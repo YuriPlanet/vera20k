@@ -79,6 +79,7 @@ pub fn serialize<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
         common_absent_fields: &[],
         always_absent_fields: &[],
         widened_fields: &[],
+        shifted_variants: &[],
         structs: Vec::new(),
     };
     value.serialize(&mut serializer)?;
@@ -86,8 +87,8 @@ pub fn serialize<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
 }
 
 /// Encode `value` as the writer of `layout` did: without its absent fields and
-/// with widened fields stored one byte per element. Variant indices are
-/// written as they are, so a value must not hold `layout`'s absent variant.
+/// with widened fields stored one byte per element. A value must not
+/// contain an absent variant. Branch-specific tags use their old numbers.
 /// Tests use it for an old save of a current world.
 #[cfg(any(test, feature = "test-support"))]
 pub fn serialize_previous<T: Serialize + ?Sized>(
@@ -101,6 +102,7 @@ pub fn serialize_previous<T: Serialize + ?Sized>(
         common_absent_fields: layout.common_absent_fields,
         always_absent_fields: layout.always_absent_fields,
         widened_fields: layout.widened_fields,
+        shifted_variants: layout.shifted_variants,
         structs: Vec::new(),
     };
     value.serialize(&mut serializer)?;
@@ -158,9 +160,48 @@ pub struct PreviousLayout {
     /// bytes so the converter can widen the stored list in place.
     pub widened_fields: &'static [(&'static str, &'static str)],
     pub absent_variants: &'static [(&'static str, &'static str)],
+    /// Enum, variant and number of earlier tags introduced on another
+    /// branch. All other absent variants must still be a trailing suffix.
+    pub shifted_variants: &'static [(&'static str, &'static str, u32)],
 }
 
 impl PreviousLayout {
+    /// Check the historical suffix in declaration order. A sibling branch
+    /// can use the same number for a different variant. Only named shifts
+    /// permit a retained variant after the first gap.
+    fn current_tag(&self, name: &str, variants: &[&str], tag: u32) -> Result<u32, Error> {
+        let mut absent = self
+            .absent_variants
+            .iter()
+            .filter_map(|&(owner, variant)| (owner == name).then_some(variant))
+            .peekable();
+        let Some(&first) = absent.peek() else {
+            return Ok(tag);
+        };
+        let invalid = || Error::Custom(format!("invalid {name} tag {tag} for the saved layout"));
+        let start = variants
+            .iter()
+            .position(|&v| v == first)
+            .ok_or_else(invalid)?;
+        let mut mapped = ((tag as usize) < start).then_some(tag);
+        let mut skipped = 0;
+        for (index, &variant) in variants.iter().enumerate().skip(start) {
+            if absent.next_if_eq(&variant).is_some() {
+                skipped += 1;
+            } else if self.shifted_variants.contains(&(name, variant, skipped)) {
+                if index - skipped as usize == tag as usize {
+                    mapped = Some(index as u32);
+                }
+            } else {
+                return Err(invalid());
+            }
+        }
+        if absent.next().is_some() {
+            return Err(invalid());
+        }
+        mapped.ok_or_else(invalid)
+    }
+
     /// Whether this historical layout stored the six legacy manager caches on
     /// `GameEntity` instead of the envelope `ManagerStores` block.
     pub fn uses_legacy_entity_manager_caches(&self) -> bool {
@@ -283,6 +324,7 @@ struct Serializer {
     always_absent_fields: &'static [(&'static str, &'static [&'static str])],
     /// Fields whose elements an older writer stored as bytes.
     widened_fields: &'static [(&'static str, &'static str)],
+    shifted_variants: &'static [(&'static str, &'static str, u32)],
     /// The structs being written, innermost last, kept only while a historical
     /// field list is active.
     structs: Vec<&'static str>,
@@ -295,8 +337,19 @@ impl Serializer {
         Ok(())
     }
 
-    fn write_variant(&mut self, index: u32) {
-        self.output.extend_from_slice(&index.to_le_bytes());
+    fn write_variant(&mut self, name: &str, variant: &str, index: u32) -> Result<(), Error> {
+        let shift = self
+            .shifted_variants
+            .iter()
+            .find_map(|&(owner, member, count)| {
+                (owner == name && member == variant).then_some(count)
+            })
+            .unwrap_or(0);
+        let tag = index.checked_sub(shift).ok_or_else(|| {
+            Error::Custom(format!("invalid historical shift for {name}::{variant}"))
+        })?;
+        self.output.extend_from_slice(&tag.to_le_bytes());
+        Ok(())
     }
 
     fn enter_struct(&mut self, name: &'static str) {
@@ -342,6 +395,7 @@ impl Serializer {
             common_absent_fields: self.common_absent_fields,
             always_absent_fields: self.always_absent_fields,
             widened_fields: &[],
+            shifted_variants: &[],
             structs: Vec::new(),
         };
         value.serialize(&mut current)?;
@@ -393,6 +447,7 @@ impl SortedMap<'_> {
             common_absent_fields: self.serializer.common_absent_fields,
             always_absent_fields: self.serializer.always_absent_fields,
             widened_fields: self.serializer.widened_fields,
+            shifted_variants: self.serializer.shifted_variants,
             structs: Vec::new(),
         };
         value.serialize(&mut serializer)?;
@@ -468,11 +523,11 @@ impl<'a> ser::Serializer for &'a mut Serializer {
 
     fn serialize_unit_variant(
         self,
-        _name: &'static str,
+        name: &'static str,
         index: u32,
-        _variant: &'static str,
+        variant: &'static str,
     ) -> Result<(), Error> {
-        self.write_variant(index);
+        self.write_variant(name, variant, index)?;
         Ok(())
     }
 
@@ -486,12 +541,12 @@ impl<'a> ser::Serializer for &'a mut Serializer {
 
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
         self,
-        _name: &'static str,
+        name: &'static str,
         index: u32,
-        _variant: &'static str,
+        variant: &'static str,
         value: &T,
     ) -> Result<(), Error> {
-        self.write_variant(index);
+        self.write_variant(name, variant, index)?;
         value.serialize(self)
     }
 
@@ -510,12 +565,12 @@ impl<'a> ser::Serializer for &'a mut Serializer {
 
     fn serialize_tuple_variant(
         self,
-        _name: &'static str,
+        name: &'static str,
         index: u32,
-        _variant: &'static str,
+        variant: &'static str,
         _len: usize,
     ) -> Result<Self, Error> {
-        self.write_variant(index);
+        self.write_variant(name, variant, index)?;
         Ok(self)
     }
 
@@ -537,10 +592,10 @@ impl<'a> ser::Serializer for &'a mut Serializer {
         self,
         name: &'static str,
         index: u32,
-        _variant: &'static str,
+        variant: &'static str,
         _len: usize,
     ) -> Result<Self, Error> {
-        self.write_variant(index);
+        self.write_variant(name, variant, index)?;
         self.enter_struct(name);
         Ok(self)
     }
@@ -903,32 +958,21 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de, '_> {
         variants: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
-        // The variants an enum gained since the saved layout, in declaration
-        // order: they must be its last ones, and no saved tag can name one.
-        let mut absent = self.previous.iter().flat_map(|old| {
-            old.layout
-                .absent_variants
-                .iter()
-                .filter(move |&&(old_enum, _)| old_enum == name)
-                .map(|&(_, variant)| variant)
-        });
-        if let Some(first) = absent.next() {
-            let tag = u32::from_le_bytes(*self.input.first_chunk().ok_or(Error::UnexpectedEnd)?);
-            let start = variants.iter().position(|&variant| variant == first);
-            let appended = start.is_some_and(|start| {
-                variants
-                    .iter()
-                    .skip(start)
-                    .copied()
-                    .eq(std::iter::once(first).chain(absent))
-            });
-            if !appended || start.is_some_and(|start| tag as usize >= start) {
-                return Err(Error::Custom(format!(
-                    "invalid {name} tag {tag} for the saved layout"
-                )));
+        let tag = u32::from_le_bytes(self.take_array()?);
+        let index = if let Some(previous) = &mut self.previous {
+            let current = previous.layout.current_tag(name, variants, tag)?;
+            if current != tag {
+                previous.rewritten_fields.push(RewrittenField {
+                    offset: previous.input_len - self.input.len() - 4,
+                    span: 4,
+                    replacement: current.to_le_bytes().to_vec(),
+                });
             }
-        }
-        visitor.visit_enum(self)
+            current
+        } else {
+            tag
+        };
+        visitor.visit_enum(VariantTag { index, de: self })
     }
 
     fn is_human_readable(&self) -> bool {
@@ -1184,14 +1228,21 @@ impl<'de> de::MapAccess<'de> for Elements<'_, 'de, '_> {
     }
 }
 
-impl<'de> de::EnumAccess<'de> for &mut Deserializer<'de, '_> {
-    type Error = Error;
-    type Variant = Self;
+struct VariantTag<'a, 'de, 'b> {
+    index: u32,
+    de: &'a mut Deserializer<'de, 'b>,
+}
 
-    fn variant_seed<V: DeserializeSeed<'de>>(self, seed: V) -> Result<(V::Value, Self), Error> {
-        let index = u32::from_le_bytes(self.take_array()?);
-        let variant: Result<V::Value, Error> = seed.deserialize(index.into_deserializer());
-        Ok((variant?, self))
+impl<'a, 'de, 'b> de::EnumAccess<'de> for VariantTag<'a, 'de, 'b> {
+    type Error = Error;
+    type Variant = &'a mut Deserializer<'de, 'b>;
+
+    fn variant_seed<V: DeserializeSeed<'de>>(
+        self,
+        seed: V,
+    ) -> Result<(V::Value, Self::Variant), Error> {
+        let variant: Result<V::Value, Error> = seed.deserialize(self.index.into_deserializer());
+        Ok((variant?, self.de))
     }
 }
 
@@ -1393,6 +1444,7 @@ mod tests {
                 removed_fields: &[],
                 widened_fields: &[],
                 absent_variants,
+                shifted_variants: &[],
             }
         }
         let read = |layout, shape: &Shape| {
@@ -1434,6 +1486,7 @@ mod tests {
             removed_fields: &[],
             widened_fields: &[("WideList", "walls")],
             absent_variants: &[],
+            shifted_variants: &[],
         };
         let absurd = (isize::MAX as usize / 2 + 1) as u64;
         let mut bytes = absurd.to_le_bytes().to_vec();

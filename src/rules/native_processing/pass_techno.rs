@@ -182,23 +182,22 @@ impl RulesPassProcessor {
                     slots.multi_weapon,
                     phobos_art_image_swap,
                 );
-                if family == RulesTypeFamily::Infantry {
-                    let multi_weapon = slots.multi_weapon;
-                    let turret_count = slots.turret_count;
-                    let weapon_count = slots.weapon_count;
-                    slots.offsets.read_infantry_state_flhs(
-                        &fixed_art.section_or_empty(&image),
-                        multi_weapon,
-                        turret_count,
-                        weapon_count,
-                    );
-                }
                 // Phobos `UnitTypeExt::LoadFromINIFile` reads the multi-turret
                 // ART fields at the end of the UnitType pass only.
                 if family == RulesTypeFamily::Vehicle {
                     slots
                         .offsets
                         .read_unit_multi_turret(&fixed_art.section_or_empty(&image));
+                }
+                // Phobos `InfantryTypeExt::LoadFromINIFile` reads the prone and
+                // deployed firing FLH ART fields for the Infantry family only.
+                if family == RulesTypeFamily::Infantry && phobos_art_image_swap {
+                    slots.offsets.read_infantry_phobos_flh(
+                        &fixed_art.section_or_empty(&image),
+                        slots.turret_count,
+                        slots.weapon_count,
+                        slots.multi_weapon,
+                    );
                 }
                 // TechnoRead716090..7160A4 reaches LoadVoxel5F8110 only
                 // with the retained Voxel byte. Later Image changes cannot

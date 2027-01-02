@@ -50,6 +50,33 @@ fn snapshot_z(input: VertexOutput) -> i32 {
     return decoded_native_z_bits(textureLoad(old_depth, vec2i(input.position.xy), 0).r);
 }
 
+// Native flat Z decreases one unit per world row. At this pixel the
+// difference between the visible surface and the casting deck is therefore
+// the vertical distance to project, including on slopes and lower bridges.
+@fragment
+fn fs_projected_bridge_shadow(input: VertexOutput) -> @location(0) vec4f {
+    let deck_z = edit_z(input.world_pos.y, input.rect.yw, input.z_adjust,
+        input.z_gradient, input.fx_params.w);
+    // At a flat TMP pixel z_byte = 29 - local_y, so its Z bias is one
+    // row, versus two for a bridge SHP. Correct that one-row discrepancy
+    // at 15-pixel level boundaries without rounding slopes to whole levels.
+    let delta = snapshot_z(input) - deck_z;
+    let distance = delta - select(0, 1, delta % 15 == 1);
+    let row = i32(floor(input.world_pos.y - input.rect.y)) - distance;
+    let height = i32(round(input.source_rect.w * f32(textureDimensions(source_indices).y)));
+    // The quad extends below the stencil. Never sample neighbouring frames
+    // or shadow the caster itself (SHP has a two-row bias over terrain).
+    var index = 0u;
+    if distance > 2 && row >= 0 && row < height {
+        let uv = vec2f(input.uv.x, input.source_rect.y +
+            (f32(row) + 0.5) * input.source_rect.w / f32(height));
+        index = stencil_index(uv, input.source_palette, true);
+    }
+    if index == 0u { discard; }
+    let original = textureLoad(old_words, vec2i(input.position.xy), 0).r;
+    return vec4f(word_linear(half_word(original)), 1.0);
+}
+
 fn admit(own: AdmittedPixel, previous: i32) -> AdmittedPixel {
     // 004990E0 / 00497390 compare signed candidate against zero-extended old
     // u16 BEFORE the Terrain store truncates. Bullet 00494B60/00497FD0 and

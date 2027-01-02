@@ -204,6 +204,11 @@ pub fn live_hierarchy_projection(
     if !enabled || flags & 0x100 == 0 {
         return Ok(c);
     }
+    if let Some(spans) = cells.terrain().bridge_spans()
+        && let Some(deck) = spans.decks(c).next_back()
+    {
+        return Ok(spans.banks(deck).next().unwrap_or(c));
+    }
     let Some(record) = zone_build::find_high_bridge_record(records, 0, c, 2) else {
         let at = ZoneQueryCell::Retained(original);
         let exit = closest_bridge_exit(cells, at, at, bounds)?;

@@ -63,6 +63,15 @@ pub fn object_ground_z_leptons(
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> i32 {
     let [x, y] = position_world_xy(&entity.position);
+    if on_bridge
+        && let Some(spans) = terrain.and_then(|t| t.bridge_spans())
+        && let Some(deck) = spans.at_level(
+            (entity.position.rx(), entity.position.ry()),
+            i16::from(entity.position.z()),
+        )
+    {
+        return i32::from(deck.level) * GROUND_LEVEL_HEIGHT_LEPTONS;
+    }
     if on_bridge && let Some(deck) = corrected_deck_z_at_xy([x, y], terrain) {
         return deck;
     }

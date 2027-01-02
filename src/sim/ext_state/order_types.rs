@@ -192,6 +192,12 @@ pub fn command_request(
             entity_id,
             target_rx,
             target_ry,
+        }
+        | Command::MoveToDeck {
+            entity_id,
+            target_rx,
+            target_ry,
+            ..
         } => request(0, entity_id, 0, Some((target_rx, target_ry))),
         Command::MoveToObject {
             entity_id,

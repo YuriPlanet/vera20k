@@ -16,14 +16,6 @@ Phobos 时保持关闭。
 - `OnlyUseLandSequences=` 位于 ART 的 Image 段。为真，或未设且
   `[General] OnlyUseLandSequences=true` 时，水中动作保留陆地动作序列，跳过全部
   水中重映射（包括 `SecondaryFireSequenceLandOnly`）。
-- `PronePrimaryFireFLH=`、`ProneSecondaryFireFLH=`、
-  `DeployedPrimaryFireFLH=`、`DeployedSecondaryFireFLH=` 覆盖匍匐与部署状态的
-  开火坐标。`GetBurstFLH` 优先读取 `Prone`/`Deployed` 的 Burst 表；状态表即使
-  没有条目也会取代普通 `Burst.FLH` 表，缺条目时依次回退状态简单 FLH 与武器
-  FLH。多武器/多炮塔步兵使用 `ProneWeapon%dFLH.BurstN` 与
-  `DeployedWeapon%dFLH.BurstN`，其余步兵使用 `PronePrimaryFireFLH.BurstN` 等
-  主/副武器键；`Elite` 前缀保留精英表。Burst 表按 `Burst0`、`Burst1`… 连续
-  读取，遇到基础与精英键都缺失的索引即停止；仅写精英键时对应基础槽位为零坐标。
 - `Convert.Deploy=` / `Convert.Undeploy=` 让部署者在 Deploy/Undeploy 动作序列
   完成后变形。`Deployer=yes` 且拥有 `Convert.Deploy=`、但 Deploy 序列为空时，
   Mission_Unload 会立即变形并结束任务。

@@ -50,6 +50,7 @@ fn previous_layout_reads_the_marker_as_none_and_keeps_the_manager() {
         removed_fields: &[],
         widened_fields: &[],
         absent_variants: &[],
+        shifted_variants: &[],
     };
     let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
     let mut missing = Vec::new();

@@ -352,6 +352,17 @@ pub(super) fn cell_guard_area_action_with(
     !rewritten && guard_area_admitted(sim, control, rules, actor_id, None)
 }
 
+/// Sticky attack-move is a per-unit choice. Only an ordinary move can
+/// carry the height of a clicked deck.
+pub(super) fn promotes_move(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    order_mode: OrderMode,
+    entity_id: u64,
+) -> bool {
+    order_mode == OrderMode::AttackMove && entity_can_attack_move(sim, Some(rules), entity_id)
+}
+
 /// The order one receiver commits for a Move click's destination.
 /// ClickedMission (`0x006FFBE0`) promotes Move to attack-move (mission 29)
 /// while the attack-move chord or toggle is on (`0x00731BF0`) and the
@@ -366,10 +377,8 @@ pub(super) fn move_click_command(
     entity_id: u64,
     destination: TargetKind,
 ) -> Command {
-    let attack_move =
-        order_mode == OrderMode::AttackMove && entity_can_attack_move(sim, Some(rules), entity_id);
     match destination {
-        _ if attack_move => Command::AttackMove {
+        _ if promotes_move(sim, rules, order_mode, entity_id) => Command::AttackMove {
             entity_id,
             target: None,
             destination: Some(destination),
@@ -659,13 +668,14 @@ pub(super) fn cell_harvest_order(
     viewer: InternedId,
     receiver: u64,
     cell: (u16, u16),
+    deck_level: Option<i16>,
     shift: bool,
 ) -> Option<Command> {
     let query = crate::sim::world::CellActionQuery {
         mouse_over: false,
         shift,
     };
-    (sim.cell_move_action_with(control, viewer, receiver, cell, query, rules)
+    (sim.cell_move_action_at_level_with(control, viewer, receiver, cell, deck_level, query, rules)
         == Ok(crate::sim::world::MoveAction::Harvest))
     .then(|| {
         Command::clicked_mission(
@@ -693,13 +703,14 @@ pub(super) fn push_move_flash(
     current_objects: &[u64],
     receiver: u64,
     cell: (u16, u16),
+    deck_level: Option<i16>,
     shift: bool,
 ) {
     if current_objects.first() != Some(&receiver) {
         return;
     }
     let flashes = sim
-        .cell_click_flashes_move_with(control, owner_id, receiver, cell, shift, rules)
+        .cell_click_flashes_move_with(control, owner_id, receiver, cell, deck_level, shift, rules)
         .unwrap_or_else(|cause| {
             log::warn!("MoveFlash click input: {cause}");
             false

@@ -77,29 +77,11 @@ pub struct WeaponOffsets {
     /// sorted by `(weapon_index, burst_index)`.
     #[serde(default)]
     elite_burst_flhs: Vec<(usize, usize, [i32; 3])>,
-    /// Phobos `InfantryTypeExt::Prone*FireFLH` and `Deployed*FireFLH`.
+    /// Phobos `InfantryTypeExt` prone/deployed simple and per-burst FLH
+    /// overrides (`Ext/InfantryType/Body.cpp`). Collapsed to `None` when
+    /// empty so stock and non-infantry types carry only a single `None` tag.
     #[serde(default)]
-    prone_primary_fire_flh: Option<[i32; 3]>,
-    #[serde(default)]
-    prone_secondary_fire_flh: Option<[i32; 3]>,
-    #[serde(default)]
-    deployed_primary_fire_flh: Option<[i32; 3]>,
-    #[serde(default)]
-    deployed_secondary_fire_flh: Option<[i32; 3]>,
-    /// Phobos `ParseBurstFLHs` with the `Prone` / `Deployed` prefixes.
-    #[serde(default)]
-    prone_burst_flhs: Vec<(usize, usize, [i32; 3])>,
-    #[serde(default)]
-    elite_prone_burst_flhs: Vec<(usize, usize, [i32; 3])>,
-    #[serde(default)]
-    deployed_burst_flhs: Vec<(usize, usize, [i32; 3])>,
-    #[serde(default)]
-    elite_deployed_burst_flhs: Vec<(usize, usize, [i32; 3])>,
-    /// Phobos `ParseBurstFLHs` resizes the Prone/Deployed tables to the
-    /// infantryman's weapon count on every call, so once loaded a non-empty
-    /// state table replaces the regular `Burst.FLH` table even with no keys.
-    #[serde(default)]
-    infantry_state_bursts_present: bool,
+    infantry_phobos_flh: Option<Box<InfantryPhobosFlh>>,
     /// Phobos UnitType ART `FireUp=`: frames of firing animation a turretless
     /// SHP vehicle plays before firing. Default -1 (disabled).
     #[serde(default)]
@@ -121,12 +103,73 @@ pub struct WeaponOffsets {
     extra_barrel_offsets: Vec<(usize, i32)>,
 }
 
+/// Phobos `InfantryTypeExt` prone/deployed simple and per-burst firing FLH
+/// overrides (`Ext/InfantryType/Body.cpp`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct InfantryPhobosFlh {
+    /// `PronePrimaryFireFLH` (0) and `ProneSecondaryFireFLH` (1).
+    #[serde(default)]
+    prone: [Option<[i32; 3]>; 2],
+    /// `DeployedPrimaryFireFLH` (0) and `DeployedSecondaryFireFLH` (1).
+    #[serde(default)]
+    deployed: [Option<[i32; 3]>; 2],
+    /// `(PronePrimaryFireFLH|ProneSecondaryFireFLH|ProneWeapon{W}FLH).Burst{N}`.
+    #[serde(default)]
+    prone_burst_flhs: Vec<(usize, usize, [i32; 3])>,
+    /// `(ElitePronePrimaryFireFLH|EliteProneSecondaryFireFLH|EliteProneWeapon{W}FLH).Burst{N}`.
+    #[serde(default)]
+    elite_prone_burst_flhs: Vec<(usize, usize, [i32; 3])>,
+    /// `(DeployedPrimaryFireFLH|DeployedSecondaryFireFLH|DeployedWeapon{W}FLH).Burst{N}`.
+    #[serde(default)]
+    deployed_burst_flhs: Vec<(usize, usize, [i32; 3])>,
+    /// `(EliteDeployedPrimaryFireFLH|EliteDeployedSecondaryFireFLH|EliteDeployedWeapon{W}FLH).Burst{N}`.
+    #[serde(default)]
+    elite_deployed_burst_flhs: Vec<(usize, usize, [i32; 3])>,
+}
+
+impl InfantryPhobosFlh {
+    fn is_empty(&self) -> bool {
+        self.prone == [None; 2]
+            && self.deployed == [None; 2]
+            && self.prone_burst_flhs.is_empty()
+            && self.elite_prone_burst_flhs.is_empty()
+            && self.deployed_burst_flhs.is_empty()
+            && self.elite_deployed_burst_flhs.is_empty()
+    }
+}
+
 impl WeaponOffsets {
     /// TechnoType::ReadINI715B10..716005, using its retained Image+1F8.
     /// A numbered slot beyond this pass's WeaponCount is left untouched;
     /// every reached elite geometry read defaults to the updated base.
     pub fn read_pass(&mut self, art: &IniSection, turret_count: i32, weapon_count: i32) {
         self.read_pass_with_multi_weapon(art, turret_count, weapon_count, false, true);
+    }
+
+    fn numbered_weapon_count(weapon_count: i32, multi_weapon: bool) -> usize {
+        let count = usize::try_from(weapon_count).unwrap_or(0);
+        if crate::rules::ares_switch::ares_way() || multi_weapon {
+            count
+        } else {
+            count.min(WEAPON_SLOT_COUNT)
+        }
+    }
+
+    /// Phobos `ParseBurstFLHs` layout: `MultiWeapon` or both a positive
+    /// `TurretCount` and `WeaponCount`. Unlike the native geometry read, a
+    /// non-positive `WeaponCount` keeps this parser on the legacy keys.
+    fn phobos_burst_flh_layout(
+        turret_count: i32,
+        weapon_count: i32,
+        multi_weapon: bool,
+    ) -> (bool, usize) {
+        let uses_numbered = multi_weapon || (turret_count > 0 && weapon_count > 0);
+        let numbered_count = if uses_numbered {
+            Self::numbered_weapon_count(weapon_count, multi_weapon)
+        } else {
+            0
+        };
+        (uses_numbered, numbered_count)
     }
 
     /// Like [`Self::read_pass`], with Phobos `MultiWeapon=` selecting the
@@ -140,9 +183,19 @@ impl WeaponOffsets {
         multi_weapon: bool,
         allow_phobos: bool,
     ) {
-        let uses_numbered = turret_count > 0 || (multi_weapon && weapon_count > 0);
+        // TechnoTypeClass_LoadFromINI715B10 checks TurretCount > 0 before the
+        // WeaponCount branch; when WeaponCount <= 0 it enters that arm and
+        // skips the legacy Primary/Secondary reads instead of taking them.
+        // Phobos' 715B10 hook widens the same gate to HasMultipleTurrets() ||
+        // MultiWeapon. The Phobos ParseBurstFLHs key layout keeps its own
+        // condition in `phobos_burst_flh_layout`.
+        let uses_numbered = turret_count > 0 || multi_weapon;
         let numbered_count = if uses_numbered {
-            let count = usize::try_from(weapon_count).unwrap_or(0);
+            Self::numbered_weapon_count(weapon_count, multi_weapon)
+        } else {
+            0
+        };
+        if uses_numbered {
             let allow_extra = crate::rules::ares_switch::ares_way() || multi_weapon;
             if allow_extra {
                 // Ares10040020/resize10040AF0: extension tails are destroyed
@@ -150,17 +203,12 @@ impl WeaponOffsets {
                 // LoadWeapons reads this art block itself, so
                 // TechnoTypeClass_LoadFromINI_Weapons2 (10042590, hook
                 // 0x715B1F) skips the stock one.
-                let extra = count.saturating_sub(WEAPON_SLOT_COUNT);
+                let extra = numbered_count.saturating_sub(WEAPON_SLOT_COUNT);
                 self.extra_base.resize(extra, WeaponSlotGeometry::default());
                 self.extra_elite
                     .resize(extra, WeaponSlotGeometry::default());
-                count
-            } else {
-                count.min(WEAPON_SLOT_COUNT)
             }
-        } else {
-            0
-        };
+        }
         if uses_numbered {
             for slot in 0..numbered_count {
                 if slot < WEAPON_SLOT_COUNT {
@@ -522,100 +570,6 @@ impl WeaponOffsets {
         self.burst_per_turret
     }
 
-    /// Phobos `ParseBurstFLHs`: authored per-burst FLH override for
-    /// `(weapon_index, use_elite, burst_index)`. An omitted elite burst entry
-    /// falls back to the base burst entry; `None` falls back to the regular
-    /// weapon FLH with standard burst-parity mirroring.
-    pub fn burst_flh(&self, weapon_index: i32, use_elite: bool, burst_index: i32) -> Option<Flh> {
-        let weapon_slot = usize::try_from(weapon_index).ok()?;
-        let burst = usize::try_from(burst_index).ok()?;
-        let lookup = |entries: &[(usize, usize, [i32; 3])]| {
-            burst_flh_entry(entries, weapon_slot, burst).map(Flh::from)
-        };
-        if use_elite {
-            lookup(&self.elite_burst_flhs).or_else(|| lookup(&self.burst_flhs))
-        } else {
-            lookup(&self.burst_flhs)
-        }
-    }
-
-    /// Authored base and elite `Burst.FLH` tables, for the simulation config digest.
-    pub fn burst_flh_entries(&self) -> (&[(usize, usize, [i32; 3])], &[(usize, usize, [i32; 3])]) {
-        (&self.burst_flhs, &self.elite_burst_flhs)
-    }
-
-    pub(crate) fn read_infantry_state_flhs(
-        &mut self,
-        art: &IniSection,
-        multi_weapon: bool,
-        turret_count: i32,
-        weapon_count: i32,
-    ) {
-        for (key, target) in [
-            ("PronePrimaryFireFLH", &mut self.prone_primary_fire_flh),
-            ("ProneSecondaryFireFLH", &mut self.prone_secondary_fire_flh),
-            (
-                "DeployedPrimaryFireFLH",
-                &mut self.deployed_primary_fire_flh,
-            ),
-            (
-                "DeployedSecondaryFireFLH",
-                &mut self.deployed_secondary_fire_flh,
-            ),
-        ] {
-            *target = crate::rules::phobos_switch::phobos_read(|| {
-                art.read_phobos_nullable_coord3(key, *target)
-            });
-        }
-        let uses_numbered = multi_weapon || (turret_count > 0 && weapon_count > 0);
-        let numbered_count = if uses_numbered {
-            usize::try_from(weapon_count).unwrap_or(0)
-        } else {
-            0
-        };
-        self.infantry_state_bursts_present = if uses_numbered {
-            weapon_count > 0
-        } else {
-            true
-        };
-        Self::read_burst_flhs_for(
-            art,
-            uses_numbered,
-            numbered_count,
-            "Prone",
-            &mut self.prone_burst_flhs,
-            &mut self.elite_prone_burst_flhs,
-        );
-        Self::read_burst_flhs_for(
-            art,
-            uses_numbered,
-            numbered_count,
-            "Deployed",
-            &mut self.deployed_burst_flhs,
-            &mut self.elite_deployed_burst_flhs,
-        );
-    }
-
-    pub fn prone_primary_fire_flh(&self) -> Option<[i32; 3]> {
-        self.prone_primary_fire_flh
-    }
-
-    pub fn prone_secondary_fire_flh(&self) -> Option<[i32; 3]> {
-        self.prone_secondary_fire_flh
-    }
-
-    pub fn deployed_primary_fire_flh(&self) -> Option<[i32; 3]> {
-        self.deployed_primary_fire_flh
-    }
-
-    pub fn deployed_secondary_fire_flh(&self) -> Option<[i32; 3]> {
-        self.deployed_secondary_fire_flh
-    }
-
-    pub fn infantry_state_bursts_present(&self) -> bool {
-        self.infantry_state_bursts_present
-    }
-
     pub fn fire_up(&self) -> i32 {
         self.fire_up.unwrap_or(-1)
     }
@@ -648,83 +602,175 @@ impl WeaponOffsets {
         &self.extra_barrel_offsets
     }
 
-    /// Phobos `TechnoExt::GetBurstFLH` state arm: when the Prone/Deployed
-    /// table is selected, a missing entry does not fall back to the regular
-    /// table or to the other posture's table.
-    pub fn infantry_state_burst_flh(
+    /// Phobos `ParseBurstFLHs`: authored per-burst FLH override for
+    /// `(weapon_index, use_elite, burst_index)`. An omitted elite burst entry
+    /// falls back to the base burst entry; `None` falls back to the regular
+    /// weapon FLH with standard burst-parity mirroring.
+    pub fn burst_flh(&self, weapon_index: i32, use_elite: bool, burst_index: i32) -> Option<Flh> {
+        lookup_burst_flh(
+            &self.burst_flhs,
+            &self.elite_burst_flhs,
+            weapon_index,
+            use_elite,
+            burst_index,
+        )
+    }
+
+    /// Authored base and elite `Burst.FLH` tables, for the simulation config digest.
+    pub fn burst_flh_entries(&self) -> (&[(usize, usize, [i32; 3])], &[(usize, usize, [i32; 3])]) {
+        (&self.burst_flhs, &self.elite_burst_flhs)
+    }
+
+    /// Authored Phobos `InfantryTypeExt` prone/deployed FLH table, if any key
+    /// is set, for the simulation config digest.
+    pub fn infantry_phobos_flh(&self) -> Option<&InfantryPhobosFlh> {
+        self.infantry_phobos_flh.as_deref()
+    }
+
+    /// Phobos `TechnoExt::GetBurstFLH` (`Ext/Techno/Body.Internal.cpp:107-127`)
+    /// for infantry. `ParseBurstFLHs` resizes the posture tables to the weapon
+    /// count for every infantry type with `WeaponCount > 0`, so deployed and
+    /// prone infantry then consult their posture table even with no posture
+    /// key authored; a missing slot or burst answers `None` and the caller
+    /// falls through to `GetSimpleFLH` or the weapon FLH, never to the
+    /// standing `WeaponBurstFLHs`. With `MultiWeapon=yes` and `WeaponCount <= 0`
+    /// Phobos leaves the posture outer vector empty and can index past it;
+    /// VERA20K treats that case as no posture row and falls through safely.
+    pub fn infantry_burst_flh(
         &self,
         weapon_index: i32,
         use_elite: bool,
         burst_index: i32,
-        deployed: bool,
-        crawling: bool,
+        is_deployed: bool,
+        is_prone: bool,
     ) -> Option<Flh> {
-        if !self.infantry_state_bursts_present {
-            return None;
+        // Phobos `ParseBurstFLHs` gives every infantry with WeaponCount > 0
+        // non-empty posture vectors, so deployed or prone infantry selects
+        // its posture vector even before any posture key is authored. A
+        // missing entry answers `None` for the caller's simple or weapon FLH
+        // fallback; it never falls back to the standing `Burst.FLH` table.
+        // (The MultiWeapon=yes, WeaponCount <= 0 edge is handled safely as a
+        // missing posture row; Phobos' empty outer vector is not indexed.)
+        if is_deployed {
+            return self.infantry_phobos_flh.as_deref().and_then(|inf| {
+                lookup_burst_flh(
+                    &inf.deployed_burst_flhs,
+                    &inf.elite_deployed_burst_flhs,
+                    weapon_index,
+                    use_elite,
+                    burst_index,
+                )
+            });
         }
-        let (base_entries, elite_entries) = if deployed {
-            (&self.deployed_burst_flhs, &self.elite_deployed_burst_flhs)
-        } else if crawling {
-            (&self.prone_burst_flhs, &self.elite_prone_burst_flhs)
-        } else {
-            return None;
-        };
-        let weapon_slot = usize::try_from(weapon_index).ok()?;
-        let burst = usize::try_from(burst_index).ok()?;
-        let lookup = |entries: &[(usize, usize, [i32; 3])]| {
-            burst_flh_entry(entries, weapon_slot, burst).map(Flh::from)
-        };
-        // `ParseBurstFLHs` copies a base entry into the elite table when the
-        // Elite key is absent.
-        if use_elite {
-            lookup(elite_entries).or_else(|| lookup(base_entries))
-        } else {
-            lookup(base_entries)
+        if is_prone {
+            return self.infantry_phobos_flh.as_deref().and_then(|inf| {
+                lookup_burst_flh(
+                    &inf.prone_burst_flhs,
+                    &inf.elite_prone_burst_flhs,
+                    weapon_index,
+                    use_elite,
+                    burst_index,
+                )
+            });
         }
+        self.burst_flh(weapon_index, use_elite, burst_index)
     }
 
-    pub fn infantry_state_burst_entries(
+    /// Phobos `InfantryExt::GetSimpleFLH` (`Ext/Infantry/Body.cpp:14-31`).
+    /// Reads `(Deployed|Prone)(Primary|Secondary)FireFLH` for the weapon slot.
+    /// Phobos reads no elite variants of these simple keys: elite and
+    /// non-elite infantry share the same four entries.
+    pub fn infantry_simple_flh(
         &self,
-    ) -> (
-        &[(usize, usize, [i32; 3])],
-        &[(usize, usize, [i32; 3])],
-        &[(usize, usize, [i32; 3])],
-        &[(usize, usize, [i32; 3])],
-    ) {
-        (
-            &self.prone_burst_flhs,
-            &self.elite_prone_burst_flhs,
-            &self.deployed_burst_flhs,
-            &self.elite_deployed_burst_flhs,
-        )
+        weapon_index: i32,
+        is_deployed: bool,
+        is_prone: bool,
+    ) -> Option<Flh> {
+        let inf = self.infantry_phobos_flh.as_deref()?;
+        let slot = usize::try_from(weapon_index).ok()?;
+        let coord = if is_deployed {
+            inf.deployed.get(slot).copied().flatten()
+        } else if is_prone {
+            inf.prone.get(slot).copied().flatten()
+        } else {
+            None
+        };
+        coord.map(Flh::from)
     }
 
-    /// Phobos `ParseBurstFLHs`: reads `(Elite)Weapon%dFLH.BurstN`
+    /// Phobos `InfantryTypeExt::LoadFromINIFile` (`Ext/InfantryType/Body.cpp:24-60`):
+    /// reads `Prone{Primary,Secondary}FireFLH`,
+    /// `Deployed{Primary,Secondary}FireFLH`, and the matching
+    /// `Prone*` / `Deployed*` `.BurstN` keys from ART for the Infantry family.
+    pub(crate) fn read_infantry_phobos_flh(
+        &mut self,
+        art: &IniSection,
+        turret_count: i32,
+        weapon_count: i32,
+        multi_weapon: bool,
+    ) {
+        let (uses_numbered, numbered_count) =
+            Self::phobos_burst_flh_layout(turret_count, weapon_count, multi_weapon);
+        let mut state = self
+            .infantry_phobos_flh
+            .take()
+            .map(|boxed| *boxed)
+            .unwrap_or_default();
+
+        for (slot, key) in [(0, "PronePrimaryFireFLH"), (1, "ProneSecondaryFireFLH")] {
+            state.prone[slot] = crate::rules::phobos_switch::phobos_read(|| {
+                art.read_phobos_nullable_coord3(key, state.prone[slot])
+            });
+        }
+        for (slot, key) in [
+            (0, "DeployedPrimaryFireFLH"),
+            (1, "DeployedSecondaryFireFLH"),
+        ] {
+            state.deployed[slot] = crate::rules::phobos_switch::phobos_read(|| {
+                art.read_phobos_nullable_coord3(key, state.deployed[slot])
+            });
+        }
+
+        let mut authored: BTreeMap<(InfantryBurstPosture, bool, usize, usize), &str> =
+            BTreeMap::new();
+        for key in art.keys() {
+            if let Some((posture, elite, weapon_slot, burst_index)) =
+                parse_infantry_burst_flh_key(key, uses_numbered, numbered_count)
+            {
+                authored.insert((posture, elite, weapon_slot, burst_index), key);
+            }
+        }
+        let weapon_slots = if uses_numbered { numbered_count } else { 2 };
+        read_infantry_posture_bursts(
+            art,
+            InfantryBurstPosture::Prone,
+            &authored,
+            weapon_slots,
+            &mut state.prone_burst_flhs,
+            &mut state.elite_prone_burst_flhs,
+        );
+        read_infantry_posture_bursts(
+            art,
+            InfantryBurstPosture::Deployed,
+            &authored,
+            weapon_slots,
+            &mut state.deployed_burst_flhs,
+            &mut state.elite_deployed_burst_flhs,
+        );
+
+        if !state.is_empty() {
+            self.infantry_phobos_flh = Some(Box::new(state));
+        }
+    }
+
+    /// Phobos `TechnoTypeExt::ParseBurstFLHs`: reads `(Elite)Weapon%dFLH.BurstN`
     /// when `uses_numbered` (`MultiWeapon || (TurretCount > 0 && WeaponCount > 0)`),
     /// otherwise `(Elite)PrimaryFireFLH.BurstN` / `(Elite)SecondaryFireFLH.BurstN`.
     fn read_burst_flhs(&mut self, art: &IniSection, uses_numbered: bool, numbered_count: usize) {
-        Self::read_burst_flhs_for(
-            art,
-            uses_numbered,
-            numbered_count,
-            "",
-            &mut self.burst_flhs,
-            &mut self.elite_burst_flhs,
-        );
-    }
-
-    fn read_burst_flhs_for(
-        art: &IniSection,
-        uses_numbered: bool,
-        numbered_count: usize,
-        prefix: &str,
-        base_table: &mut Vec<(usize, usize, [i32; 3])>,
-        elite_table: &mut Vec<(usize, usize, [i32; 3])>,
-    ) {
         let mut authored: BTreeMap<(bool, usize, usize), &str> = BTreeMap::new();
         for key in art.keys() {
             if let Some((elite, weapon_slot, burst_index)) =
-                parse_burst_flh_key(key, uses_numbered, numbered_count, prefix)
+                parse_burst_flh_key(key, uses_numbered, numbered_count)
             {
                 authored.insert((elite, weapon_slot, burst_index), key);
             }
@@ -740,33 +786,15 @@ impl WeaponOffsets {
             while burst_index < i32::MAX as usize {
                 let base_key = authored.get(&(false, weapon_slot, burst_index)).copied();
                 let elite_key = authored.get(&(true, weapon_slot, burst_index)).copied();
-                if base_key.is_none() && elite_key.is_none() {
-                    break;
-                }
-                let base_read = base_key.map(|key| {
-                    let existing = burst_flh_entry(base_table, weapon_slot, burst_index);
-                    crate::rules::phobos_switch::phobos_read(|| {
-                        art.read_phobos_nullable_coord3(key, existing)
-                    })
-                });
-                let elite_read = elite_key.map(|key| {
-                    let existing = burst_flh_entry(elite_table, weapon_slot, burst_index);
-                    crate::rules::phobos_switch::phobos_read(|| {
-                        art.read_phobos_nullable_coord3(key, existing)
-                    })
-                });
-                if let Some(value) = base_read {
-                    set_burst_flh_entry(base_table, weapon_slot, burst_index, value);
-                }
-                if let Some(value) = elite_read {
-                    set_burst_flh_entry(elite_table, weapon_slot, burst_index, value);
-                }
-                let base_value = base_read.flatten();
-                let elite_value = elite_read.flatten();
-                if base_value.is_none() && elite_value.is_some() {
-                    set_burst_flh_entry(base_table, weapon_slot, burst_index, Some([0, 0, 0]));
-                }
-                if base_value.is_none() && elite_value.is_none() {
+                if !apply_burst_flh_index(
+                    art,
+                    base_key,
+                    elite_key,
+                    &mut self.burst_flhs,
+                    &mut self.elite_burst_flhs,
+                    weapon_slot,
+                    burst_index,
+                ) {
                     break;
                 }
                 burst_index += 1;
@@ -782,6 +810,34 @@ impl WeaponOffsets {
     /// ART `AlternateFLH.ApplyVehicle=`; `None` asks the `[General]` fallback.
     pub fn alternate_flh_apply_vehicle(&self) -> Option<bool> {
         self.alternate_flh_apply_vehicle
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum InfantryBurstPosture {
+    Prone,
+    Deployed,
+}
+
+fn lookup_burst_flh(
+    base: &[(usize, usize, [i32; 3])],
+    elite: &[(usize, usize, [i32; 3])],
+    weapon_index: i32,
+    use_elite: bool,
+    burst_index: i32,
+) -> Option<Flh> {
+    let weapon_slot = usize::try_from(weapon_index).ok()?;
+    let burst = usize::try_from(burst_index).ok()?;
+    let lookup = |entries: &[(usize, usize, [i32; 3])]| {
+        entries
+            .binary_search_by_key(&(weapon_slot, burst), |&(w, b, _)| (w, b))
+            .ok()
+            .map(|idx| Flh::from(entries[idx].2))
+    };
+    if use_elite {
+        lookup(elite).or_else(|| lookup(base))
+    } else {
+        lookup(base)
     }
 }
 
@@ -813,17 +869,76 @@ fn set_burst_flh_entry(
     }
 }
 
-/// Parses a Phobos `ParseBurstFLHs` ART key into `(is_elite, weapon_slot_0_based, burst_index)`:
-/// - When `uses_numbered` (`MultiWeapon || (TurretCount > 0 && WeaponCount > 0)`):
-///   `(Elite)Weapon{W}FLH.Burst{N}` for 1-based `W` in `1..=numbered_count`.
-/// - Otherwise: `(Elite)PrimaryFireFLH.Burst{N}` (slot 0) and
-///   `(Elite)SecondaryFireFLH.Burst{N}` (slot 1).
-fn parse_burst_flh_key(
-    key: &str,
-    uses_numbered: bool,
-    numbered_count: usize,
-    state_prefix: &str,
-) -> Option<(bool, usize, usize)> {
+/// Reads one `BurstN` index for a base and optional elite key. Returns false
+/// when Phobos `ParseBurstFLHs` ends this weapon slot's run.
+fn apply_burst_flh_index(
+    art: &IniSection,
+    base_key: Option<&str>,
+    elite_key: Option<&str>,
+    base_table: &mut Vec<(usize, usize, [i32; 3])>,
+    elite_table: &mut Vec<(usize, usize, [i32; 3])>,
+    weapon_slot: usize,
+    burst_index: usize,
+) -> bool {
+    if base_key.is_none() && elite_key.is_none() {
+        return false;
+    }
+    let base_read = base_key.map(|key| {
+        let existing = burst_flh_entry(base_table, weapon_slot, burst_index);
+        crate::rules::phobos_switch::phobos_read(|| art.read_phobos_nullable_coord3(key, existing))
+    });
+    let elite_read = elite_key.map(|key| {
+        let existing = burst_flh_entry(elite_table, weapon_slot, burst_index);
+        crate::rules::phobos_switch::phobos_read(|| art.read_phobos_nullable_coord3(key, existing))
+    });
+    if let Some(value) = base_read {
+        set_burst_flh_entry(base_table, weapon_slot, burst_index, value);
+    }
+    if let Some(value) = elite_read {
+        set_burst_flh_entry(elite_table, weapon_slot, burst_index, value);
+    }
+    let base_value = base_read.flatten();
+    let elite_value = elite_read.flatten();
+    if base_value.is_none() && elite_value.is_some() {
+        set_burst_flh_entry(base_table, weapon_slot, burst_index, Some([0, 0, 0]));
+    }
+    !(base_value.is_none() && elite_value.is_none())
+}
+
+fn read_infantry_posture_bursts(
+    art: &IniSection,
+    posture: InfantryBurstPosture,
+    authored: &BTreeMap<(InfantryBurstPosture, bool, usize, usize), &str>,
+    weapon_slots: usize,
+    base_table: &mut Vec<(usize, usize, [i32; 3])>,
+    elite_table: &mut Vec<(usize, usize, [i32; 3])>,
+) {
+    for weapon_slot in 0..weapon_slots {
+        let mut burst_index = 0usize;
+        while burst_index < i32::MAX as usize {
+            let base_key = authored
+                .get(&(posture, false, weapon_slot, burst_index))
+                .copied();
+            let elite_key = authored
+                .get(&(posture, true, weapon_slot, burst_index))
+                .copied();
+            if !apply_burst_flh_index(
+                art,
+                base_key,
+                elite_key,
+                base_table,
+                elite_table,
+                weapon_slot,
+                burst_index,
+            ) {
+                break;
+            }
+            burst_index += 1;
+        }
+    }
+}
+
+fn split_burst_key(key: &str) -> Option<(bool, &str, usize)> {
     if !key.is_ascii() {
         return None;
     }
@@ -844,15 +959,10 @@ fn parse_burst_flh_key(
     } else {
         (false, prefix)
     };
-    let rest = if state_prefix.is_empty() {
-        rest
-    } else if rest.len() >= state_prefix.len()
-        && rest[..state_prefix.len()].eq_ignore_ascii_case(state_prefix)
-    {
-        &rest[state_prefix.len()..]
-    } else {
-        return None;
-    };
+    Some((elite, rest, burst_index))
+}
+
+fn parse_weapon_slot_stem(rest: &str, uses_numbered: bool, numbered_count: usize) -> Option<usize> {
     if uses_numbered {
         if rest.len() <= 9
             || !rest[..6].eq_ignore_ascii_case("Weapon")
@@ -871,14 +981,50 @@ fn parse_burst_flh_key(
         if one_based == 0 || one_based > numbered_count {
             return None;
         }
-        Some((elite, one_based - 1, burst_index))
+        Some(one_based - 1)
     } else if rest.eq_ignore_ascii_case("PrimaryFireFLH") {
-        Some((elite, 0, burst_index))
+        Some(0)
     } else if rest.eq_ignore_ascii_case("SecondaryFireFLH") {
-        Some((elite, 1, burst_index))
+        Some(1)
     } else {
         None
     }
+}
+
+/// Parses a Phobos `ParseBurstFLHs` ART key into `(is_elite, weapon_slot_0_based, burst_index)`:
+/// - When `uses_numbered` (`MultiWeapon || (TurretCount > 0 && WeaponCount > 0)`):
+///   `(Elite)Weapon{W}FLH.Burst{N}` for 1-based `W` in `1..=numbered_count`.
+/// - Otherwise: `(Elite)PrimaryFireFLH.Burst{N}` (slot 0) and
+///   `(Elite)SecondaryFireFLH.Burst{N}` (slot 1).
+fn parse_burst_flh_key(
+    key: &str,
+    uses_numbered: bool,
+    numbered_count: usize,
+) -> Option<(bool, usize, usize)> {
+    let (elite, rest, burst_index) = split_burst_key(key)?;
+    let weapon_slot = parse_weapon_slot_stem(rest, uses_numbered, numbered_count)?;
+    Some((elite, weapon_slot, burst_index))
+}
+
+/// Parses a Phobos `InfantryTypeExt` prone/deployed `ParseBurstFLHs` ART key
+/// into `(posture, is_elite, weapon_slot_0_based, burst_index)`:
+/// - `(Elite)Prone(PrimaryFireFLH|SecondaryFireFLH|Weapon{W}FLH).Burst{N}`
+/// - `(Elite)Deployed(PrimaryFireFLH|SecondaryFireFLH|Weapon{W}FLH).Burst{N}`
+fn parse_infantry_burst_flh_key(
+    key: &str,
+    uses_numbered: bool,
+    numbered_count: usize,
+) -> Option<(InfantryBurstPosture, bool, usize, usize)> {
+    let (elite, rest, burst_index) = split_burst_key(key)?;
+    let (posture, stem) = if rest.len() > 5 && rest[..5].eq_ignore_ascii_case("Prone") {
+        (InfantryBurstPosture::Prone, &rest[5..])
+    } else if rest.len() > 8 && rest[..8].eq_ignore_ascii_case("Deployed") {
+        (InfantryBurstPosture::Deployed, &rest[8..])
+    } else {
+        return None;
+    };
+    let weapon_slot = parse_weapon_slot_stem(stem, uses_numbered, numbered_count)?;
+    Some((posture, elite, weapon_slot, burst_index))
 }
 
 #[cfg(all(test, tests_rules_o_z))]
@@ -1257,7 +1403,33 @@ mod tests {
         assert!(!obj.multi_weapon);
         assert_eq!(obj.primary(), Some("W1"));
         assert_eq!(obj.burst_flh(0, false, 0), None);
-        assert!(parse_burst_flh_key("Weapon1FLH.Burst4294967296", true, 2, "").is_none());
+        assert!(parse_burst_flh_key("Weapon1FLH.Burst4294967296", true, 2).is_none());
+    }
+
+    #[test]
+    fn turret_count_without_weapons_skips_legacy_flh_geometry() {
+        let rules_ini = IniFile::from_str(
+            "[VehicleTypes]\n0=TURRETED\n[WeaponTypes]\n0=W1\n[W1]\nDamage=10\n\
+             [TURRETED]\nImage=TURRETEDART\nTurretCount=1\nWeaponCount=0\nPrimary=W1\n",
+        );
+        let art_ini = IniFile::from_str(
+            "[TURRETEDART]\n\
+             PrimaryFireFLH=50,10,20\nSecondaryFireFLH=60,11,21\n\
+             PBarrelLength=7\nPBarrelThickness=3\nSBarrelLength=9\nSBarrelThickness=4\n\
+             ElitePrimaryFireFLH=70,12,22\n\
+             Weapon1FLH=100,20,30\n",
+        );
+        let processed = RulesLayerStack::new(rules_ini)
+            .process_with_fixed_art(&art_ini)
+            .unwrap();
+        let off = offsets(&processed, "TURRETED");
+        assert_eq!(off.weapon(0, false), Flh::default());
+        assert_eq!(off.weapon(1, false), Flh::default());
+        assert_eq!(off.weapon(0, true), Flh::default());
+        assert_eq!(pair(off.base[0]), (0, 0));
+        assert_eq!(pair(off.base[1]), (0, 0));
+        assert_eq!(pair(off.elite[0]), (0, 0));
+        assert_eq!(pair(off.elite[1]), (0, 0));
     }
 
     #[test]
@@ -1288,10 +1460,9 @@ mod tests {
              [PLAINART]\n\
              PrimaryFireFLH=50,10,20\n\
              PrimaryFireFLH.Burst0=51,11,21\n\
-             SecondaryFireFLH=60,20,30\n\
-             SecondaryFireFLH.Burst0=61,21,31\n\
+             SecondaryFireFLH.Burst0=60,20,30\n\
              SecondaryFireFLH.Burst1=62,22,32\n\
-             SecondaryFireFLH.Burst3=64,24,34\n\
+             PrimaryFireFLH.Burst3=53,13,23\n\
              ElitePrimaryFireFLH.Burst0=71,31,41\n\
              ElitePrimaryFireFLH.Burst1=72,32,42\n\
              Weapon1FLH.Burst0=888,888,888\n",
@@ -1342,32 +1513,27 @@ mod tests {
                 plain_off.burst_flh(0, false, 0),
                 Some(Flh::from([51, 11, 21]))
             );
-            // An elite-only burst index keeps its base slot as zero.
+            // An elite-only Burst1 pushes the zero coordinate into the base row.
             assert_eq!(plain_off.burst_flh(0, false, 1), Some(Flh::from([0, 0, 0])));
-            assert_eq!(
-                plain_off.burst_flh(0, true, 1),
-                Some(Flh::from([72, 32, 42]))
-            );
-            assert_eq!(
-                plain_off.burst_flh(1, false, 0),
-                Some(Flh::from([61, 21, 31]))
-            );
             assert_eq!(
                 plain_off.burst_flh(1, false, 1),
                 Some(Flh::from([62, 22, 32]))
             );
-            // The first index missing both base and elite ends the table;
-            // Burst3 past the Burst2 gap is not read.
-            assert_eq!(plain_off.burst_flh(1, false, 2), None);
-            assert_eq!(plain_off.burst_flh(1, false, 3), None);
             assert_eq!(
                 plain_off.burst_flh(0, true, 0),
                 Some(Flh::from([71, 31, 41]))
             );
             assert_eq!(
+                plain_off.burst_flh(0, true, 1),
+                Some(Flh::from([72, 32, 42]))
+            );
+            assert_eq!(
                 plain_off.burst_flh(1, true, 1),
                 Some(Flh::from([62, 22, 32]))
             );
+            // ParseBurstFLHs stops before the first missing Burst index.
+            assert_eq!(plain_off.burst_flh(0, false, 3), None);
+            assert_eq!(plain_off.burst_flh(0, true, 3), None);
         }
 
         let rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
@@ -1397,5 +1563,247 @@ mod tests {
         );
         let cleared = layered.process_with_fixed_art(&clear_art).unwrap();
         assert_eq!(offsets(&cleared, "MW").burst_flh(0, false, 0), None);
+    }
+
+    #[test]
+    fn phobos_infantry_prone_and_deployed_flh_and_burst_keys() {
+        let rules_ini = IniFile::from_str(
+            "[InfantryTypes]\n0=GI\n1=MWINF\n\
+             [VehicleTypes]\n0=TANK\n\
+             [WeaponTypes]\n0=W1\n1=W2\n\
+             [W1]\nDamage=10\n[W2]\nDamage=20\n\
+             [GI]\nImage=GIART\nPrimary=W1\nSecondary=W2\n\
+             [MWINF]\nImage=MWINFART\nMultiWeapon=yes\nWeaponCount=2\nWeapon1=W1\nWeapon2=W2\n\
+             [TANK]\nImage=GIART\nPrimary=W1\nSecondary=W2\n",
+        );
+        let art_ini = IniFile::from_str(
+            "[GIART]\n\
+             PrimaryFireFLH=10,20,30\n\
+             PronePrimaryFireFLH=11,21,5\n\
+             ProneSecondaryFireFLH=12,22,6\n\
+             DeployedPrimaryFireFLH=14,24,8\n\
+             DeployedSecondaryFireFLH=15,25,9\n\
+             PrimaryFireFLH.Burst0=100,10,30\n\
+             PronePrimaryFireFLH.Burst0=110,11,5\n\
+             ElitePronePrimaryFireFLH.Burst0=111,12,6\n\
+             PronePrimaryFireFLH.Burst2=112,12,7\n\
+             ProneSecondaryFireFLH.Burst1=113,13,8\n\
+             DeployedPrimaryFireFLH.Burst0=120,13,8\n\
+             EliteDeployedSecondaryFireFLH.Burst0=61,62,63\n\
+             PronePrimaryFireFLH.Burst01=999,999,999\n\
+             中文PronePrimaryFireFLH.Burst0=888,888,888\n\
+             [MWINFART]\n\
+             ProneWeapon1FLH.Burst0=201,1,2\n\
+             DeployedWeapon2FLH.Burst0=200,2,3\n\
+             EliteDeployedWeapon2FLH.Burst1=202,3,4\n",
+        );
+
+        let processed = RulesLayerStack::new(rules_ini.clone())
+            .process_with_fixed_art(&art_ini)
+            .unwrap();
+        let restored: ProcessedRulesLayers =
+            save_codec::deserialize(&save_codec::serialize(&processed).unwrap()).unwrap();
+
+        for state in [&processed, &restored] {
+            let gi = offsets(state, "GI");
+            assert!(gi.infantry_phobos_flh().is_some());
+            // Simple FLH: standing returns None; prone/deployed resolve the same
+            // four keys for rookie and elite (Phobos has no elite simple keys).
+            assert_eq!(gi.infantry_simple_flh(0, false, false), None);
+            assert_eq!(
+                gi.infantry_simple_flh(0, false, true),
+                Some(Flh::from([11, 21, 5]))
+            );
+            assert_eq!(
+                gi.infantry_simple_flh(1, false, true),
+                Some(Flh::from([12, 22, 6]))
+            );
+            // Deployed takes precedence over prone when both are true.
+            assert_eq!(
+                gi.infantry_simple_flh(0, true, true),
+                Some(Flh::from([14, 24, 8]))
+            );
+            assert_eq!(
+                gi.infantry_simple_flh(1, true, false),
+                Some(Flh::from([15, 25, 9]))
+            );
+            assert_eq!(gi.infantry_simple_flh(2, true, false), None);
+
+            // Burst FLH: standing -> ordinary; prone -> prone table; deployed -> deployed table.
+            assert_eq!(
+                gi.infantry_burst_flh(0, false, 0, false, false),
+                Some(Flh::from([100, 10, 30]))
+            );
+            assert_eq!(
+                gi.infantry_burst_flh(0, false, 0, false, true),
+                Some(Flh::from([110, 11, 5]))
+            );
+            assert_eq!(
+                gi.infantry_burst_flh(0, true, 0, false, true),
+                Some(Flh::from([111, 12, 6]))
+            );
+            assert_eq!(
+                gi.infantry_burst_flh(0, false, 0, true, true),
+                Some(Flh::from([120, 13, 8]))
+            );
+            // Deployed burst table is non-empty, so an unauthored burst index
+            // returns None (letting GetSimpleFLH handle it) rather than
+            // falling through to ordinary standing burst FLH.
+            assert_eq!(gi.infantry_burst_flh(0, false, 1, true, false), None);
+            // Missing Burst1 stops the run; Burst2 and Burst1 without Burst0
+            // are never read.
+            assert_eq!(gi.infantry_burst_flh(0, false, 2, false, true), None);
+            assert_eq!(gi.infantry_burst_flh(1, false, 1, false, true), None);
+            // An elite-only index pushes the zero coordinate into the base row.
+            assert_eq!(
+                gi.infantry_burst_flh(1, false, 0, true, false),
+                Some(Flh::from([0, 0, 0]))
+            );
+            assert_eq!(
+                gi.infantry_burst_flh(1, true, 0, true, false),
+                Some(Flh::from([61, 62, 63]))
+            );
+
+            // MultiWeapon infantry parses numbered ProneWeaponN / DeployedWeaponN burst keys.
+            let mwinf = offsets(state, "MWINF");
+            assert_eq!(
+                mwinf.infantry_burst_flh(0, false, 0, false, true),
+                Some(Flh::from([201, 1, 2]))
+            );
+            assert_eq!(
+                mwinf.infantry_burst_flh(1, true, 1, true, false),
+                Some(Flh::from([202, 3, 4]))
+            );
+
+            // Non-infantry types sharing the same ART section never read InfantryTypeExt keys.
+            let tank = offsets(state, "TANK");
+            assert!(tank.infantry_phobos_flh().is_none());
+        }
+
+        // Clearing every authored key on a later INI layer collapses infantry_phobos_flh to None.
+        let mut layered =
+            RulesLayerStack::new(IniFile::from_str("[InfantryTypes]\n0=GI\n[GI]\nImage=A\n"));
+        layered.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str("[GI]\nImage=B\n"),
+        );
+        let clear_art = IniFile::from_str(
+            "[A]\nPronePrimaryFireFLH=11,21,5\nPronePrimaryFireFLH.Burst0=110,11,5\n\
+             [B]\nPronePrimaryFireFLH=<none>\nPronePrimaryFireFLH.Burst0=<none>\n",
+        );
+        let cleared = layered.process_with_fixed_art(&clear_art).unwrap();
+        assert!(offsets(&cleared, "GI").infantry_phobos_flh().is_none());
+
+        // Phobos=no keeps InfantryTypeExt keys inactive.
+        let phobos_off = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str("[General]\nPhobos=no\n[InfantryTypes]\n0=GI\n[GI]\nImage=GIART\n"),
+            &art_ini,
+        )
+        .unwrap();
+        assert!(!phobos_off.phobos());
+        assert!(
+            phobos_off
+                .object("GI")
+                .unwrap()
+                .infantry_phobos_flh()
+                .is_none()
+        );
+
+        // Posture precedence & cross-weapon isolation:
+        // 1) Standing PrimaryFireFLH.Burst0 must NOT shadow PronePrimaryFireFLH
+        //    when prone has no burst entries for slot 0.
+        // 2) Deployed + prone with no deployed burst entries must NOT fall into
+        //    prone burst entries; it yields to DeployedPrimaryFireFLH.
+        // 3) Once prone, only the prone table is consulted: a slot 1 prone burst
+        //    does not make slot 0 fall back to standing PrimaryFireFLH.Burst0.
+        let edge_rules = IniFile::from_str(
+            "[InfantryTypes]\n0=A\n1=B\n\
+             [A]\nImage=AART\n[B]\nImage=BART\n",
+        );
+        let edge_art = IniFile::from_str(
+            "[AART]\n\
+             PrimaryFireFLH.Burst0=100,0,50\n\
+             PronePrimaryFireFLH=100,0,10\n\
+             DeployedPrimaryFireFLH=100,0,90\n\
+             ProneSecondaryFireFLH.Burst0=200,0,15\n\
+             [BART]\n\
+             PrimaryFireFLH.Burst0=100,0,50\n\
+             ProneSecondaryFireFLH.Burst0=200,0,15\n",
+        );
+        let edge_processed = RulesLayerStack::new(edge_rules)
+            .process_with_fixed_art(&edge_art)
+            .unwrap();
+        let a = offsets(&edge_processed, "A");
+        // Standing still gets PrimaryFireFLH.Burst0.
+        assert_eq!(
+            a.infantry_burst_flh(0, false, 0, false, false),
+            Some(Flh::from([100, 0, 50]))
+        );
+        // Prone has PronePrimaryFireFLH -> burst lookup returns None so simple FLH wins.
+        assert_eq!(a.infantry_burst_flh(0, false, 0, false, true), None);
+        assert_eq!(
+            a.infantry_simple_flh(0, false, true),
+            Some(Flh::from([100, 0, 10]))
+        );
+        // Deployed + prone has DeployedPrimaryFireFLH and no deployed burst ->
+        // must NOT fall into prone burst; yields to DeployedPrimaryFireFLH.
+        assert_eq!(a.infantry_burst_flh(0, false, 0, true, true), None);
+        assert_eq!(a.infantry_burst_flh(1, false, 0, true, true), None);
+        assert_eq!(
+            a.infantry_simple_flh(0, true, true),
+            Some(Flh::from([100, 0, 90]))
+        );
+        // Unit B has ProneSecondaryFireFLH.Burst0 (slot 1) only. Prone still
+        // always uses the prone table, so slot 0 answers None instead of
+        // standing PrimaryFireFLH.Burst0, and slot 1 resolves its prone burst.
+        let b = offsets(&edge_processed, "B");
+        assert_eq!(
+            b.infantry_burst_flh(0, false, 0, false, false),
+            Some(Flh::from([100, 0, 50]))
+        );
+        assert_eq!(b.infantry_burst_flh(0, false, 0, false, true), None);
+        assert_eq!(
+            b.infantry_burst_flh(1, false, 0, false, true),
+            Some(Flh::from([200, 0, 15]))
+        );
+        assert_eq!(
+            b.infantry_burst_flh(1, true, 0, false, true),
+            Some(Flh::from([200, 0, 15]))
+        );
+        assert_eq!(b.infantry_burst_flh(0, false, 0, true, true), None);
+    }
+
+    #[test]
+    fn phobos_infantry_posture_without_posture_keys_never_uses_standing_burst_table() {
+        let rules_ini = IniFile::from_str(
+            "[InfantryTypes]\n0=GI\n[WeaponTypes]\n0=W1\n[GI]\nImage=GIART\nPrimary=W1\n",
+        );
+        let art_ini = IniFile::from_str(
+            "[GIART]\n\
+             PrimaryFireFLH=10,20,30\n\
+             PrimaryFireFLH.Burst0=100,10,50\n",
+        );
+        let processed = RulesLayerStack::new(rules_ini)
+            .with_phobos_setting(crate::util::extension_setting::ExtensionSetting::On)
+            .process_with_fixed_art(&art_ini)
+            .unwrap();
+        let gi = offsets(&processed, "GI");
+        assert!(
+            gi.infantry_phobos_flh().is_none(),
+            "no posture key is authored"
+        );
+        assert_eq!(
+            gi.infantry_burst_flh(0, false, 0, false, false),
+            Some(Flh::from([100, 10, 50])),
+            "standing infantry still uses the ordinary Burst.FLH table"
+        );
+        // Deployed and prone infantry select their empty posture vectors and
+        // fall through to simple/weapon FLH, never to standing Burst0.
+        assert_eq!(gi.infantry_burst_flh(0, false, 0, true, false), None);
+        assert_eq!(gi.infantry_burst_flh(0, false, 0, false, true), None);
+        assert_eq!(gi.infantry_burst_flh(0, true, 0, true, false), None);
+        assert_eq!(gi.infantry_burst_flh(0, true, 0, false, true), None);
+        assert_eq!(gi.infantry_simple_flh(0, true, false), None);
+        assert_eq!(gi.infantry_simple_flh(0, false, true), None);
     }
 }

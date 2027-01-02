@@ -715,15 +715,24 @@ fn threat_score(
         // ADD EAX,EDX ; SAR EAX,8` (`0x0070CF90..0x0070CF99`) divides by 256
         // toward zero.
         |selected| {
-            if rules.phobos() && !rules.ra2() && is_occupied(scorer, scorer_type) {
+            let range = if rules.phobos() && !rules.ra2() && is_occupied(scorer, scorer_type) {
                 // Phobos (hook at `0x0070CF6F`) asks
                 // `WeaponTypeExt::GetRangeWithModifiers`, which answers an
-                // occupied building's range with this for any weapon. The
-                // original Red Alert 2 has no such key.
-                rules.garrison_rules.occupy_weapon_range
+                // occupied building's range with `OccupyWeaponRange` in
+                // leptons before applying the range modifiers. The original
+                // Red Alert 2 has no such key.
+                rules.garrison_rules.occupy_weapon_range.wrapping_mul(256)
             } else {
-                selected.weapon.range_leptons / 256
-            }
+                selected.weapon.range_leptons
+            };
+            crate::sim::attach_effect_state::range_with_modifiers(
+                scorer,
+                &selected.weapon.id,
+                range,
+                rules,
+                Some(entities),
+                interner,
+            ) / 256
         },
     );
     let beyond_range = distance.wrapping_sub(range_cells).max(0);

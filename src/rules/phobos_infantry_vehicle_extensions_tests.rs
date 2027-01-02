@@ -33,64 +33,6 @@ fn make_rules(
 }
 
 #[test]
-fn infantry_art_state_offsets_and_burst_tables_are_read() {
-    let rules = make_rules(
-        "Phobos=yes\n",
-        "",
-        "",
-        "PronePrimaryFireFLH=1,2,3\nProneSecondaryFireFLH=4,5,6\n\
-         DeployedPrimaryFireFLH=7,8,9\nDeployedSecondaryFireFLH=10,11,12\n\
-         PronePrimaryFireFLH.Burst0=21,22,23\nPronePrimaryFireFLH.Burst2=29,29,29\n\
-         ProneSecondaryFireFLH.Burst1=31,32,33\n\
-         ElitePronePrimaryFireFLH.Burst0=41,42,43\n\
-         DeployedPrimaryFireFLH.Burst0=51,52,53\n\
-         EliteDeployedSecondaryFireFLH.Burst0=61,62,63\n",
-        "",
-    );
-    let ty = rules.object("INF").expect("INF type");
-    assert_eq!(ty.prone_primary_fire_flh_raw(), Some([1, 2, 3]));
-    assert_eq!(ty.deployed_secondary_fire_flh_raw(), Some([10, 11, 12]));
-    assert!(ty.infantry_state_bursts_present());
-    let prone = |weapon, elite, burst| {
-        ty.infantry_state_burst_flh(weapon, elite, burst, false, true)
-            .map(|flh| [flh.forward, flh.lateral, flh.height])
-    };
-    assert_eq!(prone(0, false, 0), Some([21, 22, 23]));
-    // ParseBurstFLHs stops at the first missing Burst index: Burst1 and the
-    // later Burst2 key are absent from the parsed table.
-    assert_eq!(prone(1, false, 1), None);
-    assert_eq!(prone(0, true, 0), Some([41, 42, 43]));
-    assert_eq!(
-        prone(0, true, 1),
-        None,
-        "elite state table does not fall back"
-    );
-    assert_eq!(prone(0, false, 1), None);
-    assert_eq!(prone(0, false, 2), None);
-    let deployed = |weapon, elite, burst| {
-        ty.infantry_state_burst_flh(weapon, elite, burst, true, false)
-            .map(|flh| [flh.forward, flh.lateral, flh.height])
-    };
-    assert_eq!(deployed(0, false, 0), Some([51, 52, 53]));
-    assert_eq!(
-        deployed(1, false, 0),
-        Some([0, 0, 0]),
-        "elite-only entry leaves its base slot at zero"
-    );
-    assert_eq!(deployed(1, true, 0), Some([61, 62, 63]));
-    assert_eq!(
-        ty.infantry_state_flh(0, false, true)
-            .map(|flh| [flh.forward, flh.lateral, flh.height]),
-        Some([1, 2, 3])
-    );
-    assert_eq!(
-        ty.infantry_state_flh(1, true, true)
-            .map(|flh| [flh.forward, flh.lateral, flh.height]),
-        Some([10, 11, 12])
-    );
-}
-
-#[test]
 fn infantry_skill_keys_read_with_phobos_defaults_and_switch() {
     let rules = make_rules(
         "Phobos=yes\n",

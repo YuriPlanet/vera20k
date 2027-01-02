@@ -5,6 +5,7 @@
 //! shells that reuse the same cursor/key plumbing). Sim-authoritative input —
 //! queued commands — lives in the simulation, never here.
 
+use super::context_order::bridge_picker::BridgePicker;
 use crate::app::types::BuildingPlacementTarget;
 use crate::sim::intern::InternedId;
 use crate::sim::production::BuildingPlacementPreview;
@@ -301,6 +302,8 @@ pub struct MatchInputState {
     move_together_serial: u32,
     /// VERA formation lock: which units keep their places in a move.
     formation_locks: super::formation_lock::FormationLocks,
+    /// Local Alt+wheel gesture. Only the resulting MoveToDeck enters the simulation.
+    bridge_picker: Option<BridgePicker>,
     planning: crate::app::input::planning_mode::PlanningInputState,
     /// VERA ferry order: the armed drop click and the local routes.
     ferry: super::ferry::FerryState,
@@ -586,6 +589,14 @@ impl MatchInputState {
         &mut self.formation_locks
     }
 
+    pub(super) fn bridge_picker(&self) -> Option<BridgePicker> {
+        self.bridge_picker
+    }
+
+    pub(super) fn set_bridge_picker(&mut self, picker: Option<BridgePicker>) {
+        self.bridge_picker = picker;
+    }
+
     pub fn planning(&self) -> &crate::app::input::planning_mode::PlanningInputState {
         &self.planning
     }
@@ -818,6 +829,7 @@ impl MatchInputState {
             (None, _) => point,
         };
         self.last_cursor_window = Some(point);
+        self.check_bridge_pointer();
     }
 
     /// Store a pointer position given in window pixels, in the space `screen`
@@ -895,12 +907,14 @@ impl MatchInputState {
 
     /// Begin a fresh physical pointer history after focus or client entry changes.
     pub fn reset_window_cursor_motion(&mut self) {
+        self.bridge_picker = None;
         self.last_cursor_window = None;
     }
 
     /// Re-express a retained cursor after a resize or screen transition.
     pub fn sync_cursor_space(&mut self, zoom: Option<ZoomGeometry>) {
         if self.cursor_zoom != zoom {
+            self.bridge_picker = None;
             // Tactical install already initializes source coordinates on entry.
             // Leaving or resizing a match maps through physical window pixels.
             if let Some(from) = self.cursor_zoom {
@@ -1157,11 +1171,13 @@ impl MatchInputState {
     }
 
     pub fn toggle_attack_move_mode(&mut self) {
+        self.bridge_picker = None;
         self.cancel_unit_target();
         self.attack_move_mode = !self.attack_move_mode;
     }
 
     pub fn set_queued_order_mode(&mut self, mode: crate::app::types::OrderMode) {
+        self.bridge_picker = None;
         self.cancel_unit_target();
         self.queued_order_mode = mode;
     }
@@ -1169,6 +1185,7 @@ impl MatchInputState {
     /// Clear transient order latches (drawer, keyboard and touch)
     /// at the end of a battlefield click or order dispatch.
     pub fn reset_order_latches(&mut self) {
+        self.bridge_picker = None;
         self.cancel_unit_target();
         self.queued_order_mode = crate::app::types::OrderMode::Move;
         self.touch_force_fire = false;
@@ -1185,6 +1202,7 @@ impl MatchInputState {
     }
 
     pub fn clear_hotkey_modifiers(&mut self) {
+        self.bridge_picker = None;
         self.hotkey_modifiers = ModifiersState::empty();
     }
 
@@ -1197,6 +1215,7 @@ impl MatchInputState {
         paused: bool,
     ) {
         tracker.record_key(&mut self.hotkey_modifiers, code, logical, pressed, paused);
+        self.check_bridge_pointer();
     }
 
     pub fn record_modifier_key_event(
@@ -1208,6 +1227,7 @@ impl MatchInputState {
         paused: bool,
     ) {
         tracker.record_key_event(&mut self.hotkey_modifiers, physical, logical, state, paused);
+        self.check_bridge_pointer();
     }
 
     pub fn is_key_held(&self, key: KeyCode) -> bool {
@@ -1260,6 +1280,7 @@ impl MatchInputState {
     pub fn set_camera_position(&mut self, x: f32, y: f32) {
         self.camera_x = x;
         self.camera_y = y;
+        self.check_bridge_pointer();
     }
 
     pub fn zoom_level(&self) -> f32 {
@@ -1330,6 +1351,7 @@ impl MatchInputState {
     pub fn set_cursor_position(&mut self, x: f32, y: f32) {
         self.cursor_x = x;
         self.cursor_y = y;
+        self.check_bridge_pointer();
     }
 
     pub fn targeting_mode(&self) -> Option<&crate::app::types::TargetingMode> {
@@ -1337,6 +1359,7 @@ impl MatchInputState {
     }
 
     pub fn arm_super_weapon(&mut self, section: impl Into<String>) {
+        self.bridge_picker = None;
         self.cancel_unit_target();
         self.targeting_mode = Some(crate::app::types::TargetingMode::SuperWeapon(
             section.into(),
@@ -1352,6 +1375,7 @@ impl MatchInputState {
     /// Arm the foundation placement cursor for an offline Cheat Panel
     /// building order (no factory product behind it).
     pub fn arm_cheat_building_placement(&mut self, type_id: String, owner: InternedId) {
+        self.bridge_picker = None;
         self.building_placement_preview = None;
         self.targeting_mode = Some(crate::app::types::TargetingMode::cheat_building_placement(
             type_id, owner,
@@ -1402,7 +1426,10 @@ impl MatchInputState {
     /// Input can predict a selection before the matching simulation tick.
     /// Confirming the same IDs must leave a freshly armed click intact.
     fn install_selection_order(&mut self, order: Vec<u64>) {
-        if self.unit_target.is_some() && self.selection_order != order {
+        if (self.unit_target.is_some() || self.bridge_picker.is_some())
+            && self.selection_order != order
+        {
+            self.bridge_picker = None;
             self.cancel_unit_target();
         }
         self.selection_order = order;
@@ -1450,6 +1477,7 @@ impl MatchInputState {
     }
 
     pub fn clear_selection_order(&mut self) {
+        self.bridge_picker = None;
         self.cancel_unit_target();
         self.selection_order.clear();
         self.selection_status = SelectionStatus::Unchecked;
@@ -1521,6 +1549,7 @@ impl MatchInputState {
             move_together_key: None,
             move_together_serial: 0,
             formation_locks: super::formation_lock::FormationLocks::default(),
+            bridge_picker: None,
             planning: Default::default(),
             ferry: Default::default(),
             guard_zone: Default::default(),
@@ -1586,6 +1615,7 @@ impl MatchInputState {
             false
         } else {
             self.cancel_unit_target();
+            self.bridge_picker = None;
             self.targeting_mode = Some(crate::app::types::TargetingMode::BuildingPlacement(
                 BuildingPlacementTarget::new(type_id.to_string(), Some(product_id), owner),
             ));
@@ -1716,6 +1746,7 @@ impl MatchInputState {
         let Some(saved) = self.saved_building_placement.take() else {
             return false;
         };
+        self.bridge_picker = None;
         self.targeting_mode = Some(crate::app::types::TargetingMode::BuildingPlacement(
             saved.target,
         ));
@@ -1869,6 +1900,7 @@ impl MatchInputState {
             return false;
         }
         self.minimap_press_button = Some(button);
+        self.bridge_picker = None;
         self.minimap_drag = false;
         self.selection_state.cancel_drag();
         true
@@ -1893,6 +1925,7 @@ impl MatchInputState {
     /// held-button state survive this call — the pause overlay cancels a drag,
     /// never a pending placement.
     pub fn cancel_tactical_drag(&mut self) {
+        self.bridge_picker = None;
         // A cancelled classic drag never delivers its synthetic left-up.
         // Leave physical mouse buttons alone on ordinary pause transitions.
         #[cfg(any(target_os = "android", test))]

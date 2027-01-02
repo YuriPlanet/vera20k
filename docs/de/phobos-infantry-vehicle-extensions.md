@@ -19,18 +19,6 @@ deaktiviert, wenn Phobos nicht aktiv ist.
 - `OnlyUseLandSequences=` (ART-Image-Abschnitt) lässt Wasseraktionen ihre
   Land-Sequenz behalten und überspringt jede Wasser-Umwandlung, einschließlich
   `SecondaryFireSequenceLandOnly`.
-- `PronePrimaryFireFLH=`, `ProneSecondaryFireFLH=`,
-  `DeployedPrimaryFireFLH=`, `DeployedSecondaryFireFLH=` überschreiben die
-  Mündungskoordinate in kriechender bzw. entfalteter Haltung. `GetBurstFLH`
-  wählt zuerst die `Prone`-/`Deployed`-Bursttabellen; die Zustandstabelle
-  ersetzt die reguläre `Burst.FLH`-Tabelle auch ohne Einträge, fehlende
-  Einträge fallen auf die einfache Zustands-FLH und dann auf die Waffen-FLH
-  zurück. Mehrwaffen-Infanterie nutzt `ProneWeapon%dFLH.BurstN` bzw.
-  `DeployedWeapon%dFLH.BurstN`, sonst die Primary/Secondary-Schlüssel;
-  `Elite`-Präfixe behalten ihre Elite-Tabellen. Burst-Schlüssel werden ab
-  `Burst0` fortlaufend gelesen; der erste Index ohne Basis- und Elite-Schlüssel
-  beendet die Tabelle der Waffe, und ein nur elitärer Eintrag hinterlässt im
-  Basisplatz die Nullkoordinate.
 - `Convert.Deploy=` / `Convert.Undeploy=` konvertieren einen Deployer nach
   Abschluss der Deploy-/Undeploy-Sequenz. Hat ein `Deployer=yes`-Infanterist
   `Convert.Deploy=` und eine leere Deploy-Sequenz, konvertiert Mission_Unload

@@ -104,6 +104,17 @@ impl InfantryDeathSequence {
             _ => None,
         }
     }
+    /// Phobos `NotHuman.DeathSequence`: Die1..Die5 selected by a positive
+    /// value, clamped to Die5; non-positive keeps the vanilla Die1.
+    pub(crate) fn for_not_human(sequence: i32) -> Self {
+        match sequence.clamp(1, 5) {
+            1 => Self::Die1,
+            2 => Self::Die2,
+            3 => Self::Die3,
+            4 => Self::Die4,
+            _ => Self::Die5,
+        }
+    }
     pub(crate) fn animation(self) -> SequenceKind {
         match self {
             Self::Die1 => SequenceKind::Die1,
@@ -683,6 +694,7 @@ impl Simulation {
         inf_death: i32,
         house: Option<crate::sim::intern::InternedId>,
         inf_death_anim: Option<&str>,
+        not_human_death_sequence: i32,
         rules: &RuleSet,
         effects: &mut super::FrameEffects<'_>,
     ) -> InfantryDeathPostlude {
@@ -822,13 +834,20 @@ impl Simulation {
                 }
             }
             InfantryDeathArm::NotHuman => {
-                let sequence = if not_human_random {
+                // Phobos rolls the type's random Die1..Die5 first
+                // (`NotHuman.RandomDeathSequence=`), then a warhead's
+                // `NotHuman.DeathSequence=` overrides the sequence while
+                // keeping that RNG draw.
+                let mut sequence = if not_human_random {
                     let die = self.scenario_rng.next_range_i32_inclusive(11, 15);
                     InfantryDeathSequence::from_die_number(die - 10)
                         .unwrap_or(InfantryDeathSequence::Die1)
                 } else {
                     InfantryDeathSequence::Die1
                 };
+                if not_human_death_sequence > 0 {
+                    sequence = InfantryDeathSequence::for_not_human(not_human_death_sequence);
+                }
                 begin_infantry_death_sequence(
                     self.playfield_bounds(),
                     self.playfield_size_height(),

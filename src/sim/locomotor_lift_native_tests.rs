@@ -180,6 +180,7 @@ impl Scene {
         let coord = crate::sim::movement::ground_pose::position_world_coord(&plane.position);
         let nav = match plane.navigation.nav_com() {
             Some(NavTargetRef::Object { id }) => self.object_ref(Some(id)),
+            Some(NavTargetRef::Deck { .. }) => panic!("unexpected deck in native fixture"),
             Some(NavTargetRef::Cell { rx, ry }) => json!({"cell": [rx, ry]}),
             None => Value::Null,
         };

@@ -442,6 +442,62 @@ fn install_event31_cell_tags(sim: &mut Simulation, rules: &RuleSet, tags: &[(u16
     );
 }
 
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn elevated_bridge_destruction_tag_fires_on_collapse_but_not_on_engineer_repair() {
+    use crate::map::bridge_spans::BridgeSpans;
+    let (mut sim, rules, registry, hut) = ready_repair_fixture(None);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,18,16,23,16,4\n[VERABridgeHuts]\n0=16,15,1,Start",
+    );
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    terrain.install_bridge_spans(
+        BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+            .unwrap()
+            .unwrap(),
+    );
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        terrain,
+        true,
+        300,
+        (16, 16),
+    ));
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    // A repeating tag exposes a second notification even after a real collapse.
+    install_event31_cell_tags(&mut sim, &rules, &[(20, 16, 9, 2)]);
+    let notifications = |sim: &Simulation| {
+        tag_dispatch_trace_for_test(&sim.trigger_runtime)
+            .iter()
+            .filter(|(_, kind)| *kind == 31)
+            .count()
+    };
+    let mut hit = event(&mut sim, (20, 16));
+    hit.damage = 301;
+    assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+    assert_eq!(notifications(&sim), 0);
+    assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+    assert_eq!(notifications(&sim), 1);
+    let engineer = ready_engineer(&mut sim, &rules, &registry, hut);
+    assert!(repair_frame(&mut sim, &rules, &registry).bridge_state_changed);
+    assert!(sim.substrate.entities.get(engineer).is_none());
+    assert!(!bridge_hut_can_repair(&sim, (16, 15)));
+    assert_eq!(notifications(&sim), 1);
+
+    // A span can also be restored with damaged sections but no gap.
+    assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+    assert_eq!(
+        crate::sim::world::elevated_bridges::hut(
+            &mut sim,
+            &rules,
+            (16, 15),
+            true,
+            &mut FrameEffects::default(),
+        ),
+        Some(true)
+    );
+    assert_eq!(notifications(&sim), 1);
+}
+
 /// Apply one native rim hit and return the event31 Tag indices raised.
 fn rim_hit_raises(sim: &mut Simulation, rules: &RuleSet, coord: (u16, u16)) -> Vec<usize> {
     let mut damage = event(sim, coord);

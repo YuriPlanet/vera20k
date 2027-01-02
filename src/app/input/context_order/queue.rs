@@ -304,6 +304,7 @@ struct ClickInputs<'a> {
     target: ContextOrderTarget,
     raw_cell: (u16, u16),
     world_point: Option<(f32, f32)>,
+    bridge_target: Option<super::bridge_picker::BridgeTarget>,
     modifier: OrderModifier,
     force_move_key: bool,
     force_fire_key: bool,
@@ -470,6 +471,7 @@ fn queue_context_order(
             target,
             raw_cell,
             world_point,
+            bridge_target: world_point.and_then(|point| input.bridge_target_at(point)),
             modifier,
             force_move_key,
             force_fire_key,
@@ -538,9 +540,57 @@ fn dispatch_context_order_in_sim(
         Err(early) => return early,
     };
 
-    if let Some(early) =
-        dispatch_head_or_empty_selection(sim, &control, rules, overlay_registry, click, &resolved, &mut acc)
-    {
+    if let Some(target) = click.bridge_target {
+        // An explicit surface is a precise ground move. Preserve the
+        // normal control and cell gates, but never retarget an adjacent
+        // cell, activate an object or spread a formation onto another deck.
+        let mut speaker = None;
+        for &entity_id in &acc.selected_units {
+            if crate::app::input::commands::cell_move_goal_with(
+                sim,
+                &control,
+                rules,
+                click.owner_id,
+                entity_id,
+                target.cell,
+                Some(target.level),
+                false,
+            ) == Some(target.cell)
+            {
+                speaker.get_or_insert(entity_id);
+                acc.queued.push(CommandEnvelope::new(
+                    click.owner_id,
+                    resolved.execute_tick,
+                    Command::MoveToDeck {
+                        entity_id,
+                        target_rx: target.cell.0,
+                        target_ry: target.cell.1,
+                        level: target.level,
+                    },
+                ));
+            }
+        }
+        if acc.queued.is_empty() {
+            return ContextDispatchResult::ConsumedNothing;
+        }
+        return acc.finish(
+            speaker,
+            Some(crate::app::input::planning_mode::PlanningCell::Click(
+                target.cell,
+            )),
+            true,
+        );
+    }
+
+    if let Some(early) = dispatch_head_or_empty_selection(
+        sim,
+        &control,
+        rules,
+        overlay_registry,
+        click,
+        &resolved,
+        &mut acc,
+    ) {
         return early;
     }
 
@@ -594,6 +644,289 @@ fn dispatch_context_order_in_sim(
     )
 }
 
+#[cfg(all(test, tests_app_input_a_c))]
+#[test]
+fn bridge_click_tests_dispatch_the_visible_level_through_the_move_record() {
+    use crate::app::match_runtime::sim_tick::{tactical_cells, world_point_to_cell};
+    use crate::sim::vision_fixtures::FogStateFixtures;
+    let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::crossing_fixture();
+    let owner = sim.intern("Americans");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(33, 33);
+    sim.fog_mut_for_test().reveal_all_for_owner(owner);
+    let id = sim
+        .spawn_object("MTNK", "Americans", 12, 18, 0, &rules)
+        .unwrap();
+    sim.entities_mut_for_test().set_selected_for_test(id, true);
+    for level in [4, 8] {
+        let (x, y) = crate::map::terrain::iso_to_screen(16, 18, level);
+        let point = (x + 30.25, y + 15.75);
+        let cell = world_point_to_cell(point.0, point.1, tactical_cells(&sim));
+        assert_eq!(cell, (16, 18));
+        let click = ClickInputs {
+            config: &crate::app::config::Config::new(None),
+            painted_anchors: &PaintedAnchors::default(),
+            sandbox_full_visibility: true,
+            target: ContextOrderTarget::ScreenPoint(point.0, point.1),
+            raw_cell: cell,
+            world_point: Some(point),
+            bridge_target: None,
+            modifier: OrderModifier::Normal,
+            force_move_key: false,
+            force_fire_key: false,
+            order_mode: OrderMode::Move,
+            owner: "Americans".into(),
+            owner_id: owner,
+            translucent_viewer: None,
+            selected_ids: vec![id],
+            select_friendly_clicks: false,
+            planning: false,
+            formation_locks: &crate::app::input::formation_lock::FormationLocks::default(),
+        };
+        let ContextDispatchResult::Finish { queued, .. } =
+            dispatch_context_order_in_sim(&sim, &rules, &click)
+        else {
+            panic!("expected move on deck {level}");
+        };
+        let issued = queued
+            .iter()
+            .find(|e| matches!(e.payload, Command::MoveToDeck { .. }))
+            .unwrap_or_else(|| panic!("deck {level}, orders {queued:?}"));
+        let decoded =
+            crate::app::input::commands::roundtrip_ordinary_local_megamission(&sim, issued.clone())
+                .unwrap();
+        assert_eq!(
+            decoded.payload,
+            Command::MoveToDeck {
+                entity_id: id,
+                target_rx: 16,
+                target_ry: 18,
+                level: i16::from(level),
+            }
+        );
+    }
+}
+
+#[cfg(all(test, tests_app_input_a_c))]
+#[test]
+fn bridge_click_tests_check_shroud_at_the_chosen_height_from_the_east_bank() {
+    use super::bridge_picker::BridgeTarget;
+    use crate::sim::vision_fixtures::FogStateFixtures;
+
+    let (mut sim, mut rules, _) = crate::sim::world::entry_test_fixture::crossing_fixture();
+    let owner = sim.intern("Americans");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
+    let id = sim
+        .spawn_object("MTNK", "Americans", 20, 18, 0, &rules)
+        .unwrap();
+    sim.entities_mut_for_test().set_selected_for_test(id, true);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(33, 33);
+    let cell = (16, 18);
+    let orders = |sim: &Simulation, rules: &RuleSet, screen_level, cycle: bool, order_mode| {
+        let point = crate::app::input::camera::cell_centre_world_point(16, 18, screen_level);
+        let click = ClickInputs {
+            config: &crate::app::config::Config::new(None),
+            painted_anchors: &PaintedAnchors::default(),
+            sandbox_full_visibility: false,
+            target: ContextOrderTarget::ScreenPoint(point.0, point.1),
+            raw_cell: cell,
+            world_point: Some(point),
+            bridge_target: cycle.then_some(BridgeTarget { cell, level: 4 }),
+            modifier: if cycle {
+                OrderModifier::ForceMove
+            } else {
+                OrderModifier::Normal
+            },
+            force_move_key: cycle,
+            force_fire_key: false,
+            order_mode,
+            owner: "Americans".into(),
+            owner_id: owner,
+            translucent_viewer: None,
+            selected_ids: vec![id],
+            select_friendly_clicks: false,
+            planning: false,
+            formation_locks: &crate::app::input::formation_lock::FormationLocks::default(),
+        };
+        let ContextDispatchResult::Finish { queued, .. } =
+            dispatch_context_order_in_sim(sim, rules, &click)
+        else {
+            return Vec::new();
+        };
+        queued.into_iter().map(|e| e.payload).collect::<Vec<_>>()
+    };
+    let lower = Command::MoveToDeck {
+        entity_id: id,
+        target_rx: 16,
+        target_ry: 18,
+        level: 4,
+    };
+    let direct = [Command::MoveFlash { rx: 16, ry: 18 }, lower.clone()];
+    // A tank allowed into unexplored territory keeps the exact deck.
+    assert_eq!(orders(&sim, &rules, 4, false, OrderMode::Move), direct);
+    rules.object_mut_for_test("MTNK").unwrap().move_to_shroud = false;
+    assert!(orders(&sim, &rules, 4, false, OrderMode::Move).is_empty());
+
+    // Level 4 projects onto (14,16). Leave the upper deck's (12,14)
+    // unexplored and the crossing itself visible to the wheel picker.
+    sim.fog_mut_for_test()
+        .reveal_cells_for_owner(owner, [cell, (14, 16)]);
+    assert!(sim.clicked_cell_is_shrouded(owner, cell).unwrap());
+    assert_eq!(orders(&sim, &rules, 4, false, OrderMode::Move), direct);
+    assert_eq!(orders(&sim, &rules, 8, true, OrderMode::Move), [lower]);
+    assert!(orders(&sim, &rules, 8, false, OrderMode::Move).is_empty());
+
+    // Sticky attack-move falls back to Move for this unarmed type.
+    assert!(!sim.techno_can_attack_move(id, &rules));
+    assert_eq!(
+        orders(&sim, &rules, 4, false, OrderMode::AttackMove),
+        direct
+    );
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(33, 33);
+    sim.fog_mut_for_test()
+        .reveal_cells_for_owner(owner, [cell, (12, 14)]);
+    assert!(!sim.clicked_cell_is_shrouded(owner, cell).unwrap());
+    assert!(orders(&sim, &rules, 4, false, OrderMode::AttackMove).is_empty());
+    assert!(orders(&sim, &rules, 4, false, OrderMode::Move).is_empty());
+    assert!(orders(&sim, &rules, 8, true, OrderMode::Move).is_empty());
+}
+
+#[cfg(all(test, tests_app_input_a_c))]
+#[test]
+fn bridge_click_tests_cycle_under_a_vehicle_then_refuse_a_collapsed_destination() {
+    use crate::app::input::cursor::CursorTargets;
+    use crate::sim::vision_fixtures::FogStateFixtures;
+    let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::crossing_fixture();
+    let owner = sim.intern("Americans");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(33, 33);
+    sim.fog_mut_for_test().reveal_all_for_owner(owner);
+    let upper = sim
+        .spawn_object("MTNK", "Americans", 16, 13, 0, &rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::MoveToDeck {
+            entity_id: upper,
+            target_rx: 16,
+            target_ry: 18,
+            level: 8,
+        },
+        Some(&rules)
+    ));
+    for _ in 0..250 {
+        let grid = sim.path_grid_snapshot();
+        assert!(
+            sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 67)
+                .frame_committed
+        );
+    }
+    let pos = sim.entities().get(upper).unwrap().position;
+    assert_eq!((pos.rx(), pos.ry(), pos.z()), (16, 18, 8));
+    let id = sim
+        .spawn_object("MTNK", "Americans", 12, 18, 0, &rules)
+        .unwrap();
+    sim.entities_mut_for_test().set_selected_for_test(id, true);
+    let point = (-59.75, 420.75);
+    let mut input = MatchInputState::new(Default::default());
+    input.set_camera_position(-200.0, 200.0);
+    input.set_zoom_immediate(1.5);
+    input.set_cursor_position((point.0 + 200.0) * 1.5, (point.1 - 200.0) * 1.5);
+    let mut keys = Default::default();
+    input.record_modifier_key(
+        &mut keys,
+        winit::keyboard::KeyCode::AltLeft,
+        None,
+        true,
+        false,
+    );
+    let painted = PaintedAnchors::default();
+    let hover = hover_object_at_point(
+        crate::app::input::entity_pick::PresentedWorld {
+            sim: &sim,
+            rules: Some(&rules),
+            painted_anchors: Some(&painted),
+            translucent_viewer: None,
+            high_terrain: crate::app::config::Config::new(None).high_terrain_building_lift(),
+        },
+        point.0,
+        point.1,
+        "Americans",
+        true,
+    );
+    assert_eq!(hover.map(HoverObject::id), Some(upper));
+    let targets = CursorTargets {
+        selected: vec![id],
+        hover,
+    };
+    assert!(input.cycle_bridge(&sim, true, &targets, -1.0));
+    let expected = super::bridge_picker::BridgeTarget {
+        cell: (16, 18),
+        level: 4,
+    };
+    assert_eq!(
+        input.bridge_preview(&sim, &rules, true, &targets),
+        Some((expected, true))
+    );
+    let click = ClickInputs {
+        config: &crate::app::config::Config::new(None),
+        painted_anchors: &painted,
+        sandbox_full_visibility: true,
+        target: ContextOrderTarget::ScreenPoint(input.cursor_x(), input.cursor_y()),
+        raw_cell: (16, 18),
+        world_point: Some(point),
+        bridge_target: input.bridge_target_at(point),
+        modifier: OrderModifier::ForceMove,
+        force_move_key: true,
+        force_fire_key: false,
+        order_mode: OrderMode::Move,
+        owner: "Americans".into(),
+        owner_id: owner,
+        translucent_viewer: None,
+        selected_ids: vec![id],
+        select_friendly_clicks: true,
+        planning: false,
+        formation_locks: input.formation_locks(),
+    };
+    let ContextDispatchResult::Finish { queued, .. } =
+        dispatch_context_order_in_sim(&sim, &rules, &click)
+    else {
+        panic!("upper vehicle intercepted a lower deck move")
+    };
+    assert_eq!(queued.len(), 1);
+    let decoded =
+        crate::app::input::commands::roundtrip_ordinary_local_megamission(&sim, queued[0].clone())
+            .unwrap();
+    assert_eq!(
+        decoded.payload,
+        Command::MoveToDeck {
+            entity_id: id,
+            target_rx: 16,
+            target_ry: 18,
+            level: 4,
+        }
+    );
+    let terrain = sim.resolved_terrain_mut_for_test().as_mut().unwrap();
+    let section = terrain
+        .bridge_spans()
+        .unwrap()
+        .at_level((16, 18), 4)
+        .unwrap()
+        .section;
+    assert!(terrain.damage_span_section(section, true));
+    assert_eq!(
+        input.bridge_preview(&sim, &rules, true, &targets),
+        Some((expected, false))
+    );
+    assert!(matches!(
+        dispatch_context_order_in_sim(&sim, &rules, &click),
+        ContextDispatchResult::ConsumedNothing
+    ));
+}
+
 fn foot_shrouded(
     sim: &Simulation,
     rules: &RuleSet,
@@ -641,24 +974,33 @@ fn resolve_click_context(
         }
         // Radar653C6A asks What_Action for the tracker identity returned
         // by656750, never the tactical object at the camera-clamped cell.
-        ContextOrderTarget::Radar(target) => target
-            .tracker_hit
-            .and_then(|id| crate::app::input::entity_pick::hover_object_by_id(sim, id, &click.owner)),
+        ContextOrderTarget::Radar(target) => target.tracker_hit.and_then(|id| {
+            crate::app::input::entity_pick::hover_object_by_id(sim, id, &click.owner)
+        }),
         ContextOrderTarget::ContactCell(_) => None,
     };
     // Resolve a blip as ground before any object action or order can
     // inspect the unseen enemy. Both views use the same displayed point.
-    let (hover_object, (target_rx, target_ry)) = match (click.target, hover_object) {
-        (_, Some(HoverObject::Contact(contact))) => {
-            modifier = modifier.at_contact(click.order_mode);
-            (None, contact.cell)
-        }
-        (ContextOrderTarget::ContactCell(cell), _) => {
-            modifier = modifier.at_contact(click.order_mode);
-            (None, cell)
-        }
-        _ => (hover_object, click.raw_cell),
-    };
+    let (hover_object, (target_rx, target_ry)) =
+        match (click.target, hover_object, click.bridge_target) {
+            (ContextOrderTarget::ScreenPoint(..), hover, Some(target)) => {
+                if !super::bridge_picker::allows_hover(hover)
+                    || !target.available(sim, click.sandbox_full_visibility)
+                {
+                    return Err(ContextDispatchResult::ConsumedNothing);
+                }
+                (None, target.cell)
+            }
+            (_, Some(HoverObject::Contact(contact)), _) => {
+                modifier = modifier.at_contact(click.order_mode);
+                (None, contact.cell)
+            }
+            (ContextOrderTarget::ContactCell(cell), _, _) => {
+                modifier = modifier.at_contact(click.order_mode);
+                (None, cell)
+            }
+            _ => (hover_object, click.raw_cell),
+        };
     let hover = hover_object.and_then(HoverObject::techno);
     let current_objects = projected_order_selection(
         sim,
@@ -1947,8 +2289,29 @@ fn dispatch_mobile_ground_and_object_orders(
         )
     })
     .flatten();
+    // Resolve the same projected diamond as the camera. Radar, contacts,
+    // clamped destinations and object actions have no clicked surface.
+    let deck = click.world_point.and_then(|point| {
+        if resolved.hover_object.is_some()
+            || click.raw_cell != (resolved.target_rx, resolved.target_ry)
+        {
+            return None;
+        }
+        super::bridge_picker::BridgeTarget::direct(sim, click.raw_cell, point)
+    });
     let selected_units = std::mem::take(&mut acc.selected_units);
     for stable_id in selected_units {
+        // An unarmed force-fire fallback always issues a plain move.
+        let plain_fire_fallback = resolved.force_fire
+            && attack_target.is_none()
+            && !foot_shrouded(sim, rules, click, resolved, stable_id);
+        let move_mode = if plain_fire_fallback {
+            OrderMode::Move
+        } else {
+            resolved.order_mode
+        };
+        let deck_level =
+            deck.and_then(|target| target.move_level(sim, rules, stable_id, move_mode));
         let payload = if let Some(target_id) = attack_target {
             let Some(payload) = object_attack_click_command_with(
                 sim,
@@ -2027,13 +2390,14 @@ fn dispatch_mobile_ground_and_object_orders(
                 click.owner_id,
                 stable_id,
                 (resolved.target_rx, resolved.target_ry),
+                deck_level,
                 resolved.shift_click,
             )
         {
             // The receiver's own Cell action; under Ctrl too once it
             // has no weapon to force-fire (`0x007008C5`).
             order
-        } else if resolved.force_fire && !foot_shrouded(sim, rules, click, resolved, stable_id) {
+        } else if plain_fire_fallback {
             // Unarmed Cell-click fall-through resolves the original
             // clicked Cell before committing its Move event.
             push_move_flash(
@@ -2046,15 +2410,17 @@ fn dispatch_mobile_ground_and_object_orders(
                 &resolved.current_objects,
                 stable_id,
                 (resolved.target_rx, resolved.target_ry),
+                deck_level,
                 resolved.shift_click,
             );
-            let Some(goal) = crate::app::input::commands::ordinary_cell_move_goal_with(
+            let Some(goal) = crate::app::input::commands::cell_move_goal_with(
                 sim,
                 control,
                 rules,
                 click.owner_id,
                 stable_id,
                 (resolved.target_rx, resolved.target_ry),
+                deck_level,
                 resolved.shift_click,
             ) else {
                 continue;
@@ -2078,6 +2444,7 @@ fn dispatch_mobile_ground_and_object_orders(
                             &resolved.current_objects,
                             stable_id,
                             (resolved.target_rx, resolved.target_ry),
+                            deck_level,
                             resolved.shift_click,
                         );
                     }
@@ -2110,20 +2477,24 @@ fn dispatch_mobile_ground_and_object_orders(
                                 click.force_move_key,
                             )
                         }
-                        None => crate::app::input::commands::ordinary_cell_move_goal_with(
-                            sim,
-                            control,
-                            rules,
-                            click.owner_id,
-                            stable_id,
-                            locked_cells
+                        None => {
+                            let cell = locked_cells
                                 .as_ref()
                                 .and_then(|cells| cells.get(&stable_id))
                                 .copied()
-                                .unwrap_or((resolved.target_rx, resolved.target_ry)),
-                            resolved.shift_click,
-                        )
-                        .map(|(rx, ry)| TargetKind::Cell(rx, ry)),
+                                .unwrap_or((resolved.target_rx, resolved.target_ry));
+                            crate::app::input::commands::cell_move_goal_with(
+                                sim,
+                                control,
+                                rules,
+                                click.owner_id,
+                                stable_id,
+                                cell,
+                                deck_level.filter(|_| cell == click.raw_cell),
+                                resolved.shift_click,
+                            )
+                            .map(|(rx, ry)| TargetKind::Cell(rx, ry))
+                        }
                     };
                     let Some(destination) = destination else {
                         continue;
@@ -2132,8 +2503,27 @@ fn dispatch_mobile_ground_and_object_orders(
                 }
             }
         };
-        acc.queued
-            .push(CommandEnvelope::new(click.owner_id, resolved.execute_tick, payload));
+        let payload = match (payload, deck_level) {
+            (
+                Command::Move {
+                    entity_id,
+                    target_rx,
+                    target_ry,
+                },
+                Some(level),
+            ) if (target_rx, target_ry) == click.raw_cell => Command::MoveToDeck {
+                entity_id,
+                target_rx,
+                target_ry,
+                level,
+            },
+            (order, _) => order,
+        };
+        acc.queued.push(CommandEnvelope::new(
+            click.owner_id,
+            resolved.execute_tick,
+            payload,
+        ));
     }
 
     let fallback_consumed = acc.consumed_attack_action;

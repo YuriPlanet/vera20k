@@ -2,7 +2,6 @@
 //! render and UI read from a parsed type (weapons, voices and sounds, pips,
 //! factory roles, extension keys), plus the projections `RuleSet` stamps in.
 
-use crate::rules::flh::Flh;
 use crate::rules::ini_parser::ini_value::PartialIntPair;
 use crate::rules::ini_parser::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::LocomotorKind;
@@ -320,9 +319,7 @@ impl ObjectType {
     }
 
     /// Kratos AE assignment keys and passenger groups for this type.
-    pub fn kratos_attach_effect(
-        &self,
-    ) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
+    pub fn kratos_attach_effect(&self) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
         &self.kratos_attach_effect
     }
 
@@ -537,6 +534,50 @@ impl ObjectType {
     #[inline]
     pub fn burst_flh_entries(&self) -> (&[(usize, usize, [i32; 3])], &[(usize, usize, [i32; 3])]) {
         self.weapon_offsets.burst_flh_entries()
+    }
+
+    /// Authored Phobos `InfantryTypeExt` prone/deployed FLH table, if any key
+    /// is set, for the simulation config digest.
+    #[inline]
+    pub fn infantry_phobos_flh(&self) -> Option<&crate::rules::weapon_offsets::InfantryPhobosFlh> {
+        self.weapon_offsets.infantry_phobos_flh()
+    }
+
+    /// Phobos `TechnoExt::GetBurstFLH` for infantry: deployed or prone infantry
+    /// consults its posture burst table (except Phobos' empty
+    /// `MultiWeapon=yes` / `WeaponCount <= 0` vector, safely treated as a
+    /// miss here); a missing entry returns `None` so callers fall through to
+    /// `GetSimpleFLH` or the weapon FLH. Standing infantry uses the ordinary
+    /// `Burst.FLH` table.
+    #[inline]
+    pub fn infantry_burst_flh(
+        &self,
+        weapon_index: i32,
+        use_elite: bool,
+        burst_index: i32,
+        is_deployed: bool,
+        is_prone: bool,
+    ) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets.infantry_burst_flh(
+            weapon_index,
+            use_elite,
+            burst_index,
+            is_deployed,
+            is_prone,
+        )
+    }
+
+    /// Phobos `InfantryExt::GetSimpleFLH` for infantry: resolves
+    /// `(Deployed|Prone)(Primary|Secondary)FireFLH` with no elite variants.
+    #[inline]
+    pub fn infantry_simple_flh(
+        &self,
+        weapon_index: i32,
+        is_deployed: bool,
+        is_prone: bool,
+    ) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets
+            .infantry_simple_flh(weapon_index, is_deployed, is_prone)
     }
 
     /// Phobos ART `AlternateFLH.OnTurret=` (`Ext/TechnoType/Body.cpp:1365`);
@@ -1774,78 +1815,9 @@ impl ObjectType {
         self.only_use_land_sequences
     }
 
-    /// Phobos `InfantryTypeExt::GetSimpleFLH`: the prone/deployed muzzle
-    /// coordinate for weapon slot 0 or 1, preferring deployed over crawling.
-    pub fn infantry_state_flh(&self, weapon_index: i32, deployed: bool, crawling: bool) -> Option<Flh> {
-        let flh = if deployed {
-            match weapon_index {
-                0 => self.deployed_primary_fire_flh,
-                1 => self.deployed_secondary_fire_flh,
-                _ => None,
-            }
-        } else if crawling {
-            match weapon_index {
-                0 => self.prone_primary_fire_flh,
-                1 => self.prone_secondary_fire_flh,
-                _ => None,
-            }
-        } else {
-            None
-        }?;
-        Some(Flh::from(flh))
-    }
-
-    /// Phobos `TechnoExt::GetBurstFLH`'s Prone/Deployed tables. A state table
-    /// replaces the regular `Burst.FLH` table for that posture even when empty.
-    pub fn infantry_state_bursts_present(&self) -> bool {
-        self.weapon_offsets.infantry_state_bursts_present()
-    }
-
-    pub fn prone_primary_fire_flh_raw(&self) -> Option<[i32; 3]> {
-        self.weapon_offsets.prone_primary_fire_flh()
-    }
-
-    pub fn prone_secondary_fire_flh_raw(&self) -> Option<[i32; 3]> {
-        self.weapon_offsets.prone_secondary_fire_flh()
-    }
-
-    pub fn deployed_primary_fire_flh_raw(&self) -> Option<[i32; 3]> {
-        self.weapon_offsets.deployed_primary_fire_flh()
-    }
-
-    pub fn deployed_secondary_fire_flh_raw(&self) -> Option<[i32; 3]> {
-        self.weapon_offsets.deployed_secondary_fire_flh()
-    }
-
-    pub fn infantry_state_burst_flh(
+    pub fn slaved_owner_when_master_killed(
         &self,
-        weapon_index: i32,
-        use_elite: bool,
-        burst_index: i32,
-        deployed: bool,
-        crawling: bool,
-    ) -> Option<Flh> {
-        self.weapon_offsets.infantry_state_burst_flh(
-            weapon_index,
-            use_elite,
-            burst_index,
-            deployed,
-            crawling,
-        )
-    }
-
-    pub fn infantry_state_burst_entries(
-        &self,
-    ) -> (
-        &[(usize, usize, [i32; 3])],
-        &[(usize, usize, [i32; 3])],
-        &[(usize, usize, [i32; 3])],
-        &[(usize, usize, [i32; 3])],
-    ) {
-        self.weapon_offsets.infantry_state_burst_entries()
-    }
-
-    pub fn slaved_owner_when_master_killed(&self) -> crate::rules::object_type::SlaveChangeOwnerType {
+    ) -> crate::rules::object_type::SlaveChangeOwnerType {
         self.slaved_owner_when_master_killed
     }
 
@@ -2189,10 +2161,6 @@ impl ObjectType {
         self.crawls = art.crawls;
         self.secondary_fire_sequence_land_only = art.secondary_fire_sequence_land_only;
         self.only_use_land_sequences = art.only_use_land_sequences;
-        self.prone_primary_fire_flh = art.prone_primary_fire_flh;
-        self.prone_secondary_fire_flh = art.prone_secondary_fire_flh;
-        self.deployed_primary_fire_flh = art.deployed_primary_fire_flh;
-        self.deployed_secondary_fire_flh = art.deployed_secondary_fire_flh;
         [
             self.fire_up_frame,
             self.fire_prone_frame,
@@ -2671,11 +2639,7 @@ impl ObjectType {
             .and_then(|section| sounds.read_rules_reference(section, "MindClearedSound", None));
         self.overload_death_sound = section.and_then(|section| {
             crate::rules::phobos_switch::phobos_read(|| {
-                SoundRegistry::read_nullable_reference(
-                    Some(sounds),
-                    section,
-                    "Overload.DeathSound",
-                )
+                SoundRegistry::read_nullable_reference(Some(sounds), section, "Overload.DeathSound")
             })
         });
         if self.category == ObjectCategory::Building {

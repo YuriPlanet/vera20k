@@ -7,7 +7,7 @@ use crate::rules::object_type::{FactoryType, ObjectCategory};
 use crate::rules::prerequisite::Prerequisite;
 use crate::sim::commander_bridge::sustains_base;
 use crate::sim::commander_state::{Plan, Strategy};
-use crate::sim::production::{PRODUCTION_STEPS, can_sell_building, techno_refund};
+use crate::sim::production::{PRODUCTION_STEPS, techno_refund};
 use crate::sim::world::cost_of;
 
 #[derive(Default, Debug)]
@@ -320,7 +320,7 @@ pub(super) fn fund(
                 .unwrap_or(0)
                 .max(0),
             ),
-            sellable: can_sell_building(sim, rules, unit.id),
+            sellable: sim.can_sell_building(rules, unit.id),
             counts: sustains_base(sim, rules, unit.id),
             yard: ty.construction_yard,
             factory: slot.is_some(),

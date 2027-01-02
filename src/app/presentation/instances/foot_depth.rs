@@ -334,6 +334,27 @@ pub(super) fn voxel_depths<'a>(
     move |entity, xyz, pages| resolve_depth(world, entity, true, Some(xyz), Some(&mut grid), pages)
 }
 
+/// The native bridge check assumes that a vehicle on a deck has no roof.
+/// At a crossing the top of a tall composite can win the vertical Z walk
+/// against the next deck. Reuse the under-bridge split, including the edge
+/// where the turret overlaps the deck before the vehicle centre reaches it.
+fn under_higher_span(terrain: &ResolvedTerrainGrid, [x, y]: [i16; 2], z: i32) -> bool {
+    let Some(spans) = terrain.bridge_spans() else {
+        return false;
+    };
+    let Some(level) = spans.level_at_z((x as u16, y as u16), z) else {
+        return false;
+    };
+    [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)]
+        .into_iter()
+        .any(|(dx, dy)| {
+            spans
+                .decks((x.wrapping_add(dx) as u16, y.wrapping_add(dy) as u16))
+                .next_back()
+                .is_some_and(|deck| deck.level > level)
+        })
+}
+
 fn resolve_depth(
     world: DepthWorld<'_>,
     entity: &ObjectRecord,
@@ -454,7 +475,11 @@ fn resolve_depth(
     UnitDepth {
         z_adjust: terms.z_adjust,
         terrain_bits: 0,
-        split: factory || (too_big && terms.near_bridge && terms.column_score == 0),
+        split: factory
+            || (too_big && terms.near_bridge && terms.column_score == 0)
+            || (context.on_bridge
+                && entity.category().is_unit()
+                && under_higher_span(terrain, coord, world_z)),
     }
 }
 

@@ -1694,34 +1694,71 @@ const HISTORY: &[Writer] = &[
             ],
         )],
     },
-    // Phobos infantry/vehicle extensions: prone/deployed fire offsets and
-    // burst tables, stateful vehicle ART and multi-barrel fields.
+    // Phobos warhead extensions: ChangeOwner.SetAsMindControl's persistent
+    // unit-mind-controlled flag and UnlimboDetonate.KeepSelected's hidden
+    // limbo-launcher selection memo. Older saves begin with both false.
     Writer {
-        layout: 0x8813_113D,
+        layout: 0xB43D_EA87,
         after: &[0x89A5_B05D],
         adds: &[
-            Fields(
-                "InfantryArt",
-                &[
-                    "only_use_land_sequences",
-                    "prone_primary_fire_flh",
-                    "prone_secondary_fire_flh",
-                    "deployed_primary_fire_flh",
-                    "deployed_secondary_fire_flh",
-                ],
-            ),
+            Fields("MindControlLink", &["unit_mind_controlled"]),
+            Fields("FootParasite", &["limbo_selected"]),
+        ],
+    },
+    // Phobos InfantryTypeExt prone/deployed simple and per-burst firing FLH
+    // overrides. Older saves had none.
+    Writer {
+        layout: 0x8C50_A6B2,
+        after: &[0x8FD1_415D],
+        adds: &[Fields("WeaponOffsets", &["infantry_phobos_flh"])],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xFC30_B5E1,
+        after: &[0x8C50_A6B2, 0xB43D_EA87],
+        adds: &[],
+    },
+    // Earlier maps have no explicit spans, per-deck occupants or section damage.
+    Writer {
+        layout: 0xA1E9_AC75,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Fields("SavedTerrainTemplate", &["bridge_spans"]),
+            Fields("RawCellOccupationGrid", &["elevated"]),
+            Fields("BridgeRuntimeState", &["span_changes"]),
+        ],
+    },
+    // Older pending commands and retained navigation targets have no selected deck.
+    Writer {
+        layout: 0xB09A_885D,
+        after: &[0xA1E9_AC75],
+        adds: &[
+            Variant("Command", "MoveToDeck"),
+            Variant("NavTargetRef", "Deck"),
+        ],
+    },
+    // Merge stacked Multi-Mod state and multilevel high bridges.
+    Writer {
+        layout: 0xCB16_8B2F,
+        after: &[0xEC49_47C1, 0xB09A_885D],
+        adds: &[],
+    },
+    // The bridge and takeover branches each added orders after the same writer.
+    Writer {
+        layout: 0x8D35_983E,
+        after: &[0xFC30_B5E1, 0xCB16_8B2F],
+        adds: &[],
+    },
+    // Phobos infantry/vehicle extensions: OnlyUseLandSequences and the
+    // FireUp / multi-barrel ART fields.
+    Writer {
+        layout: 0xCDAF_8B2B,
+        after: &[0x8D35_983E],
+        adds: &[
+            Fields("InfantryArt", &["only_use_land_sequences"]),
             Fields(
                 "WeaponOffsets",
                 &[
-                    "prone_primary_fire_flh",
-                    "prone_secondary_fire_flh",
-                    "deployed_primary_fire_flh",
-                    "deployed_secondary_fire_flh",
-                    "prone_burst_flhs",
-                    "elite_prone_burst_flhs",
-                    "deployed_burst_flhs",
-                    "elite_deployed_burst_flhs",
-                    "infantry_state_bursts_present",
                     "fire_up",
                     "fire_up_reset_in_retarget",
                     "barrel_over_turret",
@@ -1832,6 +1869,16 @@ fn derive(at: usize) -> PreviousLayout {
             _ => {}
         }
     }
+    // Both branches appended orders after the dropship orders. Keep main's
+    // numbers. A writer with a deck order but no takeover commands wrote
+    // that order two slots earlier.
+    let shifted_variants: &[_] = if absent_variants.contains(&("Command", "HandOver"))
+        && !absent_variants.contains(&("Command", "MoveToDeck"))
+    {
+        &[("Command", "MoveToDeck", 2)]
+    } else {
+        &[]
+    };
     widened_fields.sort_unstable();
     widened_fields.dedup();
     PreviousLayout {
@@ -1842,6 +1889,7 @@ fn derive(at: usize) -> PreviousLayout {
         removed_fields,
         widened_fields: widened_fields.leak(),
         absent_variants: absent_variants.leak(),
+        shifted_variants,
     }
 }
 

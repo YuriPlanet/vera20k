@@ -253,13 +253,14 @@ fn mind_control_threat_delay_converts_zero_for_older_writers() {
     let link = MindControlLink::default();
     let old = save_codec::serialize_previous(&link, &previous).unwrap();
     let current = save_codec::serialize(&link).unwrap();
-    assert_eq!(current.len(), old.len() + 4);
+    assert_eq!(current.len(), old.len() + 4 + 1);
     let mut missing = Vec::new();
     let (restored, rest): (MindControlLink, _) =
         save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
     assert!(rest.is_empty());
-    assert_eq!(missing.len(), 1);
+    assert_eq!(missing.len(), 2);
     assert_eq!(missing[0].1, &[0, 0, 0, 0]);
+    assert_eq!(missing[1].1, &[0]);
     assert_eq!(restored, MindControlLink::default());
 
     crate::test_fixture::on_game_stack(|| {
@@ -494,8 +495,9 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // the two zeroed parasite rules scalars, and the one-byte `None` tags for
         // that type's detached anim report and selection priority, the
         // empty dropship loadouts with the map's three absent dropship keys,
-        // and that type's MultiWeapon default flag, absent SelectCount, and
-        // three empty vectors (IsSecondary, base/elite Burst.FLH), plus its
+        // and that type's MultiWeapon default flag, absent SelectCount,
+        // three empty vectors (IsSecondary, base/elite Burst.FLH), and its
+        // absent Phobos infantry prone/deployed FLH table, plus its
         // PhobosWeaponSelection defaults (13 four-byte IDs, five empty vectors,
         // four absent option tags, three flags and two four-byte NoAmmo values),
         // ReadMultiWeapon flag, two empty voice tables, and the type
@@ -510,6 +512,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // constructor defaults, a House with no computer in a player's place,
         // no player sign and Computer Takeover off, and the one-byte `None`
         // tag for the absent saved LaserTrail payload.
+        // The terrain has no explicit spans and the occupation grid has
+        // no elevated cells. This fixture has no live bridge runtime.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -546,8 +550,18 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + EMPTY_MAP.len()
                 + NONE_OPTION.len()
                 + 4
+                + NONE_OPTION.len()
+                + NONE_OPTION.len()
+                + EMPTY_MAP.len()
         );
-        GameSnapshot::load_with_resources(&bytes).unwrap();
+        let restored = GameSnapshot::load_with_resources(&bytes).unwrap();
+        assert!(restored.sim.bridge_state().is_none());
+        assert!(
+            restored
+                .sim
+                .resolved_terrain()
+                .is_none_or(|t| t.bridge_spans().is_none())
+        );
     });
 }
 
@@ -1489,8 +1503,8 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     let current = save_codec::serialize(&entity).unwrap();
     assert_eq!(
         current.len(),
-        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1 + 1 + 2 + 1,
-        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, the absent kratos_aircraft_attitude option, the absent original passenger owner, the cloak generator field and the rearm re-cloak flag add their wire bytes"
+        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1 + 1 + 2 + 1 + 1,
+        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, the absent kratos_aircraft_attitude option, the absent original passenger owner, the cloak generator field, the rearm re-cloak flag and the warhead-extension selection flag add their wire bytes"
     );
 
     let mut missing = Vec::new();

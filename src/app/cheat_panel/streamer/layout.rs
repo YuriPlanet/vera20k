@@ -1,6 +1,6 @@
 //! The native dashboard uses the same geometry for painting and hit testing.
 use super::super::PanelRect;
-use super::{Button, Effect, Field, Menu, Mode, Page, ROWS, Streamer};
+use super::{Button, Effect, Field, Menu, Mode, Page, ROWS, Source, Streamer, picker::PAGE_SIZE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowProfile {
@@ -16,7 +16,7 @@ impl WindowProfile {
             match self {
                 Self::Setup => 354,
                 Self::Compact => 264,
-                Self::Details => 494,
+                Self::Details => 532,
             },
         )
     }
@@ -33,6 +33,7 @@ pub(in crate::app::cheat_panel) const CONTENT: f32 = 404.;
 pub(in crate::app::cheat_panel) enum Target {
     Button(Button),
     Field(Field),
+    Search,
 }
 
 pub(in crate::app::cheat_panel) struct Layout {
@@ -114,21 +115,27 @@ impl Layout {
         (108. + self.extra_height) / self.row_count as f32
     }
 
+    pub fn search(&self) -> PanelRect {
+        self.rect(0., 37., 370., 30.)
+    }
+
     pub fn field(&self, field: Field) -> PanelRect {
         match field {
+            Field::Threshold => self.below_list(0., 303., 62., 27.),
+            Field::Cooldown => self.below_list(69., 303., 85., 27.),
             Field::Gift => {
                 let width = match self.effect {
                     Effect::Units => 154.,
                     Effect::Credits => 286.,
                     _ => CONTENT,
                 };
-                self.below_list(0., 265., width, 27.)
+                self.below_list(0., 303., width, 27.)
             }
-            Field::Unit => self.below_list(191., 265., 112., 27.),
+            Field::Unit => self.below_list(191., 303., 112., 27.),
             Field::Count if self.effect == Effect::Credits => {
-                self.below_list(296., 265., 108., 27.)
+                self.below_list(296., 303., 108., 27.)
             }
-            Field::Count => self.below_list(340., 265., 64., 27.),
+            Field::Count => self.below_list(340., 303., 64., 27.),
         }
     }
 
@@ -210,21 +217,31 @@ impl Layout {
                 let half = 54. + self.extra_height * 0.5;
                 self.rect(380., if d < 0 { 84. } else { 85. + half }, 23., half - 1.)
             }
+            Button::Browse(Source::Catalog) => self.below_list(0., 238., 128., 29.),
+            Button::Browse(Source::Recent) => self.below_list(136., 238., 144., 29.),
+            Button::Likes => self.below_list(288., 238., 116., 29.),
+            Button::ClearSearch => self.rect(374., 37., 30., 30.),
+            Button::Back => self.rect(304., 0., 100., 28.),
+            Button::Pick(slot) => {
+                let h = (300. + self.extra_height) / PAGE_SIZE as f32;
+                self.rect(1., 101. + h * slot as f32, CONTENT - 2., h)
+            }
+            Button::Turn(d) => self.below_list(if d < 0 { 262. } else { 371. }, 426., 33., 30.),
             Button::New => self.below_list(0., 201., 95., 27.),
             Button::Copy => self.below_list(103., 201., 95., 27.),
             Button::Paste => self.below_list(206., 201., 95., 27.),
             Button::Delete => self.below_list(309., 201., 95., 27.),
             Button::Effect(d) => self.rect(if d < 0 { 115. } else { 377. }, 0., 27., 27.),
-            Button::Unit(d) => self.below_list(if d < 0 { 164. } else { 303. }, 265., 27., 27.),
+            Button::Unit(d) => self.below_list(if d < 0 { 164. } else { 303. }, 303., 27., 27.),
             Button::Player(d) => {
                 let end = if self.effect == Effect::Credits {
                     377.
                 } else {
                     172.
                 };
-                self.below_list(if d < 0 { 0. } else { end }, 326., 27., 27.)
+                self.below_list(if d < 0 { 0. } else { end }, 364., 27., 27.)
             }
-            Button::Location(d) => self.below_list(if d < 0 { 211. } else { 377. }, 326., 27., 27.),
+            Button::Location(d) => self.below_list(if d < 0 { 211. } else { 377. }, 364., 27., 27.),
         }
     }
 
@@ -259,6 +276,19 @@ impl Layout {
         if stream.dashboard.menu.is_some() {
             return None;
         }
+        if let Some(picker) = &stream.dashboard.picker {
+            if self.search().contains(x, y) {
+                return Some(Target::Search);
+            }
+            return hit(Button::Back)
+                .or_else(|| enabled(Button::ClearSearch))
+                .or_else(|| (0..picker.visible().len()).map(Button::Pick).find_map(hit))
+                .or_else(|| {
+                    [Button::Turn(-1), Button::Turn(1)]
+                        .into_iter()
+                        .find_map(enabled)
+                });
+        }
         if let Some(target) = [Button::Connect, Button::Disconnect, Button::UseLast]
             .into_iter()
             .find_map(enabled)
@@ -270,7 +300,13 @@ impl Layout {
                 .into_iter()
                 .find_map(enabled);
         }
-        for field in [Field::Gift, Field::Unit, Field::Count] {
+        for field in [
+            Field::Gift,
+            Field::Threshold,
+            Field::Cooldown,
+            Field::Unit,
+            Field::Count,
+        ] {
             if stream.edit.visible(field) && self.field(field).contains(x, y) {
                 return Some(Target::Field(field));
             }
@@ -281,6 +317,9 @@ impl Layout {
             }
         }
         let buttons = [
+            Button::Browse(Source::Catalog),
+            Button::Browse(Source::Recent),
+            Button::Likes,
             Button::Scroll(-1),
             Button::Scroll(1),
             Button::New,
@@ -332,7 +371,18 @@ impl Streamer {
             Button::Stop => self.live,
             Button::Pause => self.live && !self.paused,
             Button::Resume => self.live && self.paused,
-            Button::UseLast => self.editing() && self.last_gift.is_some(),
+            Button::UseLast => self.editing() && !self.edit.likes && !self.recent_gifts.is_empty(),
+            Button::Browse(_) | Button::Likes => self.editing(),
+            Button::ClearSearch => self
+                .dashboard
+                .picker
+                .as_ref()
+                .is_some_and(|p| !p.query.is_empty()),
+            Button::Turn(_) => self
+                .dashboard
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.pages() > 1),
             Button::GuidePage(_) => {
                 ((self.live && self.page == Page::Editor)
                     || (!self.live && self.page == Page::Play && !self.guide.preview))

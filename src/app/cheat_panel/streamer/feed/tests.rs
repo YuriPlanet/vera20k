@@ -151,3 +151,64 @@ fn viewer_gifts_team_chat_is_opt_in_and_only_matches_the_same_sender() {
     let gift = r#"{"event":"gift","data":{"giftName":"Rose","user":{"uniqueId":"guest"}}}"#;
     assert!(matches!(decoder.event(gift, true), Some(Event::Gift(_, Some(key))) if key == viewer));
 }
+
+#[test]
+fn likes_are_positive_deltas_and_do_not_evict_gifts_or_replay_duplicate_messages() {
+    let mut decoder = Decoder::default();
+    for data in [
+        r#"{"totalLikeCount":85000}"#,
+        r#"{"likeCount":0}"#,
+        r#"{"likeCount":-1}"#,
+        r#"{"likeCount":3.5}"#,
+        r#"{"likeCount":"4294967296"}"#,
+        r#"{"likeCount":null}"#,
+    ] {
+        let raw = format!(r#"{{"event":"like","data":{data}}}"#);
+        assert!(decoder.event(&raw, false).is_none());
+    }
+    let like = r#"{"event":"like","data":{"likeCount":"15","totalLikeCount":1015,"msgId":"41"}}"#;
+    assert!(decoder.event(like, true).is_none());
+    let mut inbox = Inbox::default();
+    inbox.push(decoder.event(like, false).unwrap());
+    assert!(inbox.drain().is_empty(), "no active like rule");
+    inbox.track_likes = true;
+    let next = like.replace("41", "42");
+    inbox.push(decoder.event(&next, false).unwrap());
+    assert!(decoder.event(&next, false).is_none());
+    let gift = r#"{"event":"gift","data":{"giftId":5655,"msgId":42}}"#;
+    inbox.push(decoder.event(gift, false).unwrap());
+    for _ in 0..100 {
+        let raw = r#"{"event":"like","data":{"likeCount":3}}"#;
+        inbox.push(decoder.event(raw, false).unwrap());
+    }
+    assert_eq!(inbox.dropped, 0);
+    let events = inbox.drain();
+    assert_eq!(events.len(), 2);
+    assert!(matches!(events.front(), Some(Event::Gift(_, None))));
+    assert!(matches!(
+        events.back(),
+        Some(Event::Likes { count: 315, .. })
+    ));
+    inbox.push(
+        decoder
+            .event(like.replace("41", "43").as_str(), false)
+            .unwrap(),
+    );
+    inbox.transition(true, false);
+    assert!(inbox.drain().is_empty());
+}
+
+#[test]
+fn recent_gift_metadata_uses_numeric_ids_and_per_gift_prices_without_sender_data() {
+    let mut decoder = Decoder::default();
+    for raw in [
+        r#"{"event":"gift","data":{"giftName":"Doughnut","giftId":"5879","diamondCount":"30","repeatCount":5,"nickname":"private"}}"#,
+        r#"{"event":"gift","data":{"gift":{"name":"Doughnut","id":5879,"diamond_count":30}}}"#,
+        r#"{"event":"gift","data":{"extendedGiftInfo":{"name":"Doughnut","id":"5879","diamondCount":30}}}"#,
+    ] {
+        let gift = decoder.gift(raw).unwrap();
+        assert_eq!(gift.id, Some(5879));
+        assert_eq!(gift.name, "Doughnut");
+        assert_eq!(gift.coins, Some(30));
+    }
+}

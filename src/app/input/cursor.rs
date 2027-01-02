@@ -8,6 +8,7 @@ use crate::util::time::Instant;
 use crate::app::PlatformState;
 use crate::app::input::camera::CameraWorld;
 use crate::app::input::commands::{PickWorld, preferred_local_owner_name};
+use crate::app::input::context_order::bridge_picker::BridgeTarget;
 use crate::app::input::entity_pick::HoverObject;
 use crate::app::input::radar::RadarCursorSnapshot;
 use crate::app::input::state::MatchInputState;
@@ -373,7 +374,8 @@ fn find_cursor_feedback_kind(
     if input.armed_building_type().is_some() {
         return Some(CursorFeedbackKind::Invalid);
     }
-    let sim = &runtime?.simulation;
+    let runtime = runtime?;
+    let sim = &runtime.simulation;
     // DetermineAction's no-selection path keeps Repair/Sell only when no
     // armed Super overrides it. Use the same priority as the release owner;
     // its target admission still supplies wrench/dollar or refusal feedback.
@@ -455,6 +457,18 @@ fn find_cursor_feedback_kind(
             CursorFeedbackKind::GuardArea
         });
     }
+    if let Some((_, available)) = input.bridge_preview(
+        sim,
+        &runtime.resources.rules,
+        sandbox_full_visibility,
+        targets,
+    ) {
+        return Some(if available {
+            CursorFeedbackKind::Move
+        } else {
+            CursorFeedbackKind::Invalid
+        });
+    }
     // PlanMgr63AC41 selects native action0 over a planning node.
     if crate::app::input::planning_mode::node_at_cursor(
         platform,
@@ -516,10 +530,25 @@ fn find_cursor_feedback_kind(
     // Over a shrouded or fogged Cell no object is offered, and the Cell's
     // What_Action answers, drawn through the shrouded switch over shroud.
     // VERA's radar contacts are offered there too.
+    let deck = if targets.hover.is_none()
+        && sim
+            .resolved_terrain()
+            .and_then(|t| t.bridge_spans())
+            .is_some()
+        && sim.clamped_click_cell(cell) == cell
+    {
+        BridgeTarget::direct(
+            sim,
+            cell,
+            crate::app::input::camera::screen_point_to_world(input, x, y),
+        )
+    } else {
+        None
+    };
     let contact = matches!(targets.hover, Some(HoverObject::Contact(_)));
     if !contact && !query.cell_visible(cell) {
         let shrouded = query.cell_shrouded(cell);
-        let (kind, overrides) = query.selection_action(cell, None);
+        let (kind, overrides) = query.selection_action_at_deck(cell, None, deck);
         return kind.map(|kind| {
             let kind = if shrouded {
                 shrouded_cell_feedback(kind, query.lead_moves_to_shroud())
@@ -549,7 +578,7 @@ fn find_cursor_feedback_kind(
         });
         return no_selection_cursor(hover.as_ref());
     }
-    let (kind, overrides) = query.selection_action(cell, hover_object);
+    let (kind, overrides) = query.selection_action_at_deck(cell, hover_object, deck);
     kind.map(|kind| ares(kind, &overrides))
 }
 
@@ -692,6 +721,18 @@ impl<'a> ActionQuery<'a> {
         Option<CursorFeedbackKind>,
         super::ares_cursor::CursorOverrides,
     ) {
+        self.selection_action_at_deck(cell, hover_object, None)
+    }
+
+    fn selection_action_at_deck(
+        &self,
+        cell: (u16, u16),
+        hover_object: Option<HoverObject>,
+        deck: Option<BridgeTarget>,
+    ) -> (
+        Option<CursorFeedbackKind>,
+        super::ares_cursor::CursorOverrides,
+    ) {
         if let Some(HoverObject::Contact(contact)) = hover_object {
             let ground = Self {
                 modifier: self.modifier.at_contact(self.order_mode),
@@ -705,7 +746,7 @@ impl<'a> ActionQuery<'a> {
         // 0x700AA8, 10057F10's range test) after, while Ares plays.
         if !self.rules.is_some_and(|rules| rules.ares()) {
             let mut overrides = super::ares_cursor::CursorOverrides::default();
-            let kind = self.best_object_action(cell, hover_object, &mut overrides);
+            let kind = self.best_object_action(cell, hover_object, deck, &mut overrides);
             return (kind, overrides);
         }
         let best_id = select_best_for_action(
@@ -717,7 +758,7 @@ impl<'a> ActionQuery<'a> {
             self.rules,
         );
         let mut overrides = super::ares_cursor::what_action_entry(self, best_id, hover_object);
-        let kind = self.best_object_action(cell, hover_object, &mut overrides);
+        let kind = self.best_object_action(cell, hover_object, deck, &mut overrides);
         if let Some(kind) = kind {
             let target = hover_object.map_or(combat::TargetKind::Cell(cell.0, cell.1), |object| {
                 combat::TargetKind::Entity(object.id())
@@ -731,6 +772,7 @@ impl<'a> ActionQuery<'a> {
         &self,
         (cell_rx, cell_ry): (u16, u16),
         hover_object: Option<HoverObject>,
+        deck: Option<BridgeTarget>,
         overrides: &mut super::ares_cursor::CursorOverrides,
     ) -> Option<CursorFeedbackKind> {
         let sim = self.sim;
@@ -873,22 +915,25 @@ impl<'a> ActionQuery<'a> {
         }) {
             return Some(self.foot_cell_shroud_feedback(id, cell).unwrap_or(feedback));
         }
-        Some(self.empty_cell(best_id, cell))
-    }
-
-    /// The cursor over a Cell with no object offered: the resolved object's
-    /// What_Action on the Cell, a Unit's harvest rungs included.
-    fn empty_cell(&self, best_id: Option<u64>, cell: (u16, u16)) -> CursorFeedbackKind {
-        empty_cell_cursor(
+        let deck_level = deck.and_then(|target| {
+            let mode = if attack_move {
+                crate::app::types::OrderMode::AttackMove
+            } else {
+                crate::app::types::OrderMode::Move
+            };
+            target.move_level(sim, self.rules?, best_id?, mode)
+        });
+        Some(empty_cell_cursor(
             self.sim,
             self.rules,
             self.viewer,
             best_id,
             cell,
+            deck_level,
             self.modifier,
             self.order_mode,
             self.mouse_over,
-        )
+        ))
     }
 }
 
@@ -1025,6 +1070,7 @@ fn empty_cell_cursor(
     viewer: Option<crate::sim::intern::InternedId>,
     best_id: Option<u64>,
     cell: (u16, u16),
+    deck_level: Option<i16>,
     modifier: crate::app::input::context_order::OrderModifier,
     order_mode: crate::app::types::OrderMode,
     mouse_over: bool,
@@ -1036,7 +1082,9 @@ fn empty_cell_cursor(
     {
         return CursorFeedbackKind::GuardArea;
     }
-    let action = what_action_on_cell(sim, viewer, best_id, cell, modifier, rules, mouse_over);
+    let action = what_action_on_cell(
+        sim, viewer, best_id, cell, deck_level, modifier, rules, mouse_over,
+    );
     match action {
         MoveAction::None => return CursorFeedbackKind::Default,
         MoveAction::NoMove => return CursorFeedbackKind::Invalid,
@@ -1116,6 +1164,7 @@ fn what_action_on_cell(
     viewer: Option<crate::sim::intern::InternedId>,
     best_id: Option<u64>,
     cell: (u16, u16),
+    deck_level: Option<i16>,
     modifier: crate::app::input::context_order::OrderModifier,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     mouse_over: bool,
@@ -1135,8 +1184,16 @@ fn what_action_on_cell(
         mouse_over,
         shift: modifier == crate::app::input::context_order::OrderModifier::Shift,
     };
-    sim.cell_move_action(viewer, id, cell, query, rules)
-        .unwrap_or(MoveAction::Move)
+    sim.cell_move_action_at_level_with(
+        &sim.control_projection(),
+        viewer,
+        id,
+        cell,
+        deck_level,
+        query,
+        rules,
+    )
+    .unwrap_or(MoveAction::Move)
 }
 
 /// Determine the cursor feedback kind for a hover target, checking ObjectType
@@ -2405,9 +2462,8 @@ fn cursor_animation_now_ms() -> u64 {
 /// it. UpdateMouseScrolling writes the action cursor and the edge arrow only
 /// inside its `capture == 0` else-arm: with the capture held, a right-drag pan
 /// owns the cursor for as long as it owns the camera, and any other gesture
-/// keeps the band's arrow or the last cursor. The active edge band is the
-/// outermost pixel of the whole window, sidebar included. `None` leaves the
-/// cursor to the later checks.
+/// keeps the band's arrow or the last cursor. The edge band follows the
+/// whole window, sidebar included. `None` leaves the cursor to later checks.
 fn scroll_or_arrow_cursor(
     over_arrow_controls: bool,
     pan: Option<Option<ScrollDir>>,
@@ -2439,7 +2495,11 @@ fn scroll_or_arrow_cursor(
 /// mouse is on the command bar, whatever button is held: from the bar's
 /// origin (`0xB0FC58`), the tactical view wide and 0x1E of its 32 rows high
 /// (`0x006D06BD`).
-fn command_bar_arrow_hit(frame: crate::ui::sidebar::SidebarFrame, x: f32, y: f32) -> bool {
+pub(super) fn command_bar_arrow_hit(
+    frame: crate::ui::sidebar::SidebarFrame,
+    x: f32,
+    y: f32,
+) -> bool {
     let (left, top, width, _) = frame.strip();
     crate::ui::sidebar::Rect {
         x: left as f32,
@@ -3216,6 +3276,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                                 sim.session().current_house(),
                                 Some(actor),
                                 (x, 2),
+                                None,
                                 super::super::context_order::OrderModifier::ForceFire,
                                 crate::app::types::OrderMode::Move,
                                 true,

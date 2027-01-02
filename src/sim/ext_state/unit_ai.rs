@@ -167,7 +167,9 @@ impl Simulation {
         {
             let requested = requested.map(|at| match at {
                 NavTargetRef::Object { id: object } => TargetKind::Entity(object),
-                NavTargetRef::Cell { rx, ry } => TargetKind::Cell(rx, ry),
+                NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
+                    TargetKind::Cell(rx, ry)
+                }
             });
             let _ = self.assign_target_represented(id, requested, rules, effects);
         }

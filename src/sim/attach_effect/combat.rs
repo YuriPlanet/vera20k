@@ -230,11 +230,11 @@ pub(crate) fn attach_effect_armor_multiplier(
     multiplier
 }
 
-/// Phobos' `Unkillable` arm of the ReceiveDamage wrapper:
+/// Phobos' `Unkillable` and `CanKill` arm of the ReceiveDamage wrapper:
 /// `MapClass::GetTotalDamage(input, WH, target armor, distance)` reaching
 /// the target's health leaves `Health` and `EstimatedHealth` at 1 and the
-/// receiver packet at 0. `WarheadTypeExt::CanKill` is not ported, so only
-/// the effect's flag opens the arm. Returns whether it applied.
+/// receiver packet at 0 when the target is `Unkillable` or the warhead has
+/// `CanKill=no`. Returns whether it applied.
 pub(crate) fn apply_unkillable_clamp(
     entities: &mut EntityStore,
     interner: &StringInterner,
@@ -254,12 +254,15 @@ pub(crate) fn apply_unkillable_clamp(
     };
     let target_health = target_core.health().current();
     // With the Wasm module `Unkillable` modifiers composed on.
-    if !target.effect_unkillable() || target_health <= 0 || input == 0 {
+    if target_health <= 0 || input == 0 {
         return false;
     }
     let Some(warhead) = interner.warhead_type(event.warhead_ref, rules) else {
         return false;
     };
+    if !target.effect_unkillable() && warhead.can_kill {
+        return false;
+    }
     let Some(object) = interner.object_type(target.type_ref(), rules) else {
         return false;
     };

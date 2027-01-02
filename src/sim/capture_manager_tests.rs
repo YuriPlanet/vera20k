@@ -2581,7 +2581,7 @@ fn phobos_mind_control_threat_delay_does_not_hold_permanent_control() {
         );
         let mut effects = crate::sim::world::FrameEffects::default();
         if ares {
-            assert!(sim.ares_apply_perma_mc(victim, yuri_owner, &rules, None, &mut effects));
+            assert!(sim.ares_apply_perma_mc(victim, yuri_owner, false, &rules, None, &mut effects));
         } else {
             sim.perma_capture(victim, yuri_owner, &rules, None, &mut effects);
         }

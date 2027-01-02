@@ -48,6 +48,7 @@ fn ordinary_foot_input_matches_native_admission_rows() {
         let clicked = pair(input.get("clicked").unwrap_or(&json!([11, 5])));
         let click = FootCellClick {
             clicked: (clicked.0 as i16, clicked.1 as i16),
+            deck_level: None,
             action: input["action"].as_u64().unwrap_or(1) as u32,
             move_to_shroud: input["move_to_shroud"].as_bool().unwrap_or(true),
             teleporter: false,
