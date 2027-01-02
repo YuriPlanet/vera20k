@@ -79,6 +79,8 @@ mod nuke_tests;
 pub mod paradrop;
 pub(crate) mod phobos_launch;
 #[cfg(all(test, tests_sim_superweapon))]
+mod phobos_detonate_tests;
+#[cfg(all(test, tests_sim_superweapon))]
 mod phobos_techno_requirements_tests;
 mod protect;
 pub mod psychic_dominator;

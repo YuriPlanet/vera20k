@@ -8,6 +8,8 @@ on:
   pull_request:
     paths:
       - 'integrations/launcher/**'
+      - 'src/assets/**'
+      - 'src/util/**'
       - '.github/workflows/launcher.yml'
       - '.github/workflows/launcher-installers.yml'
       - '.github/release/about.toml'

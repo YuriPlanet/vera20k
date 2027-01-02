@@ -238,6 +238,25 @@ impl ObjectType {
             // Constructor empty; only the ordered Process owner reads it.
             dead_bodies: Vec::new(),
             not_human: category == ObjectCategory::Infantry && section.read_bool("NotHuman", false),
+            suppress_kill_weapons: phobos_read(|| section.read_bool("SuppressKillWeapons", false)),
+            suppress_kill_weapon_types: phobos_read(|| {
+                section
+                    .read_list("SuppressKillWeapons.Types", 2048)
+                    .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            }),
+            penetrates_transport_level: phobos_read(|| {
+                section.read_phobos_nullable_int("PenetratesTransport.Level", None)
+            }),
+            penetrates_transport_pass_through_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.PassThroughMultiplier", 1.0)
+            }),
+            penetrates_transport_fatal_rate_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.FatalRateMultiplier", 1.0)
+            }),
+            penetrates_transport_damage_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.DamageMultiplier", 1.0)
+            }),
             strength,
             // Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`), a
             // nullable integer clamped to `1..=Strength` when authored.

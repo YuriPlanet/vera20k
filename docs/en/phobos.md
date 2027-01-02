@@ -218,6 +218,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [FireOnce reset, charge turret delays and aircraft passenger kick-out](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` and `KickOutPassengers` with `[General] AircraftWeapon.KickOutPassengers`)
 - [Delayed automatic attacks on mind-controlled units](phobos-mind-control-threat-delay.md) (`[General]` and per-warhead `MindControl.ThreatDelay`)
 - [Mind control enhancements, custom overload and conversion reset](phobos-mind-control.md) (`MindControlRangeLimit`, `MindControlSize`, `MindControl.IgnoreSize`, `MindControlLink.VisibleToHouse`, `MultiMindControl.ReleaseVictim`, warhead `MindControl.Anim`, `Overload.*` and `Convert.ResetMindControl`)
+- [Warhead removal, killing, parasite and area controls](phobos-warhead-removal.md) (`RemoveDisguise`, `RemoveMindControl`, its silent globals, `CanKill`, `RemoveParasite` with Allow/Disallow, and `CellSpread.Cylinder`)
 - [Nonprovocative warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
 - Anti-air fire on bridges: a unit on a high bridge can shoot at aircraft over the same bridge. The original refuses the shot
 - [Berserk on allies](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)

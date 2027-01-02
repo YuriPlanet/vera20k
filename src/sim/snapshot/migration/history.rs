@@ -1702,8 +1702,32 @@ const HISTORY: &[Writer] = &[
         after: &[0x89A5_B05D],
         adds: &[
             Fields("ProcessedType", &["phobos_tiberium_eater"]),
+            Fields("Seldom", &["phobos_last_weapon_type"]),
+            Filled("Seldom", "phobos_drop_crate", &[0xFF, 0xFF, 0xFF, 0xFF]),
+            Filled(
+                "Seldom",
+                "phobos_drop_crate_type",
+                &[0xFF, 0xFF, 0xFF, 0xFF],
+            ),
             Filled("Seldom", "tiberium_eater_timer", UNSTARTED_TIMER),
         ],
+    },
+    // Phobos warhead extensions: ChangeOwner.SetAsMindControl's persistent
+    // unit-mind-controlled flag and UnlimboDetonate.KeepSelected's hidden
+    // limbo-launcher selection memo. Older saves begin with both false.
+    Writer {
+        layout: 0xB43D_EA87,
+        after: &[0x89A5_B05D],
+        adds: &[
+            Fields("MindControlLink", &["unit_mind_controlled"]),
+            Fields("FootParasite", &["limbo_selected"]),
+        ],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xEA5A_0CDF,
+        after: &[0xB5A1_0EB6, 0xB43D_EA87],
+        adds: &[],
     },
 ];
 

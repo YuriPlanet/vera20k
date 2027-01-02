@@ -1407,6 +1407,7 @@ impl Simulation {
         &mut self,
         id: u64,
         house: InternedId,
+        silent: bool,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -1427,7 +1428,7 @@ impl Simulation {
             return false;
         }
         if let Some(controller) = object.seldom.mind_control.controller() {
-            self.free_unit(controller, id, rules, registry, frame_effects);
+            self.free_unit_with_silent(controller, id, rules, registry, frame_effects, silent);
         }
         if !self.change_owner_by_mind_control(id, house, rules, registry, frame_effects) {
             return false;
@@ -1885,7 +1886,7 @@ pub(crate) fn mind_control_ring_z_offset(
     })
 }
 
-fn attach_control_ring(
+pub(crate) fn attach_control_ring(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -2126,6 +2127,30 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        self.free_unit_with_silent(
+            controller_id,
+            victim_id,
+            rules,
+            registry,
+            frame_effects,
+            false,
+        )
+    }
+
+    /// [`Self::free_unit`] with Phobos `CaptureManagerExt::FreeUnit`'s
+    /// `silent` control: when true, neither MindClearedSound nor the owner
+    /// announce plays; the ring, owner restore, DecideUnitFate and node
+    /// removal still run.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn free_unit_with_silent(
+        &mut self,
+        controller_id: u64,
+        victim_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+        silent: bool,
+    ) -> bool {
         let Some(manager) = self
             .substrate
             .entities
@@ -2152,16 +2177,18 @@ impl Simulation {
                 if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
                     victim.seldom.mind_control.release();
                 }
-                announce_controlled_building(
-                    &self.substrate.entities,
-                    &mut self.interner,
-                    &self.session,
-                    &mut self.sound_events,
-                    &self.houses,
-                    victim_id,
-                    original_owner,
-                    rules,
-                );
+                if !silent {
+                    announce_controlled_building(
+                        &self.substrate.entities,
+                        &mut self.interner,
+                        &self.session,
+                        &mut self.sound_events,
+                        &self.houses,
+                        victim_id,
+                        original_owner,
+                        rules,
+                    );
+                }
                 self.change_owner_by_mind_control(
                     victim_id,
                     original_owner,
@@ -2226,46 +2253,50 @@ impl Simulation {
                     rules,
                 );
             }
-            if let Some(victim) = self.substrate.entities.get(victim_id) {
-                let sound = self
-                    .object_type(victim.type_ref(), rules)
-                    .and_then(|object| object.mind_cleared_sound.as_deref())
-                    .or(rules.mind_control.mind_cleared_sound.as_deref());
-                if let Some(sound) = sound {
-                    // NPATCH (NPExt bug-fix changelog item 70, issue #2984):
-                    // the removal sound is audible only to the two involved
-                    // parties, the controller and the original owner the
-                    // victim returns to. Native plays it through a plain
-                    // `VocClass::PlayAt`, so every player heard it.
-                    let audience = controller_owner
-                        .filter(|_| rules.npatch_fixes())
-                        .map(|controller| [controller, return_owner]);
-                    let event = match audience {
-                        Some(houses) => SimSoundEvent::tactical_voc_at(
-                            rules.sound_name(sound),
-                            houses,
-                            &victim.position,
-                        ),
-                        None => SimSoundEvent::voc_at_for(
-                            rules.sound_name(sound),
-                            None,
-                            &victim.position,
-                        ),
-                    };
-                    self.sound_events.emit(event);
+            if !silent {
+                if let Some(victim) = self.substrate.entities.get(victim_id) {
+                    let sound = self
+                        .object_type(victim.type_ref(), rules)
+                        .and_then(|object| object.mind_cleared_sound.as_deref())
+                        .or(rules.mind_control.mind_cleared_sound.as_deref());
+                    if let Some(sound) = sound {
+                        // NPATCH (NPExt bug-fix changelog item 70, issue #2984):
+                        // the removal sound is audible only to the two involved
+                        // parties, the controller and the original owner the
+                        // victim returns to. Native plays it through a plain
+                        // `VocClass::PlayAt`, so every player heard it.
+                        let audience = controller_owner
+                            .filter(|_| rules.npatch_fixes())
+                            .map(|controller| [controller, return_owner]);
+                        let event = match audience {
+                            Some(houses) => SimSoundEvent::tactical_voc_at(
+                                rules.sound_name(sound),
+                                houses,
+                                &victim.position,
+                            ),
+                            None => SimSoundEvent::voc_at_for(
+                                rules.sound_name(sound),
+                                None,
+                                &victim.position,
+                            ),
+                        };
+                        self.sound_events.emit(event);
+                    }
                 }
             }
             // 0x004720D5..0x004720DA: ChangeOwner(original house, 1).
-            announce_controlled_building(
-                &self.substrate.entities,
-                &mut self.interner,
-                &self.session,
-                &mut self.sound_events,
-                &self.houses,
-                victim_id,
-                return_owner,
-                rules,
-            );
+            if !silent {
+                announce_controlled_building(
+                    &self.substrate.entities,
+                    &mut self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &self.houses,
+                    victim_id,
+                    return_owner,
+                    rules,
+                );
+            }
             self.change_owner_by_mind_control(
                 victim_id,
                 return_owner,

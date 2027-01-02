@@ -193,6 +193,20 @@ const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
     "Anim.ShouldUseCellDrawer",
     // Phobos AnimType DetachOnCloak controls presentation detach only.
     "DetachOnCloak",
+    // Phobos warhead extensions: these keys only pick sounds, animations,
+    // money text or other client-side presentation.
+    "ChangeOwner.MindControlAnim",
+    "LaunchSW.DisplayMoney",
+    "LaunchSW.DisplayMoney.Houses",
+    "LaunchSW.DisplayMoney.Offset",
+    "MindControl.Permanent.ReplaceSilent",
+    "NotHuman.DeathSequence",
+    "PenetratesTransport.CleanSound",
+    "RemoveMindControl.Silent",
+    "TransactMoney.Display",
+    "TransactMoney.Display.AtFirer",
+    "TransactMoney.Display.Houses",
+    "TransactMoney.Display.Offset",
 ];
 
 #[test]

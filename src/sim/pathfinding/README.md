@@ -172,11 +172,11 @@ longer than eight cells, changing direction costs an extra 1/16 of a step
 to favor straighter approaches to a gap. These are preferences. A unit can
 still turn or wait, and two units can choose the same lane.
 
-On clear ground, a hierarchy boundary can cut across an otherwise
-straight approach. A tracked or wheeled driver travelling alone or
-in a coordinated formation can test the step that continues straight
-until both destination offsets are equal. From there the direct step
-follows the diagonal. It still goes through the full cell entry checks.
+On clear ground, a long angled order can have many equally short routes.
+Units alternate straight and diagonal runs to stay close to the line of
+the order. Infantry, hover units and vehicles can try the next step across
+a zone boundary. Vehicles with neighbours check for room and oncoming
+traffic first. Every step still goes through the full cell entry checks.
 
 Three adjacent drivers with the same remaining displacement give a
 vehicle evidence that a formation is moving together. Any oncoming
@@ -190,7 +190,9 @@ step if it has a nearby, distinct destination. Two drivers sharing the
 same destination both need that space and cannot assume it will clear.
 
 Tracked and wheeled vehicles look for [passages](passage.rs) up to one
-movement queue ahead. When nearby vehicles of the same player have nearby
+movement queue ahead. They only plan lanes where the order crosses a
+barrier or a narrow opening, so a gap to one side of an open road cannot
+pull a group off course. When nearby vehicles of the same player have nearby
 destinations across a barrier, the search considers the openings together.
 A vehicle on the outside of a dense group also looks from the middle
 of the group for other openings that its own scan might have missed.

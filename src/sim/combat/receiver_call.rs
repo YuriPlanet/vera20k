@@ -581,6 +581,39 @@ pub(super) fn resolve_receive_damage_with_input(
     let active_invulnerability = entities
         .invulnerability(event.target_id)
         .filter(|state| state.is_active(current_tick as i32));
+    // Phobos `WarheadTypeExt::CanAffectInvulnerable` (Body.cpp): a warhead can
+    // penetrate an active Iron Curtain / Force Shield, and for negative damage
+    // an explicit `false` key forces invulnerability. Unset keys keep vanilla.
+    let invulnerable = if !receiver_flags.ignore_defenses
+        && let Some(active) = active_invulnerability
+    {
+        let force =
+            active.kind() == crate::sim::superweapon::invulnerability::InvulnKind::ForceShield;
+        let penetrates = warhead.and_then(|warhead| {
+            if force {
+                warhead
+                    .penetrates_force_shield
+                    .or(warhead.penetrates_iron_curtain)
+            } else {
+                warhead.penetrates_iron_curtain
+            }
+        });
+        if receiver_input >= 0 {
+            !penetrates.unwrap_or(false)
+        } else if force {
+            let explicit = warhead.is_some_and(|warhead| {
+                warhead.penetrates_force_shield.is_some()
+                    || warhead.penetrates_iron_curtain.is_some()
+            });
+            explicit && !penetrates.unwrap_or(false)
+        } else {
+            warhead
+                .and_then(|warhead| warhead.penetrates_iron_curtain)
+                .is_some_and(|penetrates| !penetrates)
+        }
+    } else {
+        false
+    };
     let type_immunity = warhead
         .zip(target_type)
         .map_or_else(damage::TypeImmunity::default, |(warhead, target)| {
@@ -592,9 +625,7 @@ pub(super) fn resolve_receive_damage_with_input(
         type_immune,
         // IC/FS checks original sign and precedes WarpingOut. Warping does not
         // share the negative/healing exemption; both honor ignoreDefenses.
-        invulnerable: !receiver_flags.ignore_defenses
-            && receiver_input >= 0
-            && active_invulnerability.is_some(),
+        invulnerable,
         // `+0x270` (vtable `+0x1D4`, `0x00701AB1`): a Chrono teleport's
         // warp-out or a Temporal warp.
         warping_out: !receiver_flags.ignore_defenses && target.is_warping_out(target_status),

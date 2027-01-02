@@ -1129,19 +1129,44 @@ fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
         "default-off ForbidParallelAIQueues keys must not turn Phobos on"
     );
     assert!(!vanilla_defensive.parallel_ai_queues_act());
-    assert!(!vanilla_defensive.object("TANK").unwrap().forbid_parallel_ai_queues);
+    assert!(
+        !vanilla_defensive
+            .object("TANK")
+            .unwrap()
+            .forbid_parallel_ai_queues
+    );
 
     for (key, category, naval) in [
-        ("ForbidParallelAIQueues.Infantry", ObjectCategory::Infantry, false),
-        ("ForbidParallelAIQueues.Vehicle", ObjectCategory::Vehicle, false),
+        (
+            "ForbidParallelAIQueues.Infantry",
+            ObjectCategory::Infantry,
+            false,
+        ),
+        (
+            "ForbidParallelAIQueues.Vehicle",
+            ObjectCategory::Vehicle,
+            false,
+        ),
         ("ForbidParallelAIQueues.Navy", ObjectCategory::Vehicle, true),
-        ("ForbidParallelAIQueues.Aircraft", ObjectCategory::Aircraft, false),
-        ("ForbidParallelAIQueues.Building", ObjectCategory::Building, false),
+        (
+            "ForbidParallelAIQueues.Aircraft",
+            ObjectCategory::Aircraft,
+            false,
+        ),
+        (
+            "ForbidParallelAIQueues.Building",
+            ObjectCategory::Building,
+            false,
+        ),
     ] {
         let enabled = rules_with(&format!("[GlobalControls]\n{key}=yes\n"));
         assert!(enabled.phobos(), "{key}=yes must turn Phobos on");
         assert!(enabled.parallel_ai_queues_act());
-        assert!(enabled.parallel_ai_queues().forbids_category(category, naval));
+        assert!(
+            enabled
+                .parallel_ai_queues()
+                .forbids_category(category, naval)
+        );
     }
 
     let per_type = rules_with(
@@ -1185,13 +1210,19 @@ fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
         let off_type = rules_with(&format!(
             "[{list}]\n0={id}\n[{id}]\nStrength=100\nForbidParallelAIQueues=no\n"
         ));
-        assert!(!off_type.phobos(), "{list} ForbidParallelAIQueues=no stays off");
+        assert!(
+            !off_type.phobos(),
+            "{list} ForbidParallelAIQueues=no stays off"
+        );
         assert!(!off_type.object(id).unwrap().forbid_parallel_ai_queues);
 
         let on_type = rules_with(&format!(
             "[{list}]\n0={id}\n[{id}]\nStrength=100\nForbidParallelAIQueues=yes\n"
         ));
-        assert!(on_type.phobos(), "{list} ForbidParallelAIQueues=yes turns Phobos on");
+        assert!(
+            on_type.phobos(),
+            "{list} ForbidParallelAIQueues=yes turns Phobos on"
+        );
         assert!(on_type.object(id).unwrap().forbid_parallel_ai_queues);
     }
 
@@ -1205,7 +1236,12 @@ fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
     let per_type_cleared =
         RuleSet::from_processed_rules(&per_type_layers.process().unwrap()).unwrap();
     assert!(!per_type_cleared.phobos());
-    assert!(!per_type_cleared.object("TANK").unwrap().forbid_parallel_ai_queues);
+    assert!(
+        !per_type_cleared
+            .object("TANK")
+            .unwrap()
+            .forbid_parallel_ai_queues
+    );
 
     // AllowParallelAIQueues=no combined with ForbidParallelAIQueues.*=no/yes,
     // and PhobosSetting::On paired with =no.
@@ -1249,8 +1285,7 @@ fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
         crate::rules::native_processing::RulesLayerKind::Scenario,
         IniFile::from_str("[GlobalControls]\nForbidParallelAIQueues.Infantry=invalid\n"),
     );
-    let retained_yes =
-        RuleSet::from_processed_rules(&invalid_over_yes.process().unwrap()).unwrap();
+    let retained_yes = RuleSet::from_processed_rules(&invalid_over_yes.process().unwrap()).unwrap();
     assert!(retained_yes.phobos());
     assert!(
         retained_yes
@@ -1288,4 +1323,292 @@ fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
             "roundtrip category ={val}"
         );
     }
+}
+
+/// Phobos `RemoveDisguise`, `RemoveMindControl` and their global/local silent
+/// keys turn Phobos on, keep stock defaults when unset, and read the local
+/// nullable override over `[AudioVisual]`.
+#[test]
+fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
+    let types = "[Warheads]\n0=WH\n[WH]\n";
+    let stock = rules_with(types);
+    assert!(!stock.phobos());
+    let wh = stock.warhead("WH").expect("stock warhead");
+    assert!(!wh.remove_disguise);
+    assert!(!wh.remove_mind_control);
+    assert_eq!(wh.remove_mind_control_silent, None);
+    assert!(wh.can_kill);
+    assert_eq!(wh.remove_parasite, None);
+    assert!(wh.remove_parasite_allow.is_empty());
+    assert!(wh.remove_parasite_disallow.is_empty());
+    assert!(!wh.cell_spread_cylinder);
+    assert!(!wh.change_owner);
+    assert!(!wh.change_owner_set_as_mind_control);
+    assert_eq!(wh.change_owner_mind_control_anim, None);
+    assert!(!wh.building_sell);
+    assert!(!wh.building_sell_ignore_unsellable);
+    assert!(!wh.building_undeploy);
+    assert!(!wh.building_undeploy_leave);
+    assert!(!wh.prevent_crew_escape);
+    assert!(!wh.prevent_passenger_escape);
+    assert!(!wh.prevent_occupant_escape);
+    assert_eq!(wh.penetrates_iron_curtain, None);
+    assert_eq!(wh.penetrates_force_shield, None);
+    assert!(!wh.taunt);
+    assert!(!wh.reverse_engineer);
+    assert_eq!(wh.transact_money, 0);
+    assert!(!wh.transact_money_display);
+    assert!(!wh.transact_money_display_at_firer);
+    assert_eq!(wh.transact_money_display_offset, [0, 0]);
+    assert_eq!(wh.not_human_death_sequence, -1);
+    assert!(wh.launch_sw.is_empty());
+    assert!(!wh.launch_sw_real_launch);
+    assert!(!wh.launch_sw_ignore_inhibitors);
+    assert!(!wh.launch_sw_ignore_designators);
+    assert!(!wh.launch_sw_display_money);
+    assert_eq!(wh.launch_sw_display_money_offset, [0, 0]);
+    assert!(wh.spawns_crate_types.is_empty());
+    assert!(wh.spawns_crate_weights.is_empty());
+    assert_eq!(wh.kill_weapon, None);
+    assert_eq!(wh.kill_weapon_on_firer, None);
+    assert_eq!(
+        wh.kill_weapon_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::ALL
+    );
+    assert_eq!(
+        wh.kill_weapon_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::ALL
+    );
+    assert_eq!(
+        wh.kill_weapon_on_firer_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::ALL
+    );
+    assert!(!wh.affects_underground);
+    assert!(wh.convert_pairs.is_empty());
+    assert_eq!(wh.reveal, 0);
+    assert_eq!(wh.merge_building_damage, None);
+    assert_eq!(wh.return_warhead, None);
+    assert_eq!(wh.return_warhead_damage, 0);
+    assert_eq!(wh.return_warhead_chance, 1.0);
+    assert!(wh.return_warhead_full_detonation);
+    assert_eq!(
+        wh.return_warhead_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::ALL
+    );
+    assert_eq!(
+        wh.return_warhead_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::ALL
+    );
+    assert!(!wh.detonate_on_all_map_objects);
+    assert!(wh.detonate_on_all_map_objects_full);
+    assert!(!wh.detonate_on_all_map_objects_require_verses);
+    assert_eq!(
+        wh.detonate_on_all_map_objects_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::NONE
+    );
+    assert_eq!(
+        wh.detonate_on_all_map_objects_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::NONE
+    );
+    assert!(wh.detonate_on_all_map_objects_affect_types.is_empty());
+    assert!(wh.detonate_on_all_map_objects_ignore_types.is_empty());
+    assert_eq!(wh.create_gap, 0);
+    assert!(!wh.unlimbo_detonate);
+    assert!(!wh.unlimbo_detonate_force_location);
+    assert!(wh.unlimbo_detonate_keep_target);
+    assert!(wh.unlimbo_detonate_keep_selected);
+    assert_eq!(wh.penetrates_transport_level, 0);
+    assert_eq!(wh.penetrates_transport_pass_through, 1.0);
+    assert_eq!(wh.penetrates_transport_fatal_rate, 0.0);
+    assert_eq!(wh.penetrates_transport_damage_multiplier, 1.0);
+    assert!(!wh.penetrates_transport_damage_all);
+    assert_eq!(wh.penetrates_transport_clean_sound, None);
+    assert!(!stock.mind_control.remove_mind_control_silent);
+    assert!(!stock.mind_control.mind_control_permanent_replace_silent);
+
+    let configured = rules_with(
+        "[VehicleTypes]\n0=SHIP\n\
+         [AudioVisual]\nRemoveMindControl.Silent=yes\n\
+         MindControl.Permanent.ReplaceSilent=yes\n\
+         [Warheads]\n0=WH\n[WH]\n\
+         RemoveDisguise=yes\nRemoveMindControl=yes\nCanKill=no\n\
+         RemoveParasite=yes\nRemoveParasite.Allow=DRON, E1\n\
+         RemoveParasite.Disallow=DOG\nCellSpread.Cylinder=yes\n\
+         ChangeOwner=yes\nChangeOwner.SetAsMindControl=yes\n\
+         ChangeOwner.MindControlAnim=RING\n\
+         BuildingSell=yes\nBuildingSell.IgnoreUnsellable=yes\n\
+         BuildingUndeploy=yes\nBuildingUndeploy.Leave=yes\n\
+         PreventCrewEscape=yes\nPreventPassengerEscape=yes\nPreventOccupantEscape=yes\n\
+         PenetratesIronCurtain=yes\nPenetratesForceShield=no\nTaunt=yes\nReverseEngineer=yes\n\
+         TransactMoney=250\nTransactMoney.Display=yes\nTransactMoney.Display.Houses=enemies\n\
+         TransactMoney.Display.AtFirer=yes\nTransactMoney.Display.Offset=3,4\n\
+         NotHuman.DeathSequence=4\nLaunchSW=2,5\nLaunchSW.RealLaunch=yes\n\
+         LaunchSW.IgnoreInhibitors=yes\nLaunchSW.IgnoreDesignators=yes\n\
+         LaunchSW.DisplayMoney=yes\nLaunchSW.DisplayMoney.Houses=allies\n\
+         LaunchSW.DisplayMoney.Offset=-2,6\n\
+         SpawnsCrate0.Type=MONEY\nSpawnsCrate0.Weight=3\n\
+         SpawnsCrate1.Type=Unit\nSpawnsCrate1.Weight=7\n\
+         KillWeapon=KW1\nKillWeapon.OnFirer=KW2\n\
+         KillWeapon.AffectsHouse=enemies\nKillWeapon.AffectsTarget=infantry,units\n\
+         KillWeapon.OnFirer.AffectsHouse=allies\nKillWeapon.OnFirer.AffectsTarget=buildings\n\
+         AffectsUnderground=yes\n\
+         Convert0.From=E1,INIT\nConvert0.To=ENGINEER\nConvert0.AffectsHouse=enemies\n\
+         Convert1.To=GHOST\nConvert1.AffectsHouse=allies\nReveal=3\nMergeBuildingDamage=yes\n\
+         ReturnWarhead=RWH\nReturnWarhead.Damage=75\nReturnWarhead.Chance=0.25\n\
+         ReturnWarhead.FullDetonation=no\nReturnWarhead.AffectsTarget=units\n\
+         ReturnWarhead.AffectsHouse=enemies\n\
+         DetonateOnAllMapObjects=yes\nDetonateOnAllMapObjects.Full=no\n\
+         DetonateOnAllMapObjects.RequireVerses=yes\n\
+         DetonateOnAllMapObjects.AffectTargets=infantry,units\n\
+         DetonateOnAllMapObjects.AffectsTarget=units\n\
+         DetonateOnAllMapObjects.AffectHouses=enemies\n\
+         DetonateOnAllMapObjects.AffectsHouse=allies\n\
+         DetonateOnAllMapObjects.AffectTypes=E1,HTNK\n\
+         DetonateOnAllMapObjects.IgnoreTypes=DOG\n\
+         CreateGap=4\nUnlimboDetonate=yes\nUnlimboDetonate.ForceLocation=yes\n\
+         UnlimboDetonate.KeepTarget=no\nUnlimboDetonate.KeepSelected=no\n\
+         PenetratesTransport.Level=3\nPenetratesTransport.PassThrough=0.5\n\
+         PenetratesTransport.FatalRate=0.25\nPenetratesTransport.DamageMultiplier=2.5\n\
+         PenetratesTransport.DamageAll=yes\n\
+         PenetratesTransport.CleanSound=CleanCue\n\
+         [SHIP]\nStrength=500\nPenetratesTransport.Level=7\n\
+         PenetratesTransport.PassThroughMultiplier=0.5\n\
+         PenetratesTransport.FatalRateMultiplier=2.0\n\
+         PenetratesTransport.DamageMultiplier=3.0\n",
+    );
+    assert!(configured.phobos());
+    let wh = configured.warhead("WH").expect("phobos warhead");
+    assert!(wh.remove_disguise);
+    assert!(wh.remove_mind_control);
+    assert!(!wh.can_kill);
+    assert_eq!(wh.remove_parasite, Some(true));
+    assert_eq!(wh.remove_parasite_allow, vec!["DRON", "E1"]);
+    assert_eq!(wh.remove_parasite_disallow, vec!["DOG"]);
+    assert!(wh.cell_spread_cylinder);
+    assert!(wh.change_owner);
+    assert!(wh.change_owner_set_as_mind_control);
+    assert_eq!(wh.change_owner_mind_control_anim.as_deref(), Some("RING"));
+    assert!(wh.building_sell);
+    assert!(wh.building_sell_ignore_unsellable);
+    assert!(wh.building_undeploy);
+    assert!(wh.building_undeploy_leave);
+    assert!(wh.prevent_crew_escape);
+    assert!(wh.prevent_passenger_escape);
+    assert!(wh.prevent_occupant_escape);
+    assert_eq!(wh.penetrates_iron_curtain, Some(true));
+    assert_eq!(wh.penetrates_force_shield, Some(false));
+    assert!(wh.taunt);
+    assert!(wh.reverse_engineer);
+    assert_eq!(wh.transact_money, 250);
+    assert!(wh.transact_money_display);
+    assert!(wh.transact_money_display_at_firer);
+    assert_eq!(wh.transact_money_display_offset, [3, 4]);
+    assert_eq!(wh.not_human_death_sequence, 4);
+    assert_eq!(wh.launch_sw, vec![2, 5]);
+    assert!(wh.launch_sw_real_launch);
+    assert!(wh.launch_sw_ignore_inhibitors);
+    assert!(wh.launch_sw_ignore_designators);
+    assert!(wh.launch_sw_display_money);
+    assert_eq!(wh.launch_sw_display_money_offset, [-2, 6]);
+    assert_eq!(wh.spawns_crate_types, vec![0, 1]);
+    assert_eq!(wh.spawns_crate_weights, vec![3, 7]);
+    assert_eq!(wh.kill_weapon.as_deref(), Some("KW1"));
+    assert_eq!(wh.kill_weapon_on_firer.as_deref(), Some("KW2"));
+    assert_eq!(
+        wh.kill_weapon_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::parse("enemies").unwrap()
+    );
+    assert_eq!(
+        wh.kill_weapon_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::parse("infantry,units").unwrap()
+    );
+    assert_eq!(
+        wh.kill_weapon_on_firer_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::parse("allies").unwrap()
+    );
+    assert_eq!(
+        wh.kill_weapon_on_firer_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::parse("buildings").unwrap()
+    );
+    assert!(wh.affects_underground);
+    assert_eq!(wh.convert_pairs.len(), 2);
+    assert_eq!(wh.convert_pairs[0].from_types, vec!["E1", "INIT"]);
+    assert_eq!(wh.convert_pairs[0].to_type, "ENGINEER");
+    assert_eq!(wh.convert_pairs[1].to_type, "GHOST");
+    assert!(wh.convert_pairs[1].from_types.is_empty());
+    assert_eq!(wh.reveal, 3);
+    assert_eq!(wh.merge_building_damage, Some(true));
+    assert_eq!(wh.return_warhead.as_deref(), Some("RWH"));
+    assert_eq!(wh.return_warhead_damage, 75);
+    assert_eq!(wh.return_warhead_chance, 0.25);
+    assert!(!wh.return_warhead_full_detonation);
+    assert_eq!(
+        wh.return_warhead_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::parse("units").unwrap()
+    );
+    assert_eq!(
+        wh.return_warhead_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::parse("enemies").unwrap()
+    );
+    assert!(wh.detonate_on_all_map_objects);
+    assert!(!wh.detonate_on_all_map_objects_full);
+    assert!(wh.detonate_on_all_map_objects_require_verses);
+    assert_eq!(
+        wh.detonate_on_all_map_objects_affects_target,
+        crate::rules::phobos_crit::AffectedTarget::parse("units").unwrap()
+    );
+    assert_eq!(
+        wh.detonate_on_all_map_objects_affects_house,
+        crate::rules::phobos_shields::AffectedHouse::parse("allies").unwrap()
+    );
+    assert_eq!(
+        wh.detonate_on_all_map_objects_affect_types,
+        vec!["E1", "HTNK"]
+    );
+    assert_eq!(wh.detonate_on_all_map_objects_ignore_types, vec!["DOG"]);
+    assert_eq!(wh.create_gap, 4);
+    assert!(wh.unlimbo_detonate);
+    assert!(wh.unlimbo_detonate_force_location);
+    assert!(!wh.unlimbo_detonate_keep_target);
+    assert!(!wh.unlimbo_detonate_keep_selected);
+    assert_eq!(wh.penetrates_transport_level, 3);
+    assert_eq!(wh.penetrates_transport_pass_through, 0.5);
+    assert_eq!(wh.penetrates_transport_fatal_rate, 0.25);
+    assert_eq!(wh.penetrates_transport_damage_multiplier, 2.5);
+    assert!(wh.penetrates_transport_damage_all);
+    assert_eq!(
+        wh.penetrates_transport_clean_sound.as_deref(),
+        Some("CleanCue")
+    );
+    let ship = configured.object("SHIP").expect("ship");
+    assert_eq!(ship.penetrates_transport_level, Some(7));
+    assert_eq!(ship.penetrates_transport_pass_through_multiplier, 0.5);
+    assert_eq!(ship.penetrates_transport_fatal_rate_multiplier, 2.0);
+    assert_eq!(ship.penetrates_transport_damage_multiplier, 3.0);
+    assert_eq!(configured.crit_globals().penetrates_transport_level, 10);
+    assert_eq!(wh.remove_mind_control_silent, None);
+    assert!(configured.mind_control.remove_mind_control_silent);
+    assert!(
+        configured
+            .mind_control
+            .mind_control_permanent_replace_silent
+    );
+
+    let overridden = rules_with(
+        "[AudioVisual]\nRemoveMindControl.Silent=yes\n\
+         [Warheads]\n0=WH\n[WH]\n\
+         RemoveMindControl.Silent=no\n",
+    );
+    assert_eq!(
+        overridden
+            .warhead("WH")
+            .expect("overridden warhead")
+            .remove_mind_control_silent,
+        Some(false),
+        "the warhead value overrides the [AudioVisual] default"
+    );
+    assert!(
+        overridden.mind_control.remove_mind_control_silent,
+        "the global default itself remains parsed"
+    );
 }
