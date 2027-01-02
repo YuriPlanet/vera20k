@@ -1756,6 +1756,7 @@ impl Simulation {
             id,
             mask,
             scan_coord,
+            Some(&self.ext_modules),
         )
     }
 }
@@ -1791,6 +1792,7 @@ pub(crate) fn greatest_threat_represented_with_bridge_state(
     id: u64,
     mask: ScanMission,
     scan_coord: Option<[i32; 3]>,
+    ext_modules: Option<&crate::sim::ext_modules::ExtModules>,
 ) -> Option<TargetKind> {
     let result = threat_scan(
         ScanWorld {
@@ -1812,6 +1814,7 @@ pub(crate) fn greatest_threat_represented_with_bridge_state(
             active_wave_links,
             teams,
             houses,
+            ext_modules,
             zone_grid,
             path_grid,
             terrain,
@@ -1884,6 +1887,7 @@ pub(crate) fn greatest_threat_represented(
         id,
         mask,
         scan_coord,
+        None,
     )
 }
 
@@ -1984,6 +1988,7 @@ fn batched_greatest_threat(
         id,
         mask,
         scan_coord,
+        None,
     )
 }
 

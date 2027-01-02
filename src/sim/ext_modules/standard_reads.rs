@@ -766,6 +766,24 @@ impl<'a> StandardSeatView<'a> {
             }
             return Ok(self.occupiable_buildings_read(entity));
         }
+        if matches!(name, "OccupantCount" | "OccupantCapacity") {
+            // Current garrison/transport members and total member capacity.
+            // Own objects and currently visible non-disguised passive neutral
+            // structures are readable; foreign transports and enemy/ally
+            // buildings stay HIDDEN, so hidden cargo is never revealed.
+            let neutral_passive = self
+                .sim
+                .houses()
+                .get(&entity.owner())
+                .is_some_and(|house| house.multiplay_passive());
+            let foreign_ok = matches!(seen, Sight::AsItself)
+                && entity.category().is_structure()
+                && neutral_passive;
+            if !own && !foreign_ok {
+                return Ok(HIDDEN);
+            }
+            return Ok(self.occupant_read(entity, name));
+        }
         if matches!(
             name,
             "IncomingShotCount" | "IncomingShotMinFrames" | "IncomingShotDamage"
@@ -936,6 +954,69 @@ impl<'a> StandardSeatView<'a> {
                 return Ok(HIDDEN);
             }
             return Ok(self.can_garrison_by_read(entity, actor));
+        }
+        if name == "CanOccupyBy" {
+            // Pair query: own or currently visible passive neutral building
+            // subject + own infantry actor viewpoint. Foreign non-passive,
+            // disguised/unseen and foreign-actor viewpoints are HIDDEN; only
+            // the native CanBeOccupiedBy predicate and public room decide.
+            if !own {
+                let passive = self
+                    .sim
+                    .houses()
+                    .get(&entity.owner())
+                    .is_some_and(|house| house.multiplay_passive());
+                if !passive || !matches!(seen, Sight::AsItself) {
+                    return Ok(HIDDEN);
+                }
+            }
+            let Some(actor) = at.object else {
+                return Ok((0, Status::Unsupported));
+            };
+            if self.sim.entities().get(actor).is_none_or(|e| e.owner() != self.house()) {
+                return Ok(HIDDEN);
+            }
+            return Ok(self.can_occupy_by_read(entity, actor));
+        }
+        if matches!(name, "PsychicDetected" | "PsychicIntentCell") {
+            // Psychic Sensor alert projection: only a currently visible enemy
+            // Techno seen as itself is evaluated; own/allied answer 0, unseen
+            // is Gone (above) and disguised is HIDDEN. The native sensor gate
+            // already refuses allies, so no hidden intent leaks through.
+            if own {
+                return Ok((0, Status::Ok));
+            }
+            if !matches!(seen, Sight::AsItself) {
+                return Ok(HIDDEN);
+            }
+            let viewer = self.house();
+            let sites: Vec<_> = self.sim.psychic_detection_sites(viewer, self.rules).collect();
+            if sites.is_empty() {
+                return Ok((0, Status::Ok));
+            }
+            let cells = self
+                .sim
+                .resolved_terrain()
+                .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+            let point = self.sim.techno_intent_psychically_detected_point(
+                entity.stable_id(),
+                viewer,
+                &sites,
+                cells.as_ref(),
+            );
+            if name == "PsychicDetected" {
+                return Ok((i64::from(point.is_some()), Status::Ok));
+            }
+            let Some(at) = point else {
+                return Ok((0, Status::Ok));
+            };
+            let (Ok(x), Ok(y)) = (
+                u16::try_from(at[0].div_euclid(256)),
+                u16::try_from(at[1].div_euclid(256)),
+            ) else {
+                return Ok((0, Status::Ok));
+            };
+            return Ok((cell_ref(x, y), Status::Ok));
         }
         if name == "OwnPrimarySameGroupBy" {
             // Own-only pair: subject own primary factory peer, viewpoint own
@@ -2408,6 +2489,40 @@ impl<'a> StandardSeatView<'a> {
         (i64::from(room > 0), Status::Ok)
     }
 
+    /// Current member count and total person capacity for a garrisonable
+    /// structure or an enterable Unit/Aircraft transport. The visibility/owner
+    /// gate is enforced by the dispatcher before this helper.
+    fn occupant_read(&self, entity: &GameEntity, name: &str) -> (i64, Status) {
+        let Some(object) = entity_object_type(self.sim.interner(), entity, self.rules) else {
+            return (0, Status::Unsupported);
+        };
+        let role = entity.passenger_role();
+        if entity.category().is_structure() {
+            if !object.can_be_occupied {
+                return (0, Status::Ok);
+            }
+            if name == "OccupantCount" {
+                (i64::from(role.occupants().count().max(0)), Status::Ok)
+            } else {
+                (i64::from(object.max_number_occupants), Status::Ok)
+            }
+        } else if entity.category().is_unit() || entity.category().is_aircraft() {
+            if object.passengers <= 0 {
+                return (0, Status::Ok);
+            }
+            if name == "OccupantCount" {
+                (
+                    i64::from(role.passenger_count()) + i64::from(role.occupants().count().max(0)),
+                    Status::Ok,
+                )
+            } else {
+                (i64::from(object.passengers), Status::Ok)
+            }
+        } else {
+            (0, Status::Ok)
+        }
+    }
+
     fn incoming_shot_warhead_ref(&self, projectile: &Projectile) -> Option<i64> {
         let name = self.sim.interner().resolve(projectile.payload().warhead);
         let index = self.rules.warhead_index(name)?;
@@ -3606,6 +3721,41 @@ impl<'a> StandardSeatView<'a> {
     fn can_garrison_by_read(&self, building: &GameEntity, actor: u64) -> (i64, Status) {
         let sim = self.sim;
         if building.owner() != self.house() {
+            return HIDDEN;
+        }
+        if !crate::sim::world::order_actor_admits(sim.entities(), actor)
+            || !sim.entities().hot_of(actor).is_some_and(|hot| hot.health().current() > 0)
+        {
+            return (0, Status::Ok);
+        }
+        let occupied = crate::sim::passenger::building_can_be_occupied_by(
+            sim.playfield_bounds(),
+            sim.entities(),
+            sim.interner(),
+            sim.type_tech_levels(),
+            sim.house_alliances(),
+            sim.houses(),
+            sim.resolved_terrain(),
+            self.rules,
+            building.stable_id(),
+            actor,
+        );
+        (i64::from(occupied), Status::Ok)
+    }
+
+    /// Pair query `CanOccupyBy`: own or visible passive neutral building
+    /// subject + own infantry actor viewpoint; the native CanBeOccupiedBy
+    /// predicate decides, with the same visible/passive target gates already
+    /// enforced by the dispatcher. No caller can use this for a hostile or
+    /// hidden building's occupant/upgrade state.
+    fn can_occupy_by_read(&self, building: &GameEntity, actor: u64) -> (i64, Status) {
+        let sim = self.sim;
+        let own = building.owner() == self.house();
+        let passive = sim
+            .houses()
+            .get(&building.owner())
+            .is_some_and(|house| house.multiplay_passive());
+        if !own && !passive {
             return HIDDEN;
         }
         if !crate::sim::world::order_actor_admits(sim.entities(), actor)
@@ -5329,6 +5479,19 @@ impl<'a> StandardSeatView<'a> {
                 i64::from(radius)
             };
             return Ok((value, Status::Ok));
+        }
+        if name == "PsychicWarning" {
+            // A live, actually detected PsiWarning anim alerts its public
+            // cell even through fog, mirroring the nuclear PSIWARN path of
+            // StrikeKind; a visible cell without one answers 0 and a fogged
+            // cell without a detected warning stays HIDDEN.
+            if self.psi_nuke_warning_at(x, y) {
+                return Ok((1, Status::Ok));
+            }
+            if !self.cell_in_sight(x, y) {
+                return Ok(HIDDEN);
+            }
+            return Ok((0, Status::Ok));
         }
         let readable = if SIM_CELL.contains(&name) {
             false

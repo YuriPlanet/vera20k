@@ -231,6 +231,7 @@ impl Simulation {
                 active_wave_links: &self.active_wave_links,
                 teams: &*self.team_script_vm,
                 houses: &self.houses,
+                ext_modules: Some(&self.ext_modules),
                 zone_grid: self.map.zone_grid.as_ref(),
                 terrain: self.map.resolved_terrain.as_ref(),
                 overlays: self.map.overlay_grid.as_ref(),
