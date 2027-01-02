@@ -1,4 +1,4 @@
-//! Receive TikFinity Desktop gifts and the two team choices. Drop all other
+//! Receive TikFinity Desktop gifts, like batches and team choices. Drop all other
 //! chat on the socket thread. Only an ephemeral, connection-local viewer key
 //! leaves the decoder, never an account identifier, name or raw message.
 use crate::util::time::Instant;
@@ -17,6 +17,7 @@ const RECENT_IDS: usize = 256;
 pub(super) struct Gift {
     pub name: String,
     pub id: Option<u64>,
+    pub coins: Option<u32>,
     pub repeats: u16,
     pub received: Instant,
 }
@@ -41,6 +42,10 @@ impl Gift {
 #[derive(Debug)]
 pub(super) enum Event {
     Gift(Gift, Option<u64>),
+    Likes {
+        count: u32,
+        received: Instant,
+    },
     Team {
         viewer: u64,
         seat: u8,
@@ -58,6 +63,8 @@ pub(super) struct Inbox {
     pub drained: u64,
     reader: Option<std::thread::Thread>,
     pub events: VecDeque<Event>,
+    likes: Option<(u32, Instant)>,
+    pub track_likes: bool,
     pub audience: bool,
     pub dropped: u32,
 }
@@ -68,8 +75,36 @@ impl Inbox {
         self.paused = paused;
         self.audience = audience;
         self.events.clear();
+        self.likes = None;
         if let Some(reader) = &self.reader {
             reader.unpark();
+        }
+    }
+
+    pub fn drain(&mut self) -> VecDeque<Event> {
+        let mut events = std::mem::take(&mut self.events);
+        if let Some((count, received)) = self.likes.take() {
+            events.push_back(Event::Likes { count, received });
+        }
+        events
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    fn push(&mut self, event: Event) {
+        if let Event::Likes { count, received } = event {
+            if self.track_likes {
+                // Age a combined batch from its first event, so a busy
+                // room cannot keep old taps alive across a long stall.
+                let (previous, first) = self
+                    .likes
+                    .filter(|(_, t)| received.saturating_duration_since(*t) <= super::MAX_DELAY)
+                    .unwrap_or((0, received));
+                self.likes = Some((previous.saturating_add(count), first));
+            }
+        } else if self.events.len() < INBOX_LIMIT {
+            self.events.push_back(event);
+        } else {
+            self.dropped = self.dropped.saturating_add(1);
         }
     }
 
@@ -90,6 +125,7 @@ fn number(value: &Value) -> Option<u64> {
 struct Decoder {
     recent: VecDeque<(bool, u64, Option<u64>)>,
     viewers: std::hash::RandomState,
+    recent_likes: VecDeque<u64>,
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -131,6 +167,28 @@ impl Decoder {
                     received: Instant::now(),
                 })
             }
+            "like" if !audience => {
+                // likeCount is a delta. The room total may predate this match.
+                let count = u32::try_from(number(&data["likeCount"])?)
+                    .ok()
+                    .filter(|&n| n > 0)?;
+                if let Some(id) = number(&data["msgId"])
+                    .or_else(|| number(&data["common"]["msgId"]))
+                    .filter(|&id| id != 0)
+                {
+                    if self.recent_likes.contains(&id) {
+                        return None;
+                    }
+                    if self.recent_likes.len() == RECENT_IDS {
+                        self.recent_likes.pop_front();
+                    }
+                    self.recent_likes.push_back(id);
+                }
+                Some(Event::Likes {
+                    count,
+                    received: Instant::now(),
+                })
+            }
             "gift" => {
                 let gift = self.gift_data(data)?;
                 Some(Event::Gift(
@@ -163,20 +221,22 @@ impl Decoder {
         {
             return None;
         }
-        let id = number(&data["giftId"])
-            .or_else(|| number(&details["id"]))
-            .or_else(|| number(&details["gift_id"]))
-            .filter(|n| *n > 0);
-        let name = [
-            &data["giftName"],
-            &details["name"],
-            &data["extendedGiftInfo"]["name"],
+        let extended = &data["extendedGiftInfo"];
+        let id = [
+            &data["giftId"],
+            &details["id"],
+            &details["gift_id"],
+            &extended["id"],
         ]
         .into_iter()
-        .filter_map(Value::as_str)
-        .map(str::trim)
-        .find(|s| super::valid_name(s) && !s.starts_with('#'))
-        .unwrap_or("");
+        .filter_map(number)
+        .find(|&n| n > 0);
+        let name = [&data["giftName"], &details["name"], &extended["name"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .find(|s| super::valid_name(s) && !s.starts_with('#'))
+            .unwrap_or("");
         if id.is_none() && name.is_empty() {
             return None;
         }
@@ -199,7 +259,14 @@ impl Decoder {
             }
             self.recent.push_back(signature);
         }
+        let coins = [data, details, extended]
+            .into_iter()
+            .flat_map(|part| [&part["diamondCount"], &part["diamond_count"]])
+            .filter_map(number)
+            .filter_map(|n| u32::try_from(n).ok())
+            .find(|&n| n > 0);
         Some(Gift {
+            coins,
             name: name.to_owned(),
             id,
             repeats,
@@ -283,11 +350,7 @@ fn listen(sink: &std::sync::Weak<Mutex<Inbox>>, port: u16) -> Result<(), ()> {
                 };
                 let mut inbox = mailbox.lock().map_err(drop)?;
                 if !inbox.paused && epoch == inbox.epoch {
-                    if inbox.events.len() < INBOX_LIMIT {
-                        inbox.events.push_back(event);
-                    } else {
-                        inbox.dropped = inbox.dropped.saturating_add(1);
-                    }
+                    inbox.push(event);
                 }
             }
             Ok(Message::Close(_)) => break,

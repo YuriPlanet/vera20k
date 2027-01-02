@@ -55,7 +55,8 @@ const NETWORK_SECTION: &str = "Network";
 const VERA_SECTION: &str = "VERA";
 const VERA_OPTION_COUNT: usize = 102
     + 3 * cfg!(target_os = "android") as usize
-    + cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) as usize;
+    + cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) as usize
+    + cfg!(target_os = "horizon") as usize;
 
 /// `[VERA] GraphicsAPI=`: the type lives with the Options window's list.
 pub use crate::ui::main_menu_dialogs::options::GraphicsApi;
@@ -478,6 +479,9 @@ pub struct RetailOptionsProfile {
     /// non-md files (`util::ra2_launch`). Read at start, like the Ares
     /// setting: a change applies from the next start. Off by default.
     ra2_mode: bool,
+    /// `[VERA] DiagnosticLogs=`: on Horizon (Switch), enables verbose SD-card
+    /// info logging and periodic in-match diagnostic scans. Off by default.
+    diagnostic_logs: bool,
     /// `[VERA] ColorVisionMode=`: the whole-viewport colour-vision filter, as
     /// a [`ColorVisionMode`](crate::ui::main_menu_dialogs::options::ColorVisionMode)
     /// value. `Off` keeps the retail image. Client presentation only: the
@@ -720,6 +724,7 @@ impl Default for RetailOptionsProfile {
             shift_queue: false,
             auto_repair: false,
             ra2_mode: false,
+            diagnostic_logs: false,
             minimap_beacons: false,
             teammate_cursors: true,
             teammate_cursor_name: [23, 17],
@@ -808,6 +813,7 @@ pub struct FormattedProfileSections {
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
     /// Desktop also stores whether to share activity on Discord.
+    /// Horizon also stores whether verbose SD diagnostic logs are enabled.
     pub vera: [(&'static str, String); VERA_OPTION_COUNT],
 }
 
@@ -1184,6 +1190,7 @@ impl RetailOptionsProfile {
             }
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
             self.ra2_mode = vera.read_bool("RA2Mode", self.ra2_mode);
+            self.diagnostic_logs = vera.read_bool("DiagnosticLogs", self.diagnostic_logs);
             self.minimap_beacons = vera.read_bool("MinimapBeacons", self.minimap_beacons);
             self.teammate_cursors = vera.read_bool("TeammateCursors", self.teammate_cursors);
             for (value, key) in self
@@ -1680,6 +1687,11 @@ impl RetailOptionsProfile {
                 ("CheatRpc", format_bool(self.cheat_rpc).to_string()),
                 ("AutoRepair", format_bool(self.auto_repair).to_string()),
                 ("RA2Mode", format_bool(self.ra2_mode).to_string()),
+                #[cfg(target_os = "horizon")]
+                (
+                    "DiagnosticLogs",
+                    format_bool(self.diagnostic_logs).to_string(),
+                ),
                 (
                     "RA2MovieProgress",
                     encode_net_id(self.movie_progress[MovieCatalog::RedAlert2 as usize]),
@@ -2312,6 +2324,11 @@ impl RetailOptionsProfile {
     pub fn ra2_mode(&self) -> bool {
         self.ra2_mode
     }
+
+    #[cfg(target_os = "horizon")]
+    pub fn diagnostic_logs(&self) -> bool {
+        self.diagnostic_logs
+    }
     pub fn color_vision(&self) -> ColorVisionMode {
         self.color_vision
     }
@@ -2554,6 +2571,8 @@ macro_rules! stored_box {
             C::AutoRepair => $($borrow)+ $profile.auto_repair,
             #[cfg(target_os = "android")]
             C::Ra2Mode => $($borrow)+ $profile.ra2_mode,
+            #[cfg(target_os = "horizon")]
+            C::DiagnosticLogs => $($borrow)+ $profile.diagnostic_logs,
             C::MouseWheelZoom => $($borrow)+ $profile.mouse_wheel_zoom,
             C::ScrollWheelQueue => $($borrow)+ $profile.scroll_wheel_queue,
             #[cfg(target_os = "android")]

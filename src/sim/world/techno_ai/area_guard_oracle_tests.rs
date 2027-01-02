@@ -382,7 +382,8 @@ fn delivered_command(f: &SuppliedFootFixture, row: &Value, boundary: &Value) -> 
             entity_id: id(record.source_id),
             target_id: id(native_id),
         },
-        MegaMissionOrder::Attack { .. }
+        MegaMissionOrder::MoveToDeck { .. }
+        | MegaMissionOrder::Attack { .. }
         | MegaMissionOrder::AttackMove { .. }
         | MegaMissionOrder::Mission { .. } => {
             panic!("AreaGuard corpus unexpectedly contains another mission")

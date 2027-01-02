@@ -3,14 +3,12 @@
 //! Source: original gamemd, full546B/162instructions. This is separate
 //! from487A10: deck then ground, cached Next before damage, no admission7 gate.
 //!
-//! [`CollapseVictimWalk`] makes the walk's reads one victim at a time. Its
-//! world caller (`BridgeDamageDrivers::apply_damage_to_cell`) sends each
-//! victim through the direct damage receiver before it asks for the next.
+//! The native and elevated walks send each victim through the direct
+//! damage receiver before reading the next one.
 
 use super::PendingBridgeCell;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
-#[cfg(any(test, feature = "test-support"))]
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -24,7 +22,6 @@ use crate::sim::occupancy::{CellObjectMember, OccupancyGrid, RawCellKey, RawCell
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::cell_content::next_cell_object;
-#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Cell487720's walk around one pending collapse: the selected deck cell's
@@ -39,6 +36,7 @@ pub(super) struct CollapseVictimWalk {
     selected: NativeCellIdentity,
     /// The deck coordinate a victim's locomotor still targets.
     probe: DriveCoord,
+    explicit_deck: bool,
     /// The neighbour offset read next.
     dx: i16,
     dy: i16,
@@ -79,14 +77,19 @@ impl CollapseVictimWalk {
             };
             ground.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS)
         };
-        Some(Self {
+        Some(Self::at(selected, DriveCoord { x, y, z }, false))
+    }
+
+    fn at(selected: NativeCellIdentity, probe: DriveCoord, explicit_deck: bool) -> Self {
+        Self {
             selected,
-            probe: DriveCoord { x, y, z },
+            probe,
+            explicit_deck,
             dx: -2,
             dy: -2,
             walking: None,
             current: None,
-        })
+        }
     }
 
     /// The next Foot the walk damages, read from the world as the earlier
@@ -165,8 +168,16 @@ impl CollapseVictimWalk {
             if let CellObjectMember::Entity(id) = member
                 && let Some((entity, core)) = entities.get_with_core(id)
                 && entity.category().is_foot()
-                && AtCoordQuery::from_entity(entity).is_some_and(|q| q.matches(self.probe))
+                && let Some(query) = AtCoordQuery::from_entity(entity)
             {
+                let incoming = if self.explicit_deck {
+                    !entity.is_falling_down() && query.matches_deck(self.probe)
+                } else {
+                    query.matches(self.probe)
+                };
+                if !incoming {
+                    continue;
+                }
                 return Some(CollapseVictim {
                     id,
                     damage: core.health().current(),
@@ -227,10 +238,38 @@ impl CollapseVictim {
     }
 }
 
-/// Cell487720 for one pending collapse in one call: the walk and each
-/// victim's direct damage receiver, as its production caller
-/// (`BridgeDamageDrivers::apply_damage_to_cell`) runs them.
-#[cfg(any(test, feature = "test-support"))]
+/// The driver has already removed the section from navigation. Look up
+/// reservations by the lost deck's height, never the remaining top deck.
+pub(in crate::sim::world) fn apply_elevated(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    (x, y): (u16, u16),
+    level: i16,
+    effects: &mut FrameEffects<'_>,
+) {
+    let key = RawCellKey::Deck(x, y, level);
+    if sim
+        .substrate
+        .raw_cell_occupation
+        .bits_at(key, MovementLayer::Bridge)
+        == 0
+    {
+        return;
+    }
+    let Some(terrain) = sim.map.resolved_terrain.as_ref() else {
+        return;
+    };
+    let selected = terrain.native_cell_identity((x as i16, y as i16));
+    let probe = DriveCoord::cell(
+        x,
+        y,
+        i32::from(level) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
+    );
+    let walk = CollapseVictimWalk::at(selected, probe, true);
+    damage_incoming(walk, sim, rules, Some(rules.overlay_registry()), effects);
+}
+
+/// Cell487720 for one pending native collapse.
 pub fn apply(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -238,13 +277,23 @@ pub fn apply(
     collapse: PendingBridgeCell,
     effects: &mut FrameEffects<'_>,
 ) {
-    let Some(mut walk) = CollapseVictimWalk::new(
+    let Some(walk) = CollapseVictimWalk::new(
         &sim.substrate.raw_cell_occupation,
         sim.map.resolved_terrain.as_ref(),
         collapse,
     ) else {
         return;
     };
+    damage_incoming(walk, sim, rules, registry, effects);
+}
+
+fn damage_incoming(
+    mut walk: CollapseVictimWalk,
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) {
     while let Some(victim) = walk.next(
         sim.playfield_bounds(),
         sim.playfield_size_height(),

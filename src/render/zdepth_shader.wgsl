@@ -35,6 +35,18 @@ struct Camera {
 @group(1) @binding(3) var t_mip: texture_2d<f32>;
 @group(1) @binding(4) var<uniform> zdepth_mip: vec4f;
 
+// Sample an unlit snow or water diamond. The ground pass then lights
+// both sides of the transition together.
+fn ice_terrain(art_uv: vec2f, local: vec2f, fallback: vec3f) -> vec3f {
+    if (art_uv.x < 0.0) { return fallback; }
+    let dims = vec2f(textureDimensions(t_sprite));
+    let scale = dims / vec2f(textureDimensions(t_zdepth));
+    let texel = round(art_uv * dims) + floor(local * scale);
+    let sample_color = textureLoad(t_sprite, vec2i(texel), 0);
+    if (sample_color.a < 0.5) { return fallback; }
+    return sample_color.rgb / sample_color.a;
+}
+
 // Slack below 100% zoom so wheel notches in and back out that land a rounding
 // error short of 1.0 stay on the pixel-exact path (matches hd_art::ZOOM_SLACK).
 const ZOOM_EXACT_MIN: f32 = 1.0 - 1e-4;

@@ -640,6 +640,7 @@ fn resolve_command_subject<'a>(
         | Command::CompletePaidSuperWeapon { .. }
         | Command::CancelPaidSuperWeapon { .. } => CommandSubject::Primary(FullControl),
         Command::Move { entity_id, .. }
+        | Command::MoveToDeck { entity_id, .. }
         | Command::MoveToObject { entity_id, .. }
         | Command::Stop { entity_id }
         | Command::AttackMove { entity_id, .. }

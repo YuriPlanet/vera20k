@@ -27,6 +27,7 @@ fn rose_gift(now: Instant) -> Gift {
     Gift {
         name: "Rose".into(),
         id: Some(5655),
+        coins: Some(1),
         repeats: 1,
         received: now,
     }
@@ -38,6 +39,7 @@ fn viewer_gifts_throttle_expire_pause_and_prefer_explicit_ids() {
     let mut stream = example();
     stream.rows.push(Preset {
         gift: "#5655".into(),
+        likes: None,
         effect: Effect::Units,
         unit: "HTNK".into(),
         count: 3,
@@ -420,6 +422,7 @@ fn viewer_gifts_defaults_follow_bases_and_the_last_ten_results_report_actual_cou
             Gift {
                 name: "TikTok".into(),
                 id: None,
+                coins: None,
                 repeats: 1,
                 received: now,
             },
@@ -1384,5 +1387,400 @@ fn viewer_gifts_copy_response_temporarily_replaces_pause_hint() {
             };
             assert_eq!(stream.dashboard_notice(), Some(hint));
         }
+    }
+}
+
+fn likes_match(every: u32, cooldown: u16) -> Streamer {
+    let mut stream = example();
+    let mut rule = stream.rows[0].clone();
+    rule.gift.clear();
+    rule.likes = Some(likes::LikeRule { every, cooldown });
+    rule.unit = "HTNK".into();
+    rule.count = 1;
+    stream.rows.push(rule);
+    stream
+}
+
+fn send_likes(s: &Streamer, count: u32, received: Instant) {
+    s.feed
+        .as_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .events
+        .push_back(Event::Likes { count, received });
+}
+
+#[test]
+fn viewer_likes_share_progress_with_a_bounded_cooldown_and_preserve_the_remainder() {
+    let mut s = likes_match(100, 5);
+    let now = Instant::now();
+    send_likes(&s, 35, now);
+    assert!(s.poll(now, false).1.is_none());
+    assert!(s.like_progress().unwrap().contains("35/100"));
+    send_likes(&s, 190, now);
+    let tank = s.poll(now, false).1.unwrap();
+    assert_eq!(
+        (tank.unit.as_str(), tank.count, tank.test),
+        ("HTNK", 1, false)
+    );
+    assert!(s.like_waiting());
+    assert_eq!(s.dropped, 0);
+    send_likes(&s, 300, now);
+    assert!(s.poll(now + GAP, false).1.is_none());
+    assert_eq!(s.dropped, 3);
+    assert!(s.poll(now + Duration::from_millis(4999), false).1.is_none());
+    assert_eq!(
+        s.poll(now + Duration::from_secs(5), false).1.unwrap().unit,
+        "HTNK"
+    );
+    assert!(s.like_progress().unwrap().contains("25/100"));
+    assert!(s.poll(now + Duration::from_secs(10), false).1.is_none());
+    send_likes(&s, 75, now + Duration::from_secs(10));
+    assert!(s.poll(now + Duration::from_secs(10), false).1.is_some());
+}
+
+#[test]
+fn viewer_likes_yield_to_gifts_respect_effect_limits_and_cancel_on_pause_and_stop() {
+    let now = Instant::now();
+    let mut s = likes_match(50, 1);
+    let feed = s.feed.clone().unwrap();
+    send_likes(&s, 50, now);
+    feed.lock().unwrap().events.push_back(rose(now));
+    let gift = s.poll(now, false).1.unwrap();
+    assert_eq!(gift.unit, "E1");
+    assert!(s.like_waiting());
+    assert!(
+        s.poll(now + GAP - Duration::from_millis(1), false)
+            .1
+            .is_none()
+    );
+    assert_eq!(s.poll(now + GAP, false).1.unwrap().unit, "HTNK");
+    send_likes(&s, 50, now);
+    assert!(s.poll(now + GAP, false).1.is_none());
+    assert!(s.like_waiting());
+    s.set_paused(true);
+    assert!(!s.like_waiting());
+    s.set_paused(false);
+    {
+        let mut inbox = feed.lock().unwrap();
+        inbox.drained = inbox.epoch;
+    }
+    let later = now + Duration::from_secs(2);
+    assert!(s.poll(later, false).1.is_none());
+    let rule = s.rows.last_mut().unwrap();
+    rule.effect = Effect::Storm;
+    rule.unit.clear();
+    s.cooldowns.push((Effect::Storm, later + GAP));
+    send_likes(&s, 50, later);
+    assert!(s.poll(later, false).1.is_none());
+    assert_eq!(s.poll(later + GAP, false).1.unwrap().effect, Effect::Storm);
+    send_likes(&s, 55, later + GAP);
+    s.poll(later + GAP, false);
+    assert!(s.like_waiting());
+    s.stop();
+    assert!(!s.like_waiting());
+    assert!(s.like_progress().unwrap().contains("0/50"));
+}
+
+#[test]
+fn viewer_likes_ignore_stale_batches_other_modes_and_disconnected_or_paused_feeds() {
+    let mut s = likes_match(100, 1);
+    let now = Instant::now();
+    send_likes(&s, 100, now);
+    let later = now + MAX_DELAY + GAP;
+    assert!(s.poll(later, false).1.is_none());
+    for mode in [Mode::Reinforcements, Mode::Chaos, Mode::Audience] {
+        s.select_mode(mode);
+        send_likes(&s, 100, later);
+        assert!(s.poll(later, false).1.is_none());
+        assert!(s.like_progress().is_none());
+    }
+    s.select_mode(Mode::Custom);
+    send_likes(&s, 100, later);
+    assert!(s.poll(later, true).1.is_none());
+    assert!(s.like_progress().unwrap().contains("0/100"));
+    let feed = s.feed.clone().unwrap();
+    s.poll(later, false);
+    {
+        let mut inbox = feed.lock().unwrap();
+        inbox.drained = inbox.epoch;
+    }
+    send_likes(&s, 200, later);
+    assert!(s.poll(later, false).1.is_some());
+    assert!(s.like_waiting());
+    feed.lock().unwrap().closed = true;
+    assert!(s.poll(later + Duration::from_secs(2), false).1.is_none());
+    assert!(!s.live && !s.like_waiting());
+}
+
+#[test]
+fn viewer_tap_preset_is_optional_validated_shareable_and_independent_of_old_gifts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("StreamerGifts.json");
+    let mut panel = streamer_match();
+    panel.data.streamer.path = Some(path.clone());
+    let original = panel.data.streamer.rows.clone();
+    presets::save(&path, &original).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("likes"));
+    assert_eq!(presets::load(&path).unwrap(), original);
+    press(&mut panel, Button::Tab(Page::Editor));
+    press(&mut panel, Button::Likes);
+    assert!(panel.data.streamer.selected.is_none());
+    assert_eq!(panel.data.streamer.edit.threshold, "100");
+    assert_eq!(panel.data.streamer.edit.cooldown, "5");
+    for (threshold, delay) in [("0", "5"), ("1000000", "1"), ("1", "0"), ("1", "301")] {
+        panel.data.streamer.edit.threshold = threshold.into();
+        panel.data.streamer.edit.cooldown = delay.into();
+        press(&mut panel, Button::Save);
+        assert_eq!(panel.data.streamer.message, tr("VERA:StreamBadLikes"));
+        assert_eq!(presets::load(&path).unwrap(), original);
+    }
+    panel.data.streamer.edit.threshold = "80".into();
+    panel.data.streamer.edit.cooldown = "4".into();
+    press(&mut panel, Button::Save);
+    let saved = presets::load(&path).unwrap();
+    assert_eq!(saved.len(), original.len() + 1);
+    assert_eq!(saved[..original.len()], original);
+    let last = saved.last().unwrap();
+    assert_eq!(
+        last.likes,
+        Some(likes::LikeRule {
+            every: 80,
+            cooldown: 4
+        })
+    );
+    assert!(
+        panel
+            .data
+            .streamer
+            .guide_text()
+            .contains(&last.likes.unwrap().label())
+    );
+    let code = last.code().unwrap();
+    assert_eq!(Preset::from_code(&code).as_ref(), Some(last));
+    assert!(Preset::from_code(&code.replace("\"every\":80", "\"every\":0")).is_none());
+    assert!(Preset::from_code(&code.replace("\"gift\":\"\"", "\"gift\":\"Rose\"")).is_none());
+    let mut duplicate = saved.clone();
+    duplicate.push(last.clone());
+    presets::save(&path, &duplicate).unwrap();
+    assert!(presets::load(&path).is_err());
+    press(&mut panel, Button::Row(1));
+    press(&mut panel, Button::Likes);
+    assert_eq!(panel.data.streamer.selected, Some(original.len()));
+    assert_eq!(panel.data.streamer.edit.threshold, "80");
+    assert_eq!(panel.data.streamer.edit.cooldown, "4");
+    assert!(!panel.has_pending_actions());
+}
+
+#[test]
+fn gift_picker_search_keyboard_and_mouse_respect_the_underlying_draft() {
+    use winit::keyboard::{Key, NamedKey};
+    let mut panel = streamer_match();
+    press(&mut panel, Button::Tab(Page::Editor));
+    let untouched = panel.data.streamer.rows.clone();
+    press(&mut panel, Button::Browse(Source::Catalog));
+    assert_ne!(
+        dashboard_target(&panel, Button::Test),
+        Some(Target::Button(Button::Test))
+    );
+    let picker = |p: &CheatPanelState| {
+        p.data
+            .streamer
+            .dashboard
+            .picker
+            .as_ref()
+            .unwrap()
+            .visible()
+            .map(|g| g.description())
+            .collect::<Vec<_>>()
+    };
+    assert!(picker(&panel)[0].contains("Rose"));
+    press(&mut panel, Button::Turn(1));
+    assert!(!picker(&panel)[0].contains("Rose"));
+    panel.dashboard_text("dOuGh");
+    assert_eq!(picker(&panel).len(), 1);
+    assert!(picker(&panel)[0].contains("#5879"));
+    press(&mut panel, Button::ClearSearch);
+    panel.dashboard_text("#5655");
+    assert_eq!(picker(&panel).len(), 1);
+    press(&mut panel, Button::Pick(0));
+    assert_eq!(panel.data.streamer.selected, Some(0));
+    assert_eq!(panel.data.streamer.edit.gift, "#5655");
+    assert_eq!(panel.data.streamer.edit.count, "5");
+    press(&mut panel, Button::Browse(Source::Catalog));
+    panel.dashboard_text("no such gift");
+    assert!(picker(&panel).is_empty());
+    panel.dashboard_key(&Key::Named(NamedKey::Enter), None);
+    assert!(!panel.dashboard_key(&Key::Named(NamedKey::Escape), None));
+    assert!(panel.data.streamer.dashboard.picker.is_none());
+    assert_eq!(panel.data.streamer.edit.gift, "#5655");
+    press(&mut panel, Button::Browse(Source::Catalog));
+    panel.dashboard_text("5879");
+    panel.dashboard_key(&Key::Named(NamedKey::ArrowDown), None);
+    panel.dashboard_key(&Key::Named(NamedKey::Enter), None);
+    let s = &panel.data.streamer;
+    assert!(s.selected.is_none());
+    assert_eq!(s.edit.gift, "#5879");
+    assert_eq!(s.rows, untouched);
+    assert!(!panel.has_pending_actions());
+}
+
+#[test]
+fn recent_gifts_keep_unmapped_ids_and_live_prices_and_open_safe_drafts() {
+    let mut panel = streamer_match();
+    press(&mut panel, Button::Start);
+    acknowledge_start(&mut panel);
+    let s = &mut panel.data.streamer;
+    let now = Instant::now();
+    for id in 70000..70040 {
+        s.remember_gift(&Gift {
+            name: format!("Gift {id}"),
+            id: Some(id),
+            ..rose_gift(now)
+        });
+    }
+    assert_eq!(s.recent_gifts.len(), 30);
+    assert_eq!(s.recent_gifts.back().unwrap().id, Some(70010));
+    let feed = s.feed.clone().unwrap();
+    for (name, id, coins) in [
+        ("Doughnut", Some(5879), Some(31)),
+        ("Other", None, None),
+        ("", Some(5879), None),
+    ] {
+        let gift = Gift {
+            name: name.into(),
+            id,
+            coins,
+            ..rose_gift(now)
+        };
+        feed.lock()
+            .unwrap()
+            .events
+            .push_back(Event::Gift(gift, None));
+    }
+    assert!(s.poll(now, false).1.is_none());
+    assert_eq!(s.recent_gifts[0].name, "Doughnut");
+    assert_eq!(s.recent_gifts[0].coins, Some(31));
+    assert_eq!(s.recent_gifts[1].name, "Other");
+    assert_eq!(
+        s.recent_gifts.iter().filter(|c| c.id == Some(5879)).count(),
+        1
+    );
+    press(&mut panel, Button::Tab(Page::Editor));
+    for b in [
+        Button::Browse(Source::Catalog),
+        Button::Browse(Source::Recent),
+        Button::Likes,
+    ] {
+        assert_ne!(dashboard_target(&panel, b), Some(Target::Button(b)));
+        panel.data.stream_button(b);
+    }
+    assert!(panel.data.streamer.dashboard.picker.is_none());
+    press(&mut panel, Button::Stop);
+    press(&mut panel, Button::Tab(Page::Editor));
+    press(&mut panel, Button::UseLast);
+    assert_eq!(panel.data.streamer.edit.gift, "#5879");
+    assert!(panel.data.streamer.selected.is_none());
+    press(&mut panel, Button::Row(0));
+    press(&mut panel, Button::Browse(Source::Recent));
+    press(&mut panel, Button::Pick(1));
+    assert_eq!(panel.data.streamer.edit.gift, "Other");
+    assert!(panel.data.streamer.selected.is_none());
+    assert_eq!(panel.data.streamer.rows, presets::starter_set());
+    panel.reset_for_new_match();
+    assert!(panel.data.streamer.recent_gifts.is_empty());
+}
+
+#[test]
+fn gift_picker_and_tap_controls_fit_resized_windows_and_route_text_only_to_visible_fields() {
+    for size in [
+        WindowProfile::Details.minimum(),
+        (444, 532),
+        (888, 1064),
+        (700, 530),
+        (510, 970),
+    ] {
+        let mut panel = streamer_match();
+        press(&mut panel, Button::Tab(Page::Editor));
+        panel.dashboard_resized(size);
+        let click = |panel: &mut CheatPanelState, r: super::super::PanelRect, target| {
+            assert!(r.right() <= size.0 as f32 && r.bottom() <= size.1 as f32);
+            panel.dashboard_pointer(size, r.x + r.w / 2., r.y + r.h / 2.);
+            assert_eq!(panel.data.streamer.dashboard.hovered, Some(target));
+            panel.dashboard_click(true);
+            panel.dashboard_click(false);
+        };
+        let layout = Layout::new(size, &panel.data.streamer);
+        for b in [
+            Button::Browse(Source::Catalog),
+            Button::Pick(9),
+            Button::Likes,
+        ] {
+            click(&mut panel, layout.button(b), Target::Button(b));
+        }
+        for (field, input, expected) in [
+            (Field::Threshold, "x234567", "100234"),
+            (Field::Cooldown, "A02", "502"),
+        ] {
+            click(&mut panel, layout.field(field), Target::Field(field));
+            assert_eq!(panel.dashboard_ime_rect(size), Some(layout.field(field)));
+            panel.dashboard_text(input);
+            assert_eq!(panel.data.streamer.edit.field(field), expected);
+        }
+        assert!(panel.data.streamer.edit.gift.is_empty());
+    }
+}
+
+#[test]
+fn viewer_gifts_distinguish_same_named_gifts_in_presets_chat_and_deliveries() {
+    let mut panel = streamer_match();
+    let s = &mut panel.data.streamer;
+    let base = s.rows[0].clone();
+    for (key, count) in [("#6246", 1), ("#16709", 2), ("#5655", 3), ("#5879", 4)] {
+        s.rows.push(Preset {
+            gift: key.into(),
+            count,
+            ..base.clone()
+        });
+    }
+    s.select_mode(Mode::Custom);
+    panel.refresh_gift_guide();
+    let s = &panel.data.streamer;
+    let guide = s.guide_text();
+    for (i, label) in [
+        "#6246 Thumbs Up",
+        "#16709 Thumbs Up",
+        "#5655 Rose",
+        "Doughnut",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(s.trigger_label(&s.rows[i + 4]), *label);
+        assert!(guide.contains(label));
+    }
+
+    press(&mut panel, Button::Start);
+    acknowledge_start(&mut panel);
+    let s = &mut panel.data.streamer;
+    let mut now = Instant::now();
+    for (id, count) in [(6246, 1), (16709, 2)] {
+        let gift = Gift {
+            name: "Thumbs Up".into(),
+            id: Some(id),
+            ..rose_gift(now)
+        };
+        s.feed
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Event::Gift(gift, None));
+        let delivery = s.poll(now, false).1.unwrap();
+        assert_eq!(delivery.gift, format!("#{id} Thumbs Up"));
+        assert_eq!(delivery.count, count);
+        now += GAP;
     }
 }

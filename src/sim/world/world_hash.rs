@@ -290,6 +290,15 @@ impl Simulation {
                 "bridges",
                 job(|h| {
                     hash_bridge_state(&self.map.bridge_state, h);
+                    if let Some(spans) = self
+                        .map
+                        .resolved_terrain
+                        .as_ref()
+                        .and_then(|t| t.bridge_spans())
+                    {
+                        b"elevated-spans-v1".hash(h);
+                        spans.state().hash(h);
+                    }
                     self.map.pending_bridge_collapses.hash_state(h);
                     // The resolved terrain is derived and stays out; the
                     // real cells' saved bridge flags are folded once, from
@@ -873,7 +882,9 @@ fn entity_targets_dummy(
         .chain(entity.navigation.nav_queue().iter().copied())
         .chain(entity.navigation.nav_list().iter().copied())
         .any(|target| match target {
-            NavTargetRef::Cell { rx, ry } => keeps_dummy(TargetKind::Cell(rx, ry)),
+            NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
+                keeps_dummy(TargetKind::Cell(rx, ry))
+            }
             _ => false,
         })
 }
@@ -1197,8 +1208,12 @@ fn hash_houses<'a>(
             crate::rules::vera_ai::AiProfile::Vera => b"house-vera-ai-v1".hash(hasher),
             crate::rules::vera_ai::AiProfile::Adaptive => b"house-vera-adaptive-v1".hash(hasher),
         }
-        // Include the controller from launch, so a pre-commander or pre-virtual-purifier
-        // replay with Brutal VERA seats is caught by the startup hash check.
+        // Distinguish harvest rules before the first deposit. Older
+        // recordings keep their original startup hash.
+        let policy = session.rule_policy();
+        if house.commander_uses_player_rules(policy) && policy.vera_player_harvest() {
+            b"vera-player-harvest-v1".hash(hasher);
+        }
         if computers && house.plays_commander() {
             b"house-recorded-commander-v1".hash(hasher);
             house

@@ -4539,7 +4539,7 @@ impl<'a> StandardSeatView<'a> {
                     && sim.entities().is_alive(id)
                     && owner_active
                     && not_busy
-                    && crate::sim::production::can_sell_building(sim, self.rules, id);
+                    && sim.can_sell_building(self.rules, id);
                 (i64::from(sellable), Status::Ok)
             }
             "CanRepackYard" => {

@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
-use crate::sim::components::{DriveCoord, TrackProgress};
+use crate::sim::components::{DriveCoord, NavTargetRef, TrackProgress};
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::PerCellReason;

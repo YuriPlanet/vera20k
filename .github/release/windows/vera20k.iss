@@ -198,8 +198,6 @@ Source: "LICENSE-DXC.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; Every language but English and the fonts behind them. Deleting a language's
 ; files removes it from the game until the next update.
 Source: "languages\*"; DestDir: "{app}\languages"; Flags: ignoreversion
-; On first start the game imports this ZIP into the player's Mods directory.
-Source: "BundledMods\VERA20kExtended.zip"; DestDir: "{app}\BundledMods"; Flags: ignoreversion
 Source: "Terrain\vera_ice.mix"; DestDir: "{app}\Terrain"; Flags: ignoreversion
 Source: "Terrain\vera_ice_tiles.ini"; DestDir: "{app}\Terrain"; Flags: ignoreversion
 ; The player's map folder can already contain an edited copy.
@@ -227,6 +225,9 @@ Type: files; Name: "{autodesktop}\VERA.lnk"
 ; Releases before the Bink decoder and xBR scaler moved to the GPLv3 installed
 ; the LGPL's text, which no file is under now.
 Type: files; Name: "{app}\LGPL-2.1-or-later.txt"
+; Retire the old installer archive. The player's copies live in Mods.
+Type: files; Name: "{app}\BundledMods\VERA20kExtended.zip"
+Type: dirifempty; Name: "{app}\BundledMods"
 ; The folder is the release's, so a language it no longer has does not stay.
 Type: filesandordirs; Name: "{app}\languages"
 
@@ -889,7 +890,6 @@ begin
   AppendReadySection(Result, CustomMessage('ReadyFiles') + NewLine +
     Space + 'vera20k.exe, dxcompiler.dll, VERA.INI.example, README.txt' + NewLine +
     Space + 'LICENSE-GPL, LICENSE-DXC.txt, THIRD_PARTY_LICENSES.html, languages' + NewLine +
-    Space + 'BundledMods\VERA20kExtended.zip' + NewLine +
     Space + 'Maps\Arctic_Circle_16_Ice_Passages.map' + NewLine +
     Space + 'Terrain\vera_ice.mix, Terrain\vera_ice_tiles.ini', NewLine);
   if FileExists(AddBackslash(WizardDirValue()) + 'VERA.INI') then

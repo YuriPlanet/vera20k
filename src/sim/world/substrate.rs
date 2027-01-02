@@ -363,6 +363,7 @@ impl ObjectSubstrate {
             b"raw-dummy-occupation-v1".hash(hasher);
             dummy.hash(hasher);
         }
+        self.raw_cell_occupation.hash_elevated(hasher);
         let entry_count = self.raw_cell_occupation.entry_count();
         if entry_count == 0 {
             return;

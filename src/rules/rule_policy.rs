@@ -110,6 +110,7 @@ impl RulePolicy {
     const ALLOWS_MANUAL_ALLIANCES: u64 = 1 << 32;
     const VERA_COMMANDER_PLAYER_RULES: u64 = 1 << 33;
     const BOT_SEAT_PLAYER_ECONOMY: u64 = 1 << 34;
+    const VERA_PLAYER_HARVEST: u64 = 1 << 35;
 
     pub const fn stock_campaign() -> Self {
         Self { flags: 0 }
@@ -141,6 +142,7 @@ impl RulePolicy {
             .with_uses_ai_economy(true)
             .with_vera_commander_player_rules(true)
             .with_bot_seat_player_economy(true)
+            .with_vera_player_harvest(true)
             .with_runs_ai_strategy(true)
             .with_uses_house_team_rules(true)
             .with_uses_campaign_discovery(false)
@@ -238,10 +240,17 @@ impl RulePolicy {
         self.with_flag(Self::USES_AI_ECONOMY, enabled)
     }
 
-    /// New Brutal VERA games use the player's starting cash, sale refunds,
-    /// combat and production rules (with `[VeraAIBrain] VirtualPurifiers=`
-    /// on ore and gems deposits). Older saves and recorded launches retain
-    /// their original rules.
+    /// New VERA games pay the player rate for ore and gems. Earlier
+    /// recordings keep the income rules active when they started.
+    pub const fn vera_player_harvest(self) -> bool {
+        self.has_flag(Self::VERA_PLAYER_HARVEST)
+    }
+
+    pub const fn with_vera_player_harvest(self, enabled: bool) -> Self {
+        self.with_flag(Self::VERA_PLAYER_HARVEST, enabled)
+    }
+
+    /// Whether the commander uses player starting cash, refunds, combat and production rules.
     pub const fn vera_commander_player_rules(self) -> bool {
         self.has_flag(Self::VERA_COMMANDER_PLAYER_RULES)
     }

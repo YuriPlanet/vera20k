@@ -374,15 +374,6 @@ impl App {
             });
         let mut game_config = startup_asset_or_error(game_config, &mut main_menu_shell_error);
         if let Some(config) = &game_config {
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            if let Some(dir) = std::env::current_exe().ok().and_then(|exe| {
-                crate::util::platform_dir::packaged_resource_dir(exe.parent()?, "BundledMods")
-            }) && let Err(error) = crate::util::mod_package::install_bundled_mod(
-                &config.paths.mods_dir(),
-                &dir.join("VERA20kExtended.zip"),
-            ) {
-                log::warn!("Could not install the optional VERA20k Extended mod: {error}");
-            }
             let maps_dir = config.paths.downloaded_maps_dir();
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             if let Err(error) = crate::map::installed::install_desktop_map(&maps_dir) {
@@ -443,6 +434,8 @@ impl App {
             options_load.startup_shell_screen,
         );
         let mut options_profile = options_load.retained_profile;
+        #[cfg(target_os = "horizon")]
+        crate::util::logging::set_horizon_diagnostic_logs(options_profile.diagnostic_logs());
         // RA2 mode holds for the whole launch, as the mod does: an online room's
         // pinned edition overrides `-ra2` and VERA.INI's saved edition; outside
         // a room, the `-ra2` switch or saved edition applies before any archive

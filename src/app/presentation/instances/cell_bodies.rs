@@ -41,8 +41,8 @@ pub(crate) fn submit_cell_body_sweep(
     instances: &mut Vec<SpriteInstance>,
     draws: &mut Vec<CellBodyDraw>,
 ) {
-    // One body per cell, so no two keys tie.
-    bodies.sort_unstable_by_key(|body| cell_sweep_key(body.cell.0, body.cell.1));
+    // Preserve low-to-high span order for shared anchors.
+    bodies.sort_by_key(|body| cell_sweep_key(body.cell.0, body.cell.1));
     let unshaped = |body: &&CellBody| body.draw.render_z == RenderZPolicy::None;
     let painted = bodies.iter().rev().filter(unshaped);
     let swept = bodies.iter().filter(|body| !unshaped(body));

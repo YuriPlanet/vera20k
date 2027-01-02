@@ -81,6 +81,7 @@ pub enum MapError {
     TilesetOrdinalOverflow { ordinal: u32, maximum: u32 },
     WrappedMapWorkLimit,
     InvalidTransferContent(&'static str),
+    BridgeSpans(String),
     Io(std::io::Error),
 }
 
@@ -123,6 +124,7 @@ impl std::fmt::Display for MapError {
             MapError::InvalidTransferContent(reason) => {
                 write!(f, "Invalid transferred map: {reason}")
             }
+            MapError::BridgeSpans(e) => write!(f, "Invalid elevated bridges: {e}"),
             MapError::Io(e) => write!(f, "IO error: {}", e),
         }
     }
@@ -442,6 +444,13 @@ impl MapFile {
             entries: overlays,
             data: overlay_data,
         } = overlay::parse_overlay_packs(&ini, header.cell_grid(), wide_overlay_pack);
+        if let Some(spans) = crate::map::bridge_spans::BridgeSpans::parse(&ini, &header)
+            .map_err(MapError::BridgeSpans)?
+        {
+            spans
+                .validate_map(&overlays, &iso_map_pack.cells, header.level as i8)
+                .map_err(MapError::BridgeSpans)?;
+        }
         let terrain_objects: Vec<TerrainObject> =
             overlay::parse_terrain_objects(&ini, basic.new_ini_format.unwrap_or(0));
         let smudges: Vec<MapSmudgeEntry> = parse_map_smudges(&ini);

@@ -867,11 +867,11 @@ pub(super) fn cloak_field_ai_step(
     id: u64,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return;
     };
     // With stock rules a unit without cloak state never needs a cell lookup.
-    let state = match entities.cloak(id) {
+    let state = match entities.cloak_at(slot) {
         Some(cloak) => cloak.state(),
         None if fog.cloaked_by_houses().is_empty() => return,
         None => 0,
@@ -1245,7 +1245,7 @@ pub(super) fn tick_stock_cloak_producer(
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
     let category = entity.category();
@@ -1261,6 +1261,7 @@ pub(super) fn tick_stock_cloak_producer(
     let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
         return;
     };
+    let cloak = sim.substrate.entities.cloak_at(slot);
     if category.is_structure() {
         let field_due = object.cloak_generator && object.cloak_radius_in_cells > 0 && {
             let field = entity.building.gap_generator.cloak_field();
@@ -1271,12 +1272,7 @@ pub(super) fn tick_stock_cloak_producer(
                     && entity.building.building_last_operational.is_operational()
                     && entity.building_art.stuff_enabled())
         };
-        if cloak_virtual_ticks(
-            entity,
-            sim.substrate.entities.cloak(id),
-            object,
-            rules.ares(),
-        ) {
+        if cloak_virtual_ticks(entity, cloak, object, rules.ares()) {
             let frame = sim.session.binary_frame() as i32;
             sim.substrate.entities.install_cloak_state(id, frame, false);
             tick_building_cloak(sim, id, rules, registry, effects);
@@ -1300,12 +1296,7 @@ pub(super) fn tick_stock_cloak_producer(
         }
         return;
     }
-    if !cloak_virtual_ticks(
-        entity,
-        sim.substrate.entities.cloak(id),
-        object,
-        rules.ares(),
-    ) {
+    if !cloak_virtual_ticks(entity, cloak, object, rules.ares()) {
         return;
     }
 

@@ -445,6 +445,60 @@ fn composite_split_uses_live_raw_bridge_terms_and_native_on_bridge() {
 }
 
 #[test]
+fn bridge_crossing_occludes_the_lower_turret_but_keeps_the_upper_vehicle() {
+    use crate::map::bridge_spans::BridgeSpans;
+    use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+    use crate::render::native_z::{
+        SHP_DRAW_Z_ADJUST_PX, ZGradient, ground_anchored_z_adjust, pack_voxel_z_gradient,
+        sprite_row_z, voxel_depth_region,
+    };
+    use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
+
+    let mut rt = runtime();
+    let vehicle = entity(&mut rt, "CUSTOM", EntityCategory::Unit);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,12,16,20,16,4\n2=Concrete,Y,16,12,16,20,8",
+    );
+    let spans = BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+        .unwrap()
+        .unwrap();
+    let mut terrain = test_grid(32, 32, test_flat_cell);
+    terrain.install_bridge_spans(spans);
+    rt.simulation.install_resolved_terrain_for_new_map(terrain);
+    with_record_on_bridge(Some(&rt), &vehicle, true, |world, record| {
+        let depth = |x: i32, level| {
+            let point = [
+                x * 256 + 128,
+                16 * 256 + 128,
+                level * GROUND_LEVEL_HEIGHT_LEPTONS,
+            ];
+            super::unit_depth(world, record, true, Some(point))
+        };
+        assert!(!depth(12, 4).split);
+        assert!(depth(13, 4).split, "the turret enters before the centre");
+        assert!(!depth(16, 8).split);
+
+        // A 50-row composite gains more than four levels of depth at its
+        // top if the bottom-seeded vertical walk runs through the turret.
+        let lower = depth(16, 4);
+        let gradient = pack_voxel_z_gradient(ZGradient::Vertical, lower.split);
+        let deck = |level, row| {
+            let adjust = ground_anchored_z_adjust(level, SHP_DRAW_Z_ADJUST_PX);
+            sprite_row_z(ZGradient::Flat, 100, 50, adjust, row)
+        };
+        for row in 0..50 {
+            let r = voxel_depth_region([100, 50], gradient, lower.z_adjust, 100 + row, [0, 720])
+                .unwrap();
+            let z = sprite_row_z(r.gradient, r.top, r.height, r.z_adjust, 100 + row - r.top);
+            assert!(z > deck(8, row), "row {row} leaked onto the upper road");
+            if row < 34 {
+                assert!(z < deck(4, row), "row {row} sank into its own road");
+            }
+        }
+    });
+}
+
+#[test]
 fn interpolated_voxel_split_waits_for_the_displayed_bridge_cell() {
     let mut rt = runtime();
     let mut ship = entity(&mut rt, "TANK", EntityCategory::Unit);

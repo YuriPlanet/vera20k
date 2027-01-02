@@ -56,6 +56,592 @@ fn build_sim() -> (Simulation, RuleSet) {
     (sim, rules)
 }
 
+#[test]
+fn elevated_bridge_hut_repairs_only_its_bound_span_and_consumes_engineer() {
+    use super::bridge_orchestrator::{
+        bridge_hut_can_repair, dispatch_bridge_collapse_from_hut, ready_engineer,
+        ready_repair_fixture, repair_frame,
+    };
+    use crate::map::bridge_spans::{BridgeSpans, SpanId};
+    let (mut sim, rules, registry, hut) = ready_repair_fixture(None);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,18,16,23,16,4\n2=Wood,Y,20,12,20,21,8\n[VERABridgeHuts]\n0=16,15,1,Start\n1=16,14,2,Start\n[VERABridgeSections]\n1.2=Missing\n2.4=Missing",
+    );
+    let spans = BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+        .unwrap()
+        .unwrap();
+    let t = sim.map.resolved_terrain.as_mut().unwrap();
+    t.install_bridge_spans(spans);
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        t,
+        true,
+        300,
+        (16, 16),
+    ));
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(!bridge_hut_can_repair(&sim, (17, 15)));
+    let before = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .bridge_spans()
+        .unwrap()
+        .state()
+        .clone();
+    dispatch_bridge_collapse_from_hut(&mut sim, &rules, (17, 15));
+    assert_eq!(
+        sim.map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .bridge_spans()
+            .unwrap()
+            .state(),
+        &before
+    );
+    assert!(bridge_hut_can_repair(&sim, (16, 15)));
+    let engineer = ready_engineer(&mut sim, &rules, &registry, hut);
+    assert!(repair_frame(&mut sim, &rules, &registry).bridge_state_changed);
+    assert!(sim.substrate.entities.get(engineer).is_none());
+    assert!(!bridge_hut_can_repair(&sim, (16, 15)));
+    assert!(bridge_hut_can_repair(&sim, (16, 14)));
+    let t = sim.map.resolved_terrain.as_ref().unwrap();
+    assert_eq!(t.deck_at_level((20, 16), 4), Some(4));
+    assert_eq!(t.deck_at_level((20, 16), 8), None);
+    assert!(dispatch_bridge_collapse_from_hut(
+        &mut sim,
+        &rules,
+        (16, 15)
+    ));
+    let spans = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .bridge_spans()
+        .unwrap();
+    assert!(spans.broken(SpanId(1)));
+    assert!(spans.broken(SpanId(2)));
+    assert_eq!(spans.changes().len(), 5);
+}
+
+#[test]
+fn elevated_bridge_impact_and_raw_reservations_are_separate_by_level() {
+    use crate::map::bridge_spans::BridgeSpans;
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::movement::locomotor::MovementLayer::Bridge;
+    use crate::sim::occupancy::RawCellKey;
+    let (mut sim, rules, _, _) = super::bridge_orchestrator::ready_repair_fixture(None);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,18,16,23,16,4\n2=Wood,Y,20,12,20,21,8",
+    );
+    let mut pristine = sim.map.resolved_terrain.clone().unwrap();
+    pristine.install_bridge_spans(
+        BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+            .unwrap()
+            .unwrap(),
+    );
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        &pristine,
+        true,
+        300,
+        (16, 16),
+    ));
+    sim.map.resolved_terrain = Some(pristine.clone());
+    let raw = &mut sim.substrate.raw_cell_occupation;
+    let key = |level| RawCellKey::Deck(20, 16, level);
+    raw.write_occupant(key(4), Bridge, 0x20, None, true);
+    raw.write_occupant(key(8), Bridge, 0x20, None, true);
+    raw.write_occupant(key(4), Bridge, 0x20, None, false);
+    assert_eq!(raw.bits_at(key(4), Bridge), 0);
+    assert_eq!(raw.bits_at(key(8), Bridge), 0x20);
+    let mut event = BridgeDamageEvent {
+        rx: 20,
+        ry: 16,
+        damage: 301,
+        warhead_ref: sim.interner.intern("SA"),
+        is_ion_cannon: true,
+        impact_z_leptons: 0,
+    };
+    use super::bridge_orchestrator::apply_bridge_damage_events;
+    assert!(!apply_bridge_damage_events(&mut sim, &rules, &[event]));
+    event.impact_z_leptons = 416;
+    assert!(apply_bridge_damage_events(&mut sim, &rules, &[event]));
+    let saved = crate::util::save_codec::serialize(sim.map.bridge_state.as_ref().unwrap()).unwrap();
+    let restored: BridgeRuntimeState = crate::util::save_codec::deserialize(&saved).unwrap();
+    assert!(restored.restore_spans(&mut pristine));
+    assert_eq!(pristine.deck_at_level((20, 16), 4), None);
+    assert_eq!(pristine.deck_at_level((20, 16), 8), Some(8));
+    assert!(restored.endpoint_records().last().unwrap().active);
+}
+
+#[test]
+fn elevated_bridge_engineer_crosses_under_a_higher_span_without_switching_decks() {
+    use super::bridge_orchestrator::repair_frame;
+    use crate::map::bridge_spans::BridgeSpans;
+    let (mut sim, rules, registry, _) = super::bridge_orchestrator::ready_repair_fixture(None);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,13,18,19,18,4\n2=Wood,Y,16,16,16,20,8",
+    );
+    let t = sim.map.resolved_terrain.as_mut().unwrap();
+    for (x, y, z) in [(12, 18, 4), (20, 18, 4), (16, 15, 8), (16, 21, 8)] {
+        t.cell_mut_for_test(x, y).unwrap().level = z;
+    }
+    t.install_bridge_spans(
+        BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+            .unwrap()
+            .unwrap(),
+    );
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        t,
+        true,
+        300,
+        (16, 16),
+    ));
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    let id = sim
+        .spawn_object("ENGINEER", "Americans", 12, 18, 0, &rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: id,
+            target_rx: 20,
+            target_ry: 18
+        },
+        Some(&rules)
+    ));
+    let mut crossed = false;
+    for _ in 0..400 {
+        repair_frame(&mut sim, &rules, &registry);
+        let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
+        let p = entity.position;
+        if (13..=19).contains(&p.rx()) {
+            assert!(status.on_bridge(), "{p:?}");
+            assert_eq!(p.z(), 4, "{p:?}");
+            assert_eq!(p.exact_z_leptons(), Some(416), "{p:?}");
+            crossed |= p.rx() == 16;
+        }
+        if (p.rx(), p.ry()) == (20, 18) {
+            assert!(!status.on_bridge());
+            assert!(crossed);
+            return;
+        }
+    }
+    panic!(
+        "engineer did not finish crossing: {:?}",
+        sim.substrate.entities.get(id).unwrap().position
+    );
+}
+
+use super::entry_test_fixture::crossing_fixture;
+
+#[test]
+fn elevated_bridge_orders_roundtrip_and_stop_on_the_selected_deck() {
+    use super::bridge_orchestrator::repair_frame;
+    use crate::sim::command::{MEGAMISSION_SECONDARY_VALUE_OFFSET, MegaMissionRecord};
+    let (mut sim, rules, registry) = crossing_fixture();
+    let owner = sim.interner.intern("Americans");
+    for (x, y, level) in [(16, 13, 8), (12, 18, 4)] {
+        let id = sim
+            .spawn_object("MTNK", "Americans", x, y, 0, &rules)
+            .unwrap();
+        let order = Command::MoveToDeck {
+            entity_id: id,
+            target_rx: 16,
+            target_ry: 18,
+            level,
+        };
+        let record = sim.encode_megamission_record(owner, &order).unwrap();
+        assert_eq!(
+            sim.decode_native_command_record(&record, 0)
+                .unwrap()
+                .payload,
+            order
+        );
+        let mut bad = record.clone();
+        bad.payload_mut()[MEGAMISSION_SECONDARY_VALUE_OFFSET] = 128;
+        assert!(MegaMissionRecord::decode(&bad).is_none());
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::SynchronizedRecord { record },
+            Some(&rules)
+        ));
+        assert_eq!(
+            sim.substrate.entities.get(id).unwrap().navigation.nav_com(),
+            Some(NavTargetRef::Deck {
+                rx: 16,
+                ry: 18,
+                level
+            })
+        );
+        for _ in 0..250 {
+            repair_frame(&mut sim, &rules, &registry);
+        }
+        let actor = sim.substrate.entities.get(id).unwrap();
+        let p = actor.position;
+        assert_eq!((p.rx(), p.ry(), i16::from(p.z())), (16, 18, level));
+        assert!(actor.navigation.nav_com().is_none());
+    }
+}
+
+#[test]
+fn elevated_bridge_engineer_retains_a_lower_deck_destination() {
+    use super::bridge_orchestrator::repair_frame;
+    let (mut sim, rules, registry) = crossing_fixture();
+    let id = sim
+        .spawn_object("ENGINEER", "Americans", 12, 18, 0, &rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::MoveToDeck {
+            entity_id: id,
+            target_rx: 16,
+            target_ry: 18,
+            level: 4,
+        },
+        Some(&rules)
+    ));
+    let actor = sim.substrate.entities.get(id).unwrap();
+    let saved = crate::util::save_codec::serialize(&actor.navigation).unwrap();
+    let restored: crate::sim::movement::navcom::NavigationState =
+        crate::util::save_codec::deserialize(&saved).unwrap();
+    assert_eq!(
+        restored.nav_com(),
+        Some(NavTargetRef::Deck {
+            rx: 16,
+            ry: 18,
+            level: 4
+        })
+    );
+    for _ in 0..320 {
+        repair_frame(&mut sim, &rules, &registry);
+    }
+    let actor = sim.substrate.entities.get(id).unwrap();
+    let p = actor.position;
+    assert_eq!((p.rx(), p.ry(), p.z()), (16, 18, 4));
+    assert!(sim.substrate.entities.on_bridge(id));
+    assert!(actor.navigation.nav_com().is_none());
+}
+
+#[test]
+fn elevated_bridge_stale_order_does_not_redirect_to_other_deck() {
+    use super::bridge_orchestrator::apply_bridge_damage_events;
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    let (mut sim, rules, _) = crossing_fixture();
+    let id = sim
+        .spawn_object("MTNK", "Americans", 12, 18, 0, &rules)
+        .unwrap();
+    let go = |level| Command::MoveToDeck {
+        entity_id: id,
+        target_rx: 16,
+        target_ry: 18,
+        level,
+    };
+    assert!(!sim.apply_command("Americans", &go(6), Some(&rules)));
+    assert!(!sim.apply_command(
+        "Americans",
+        &Command::MoveToDeck {
+            entity_id: id,
+            target_rx: 16,
+            target_ry: 16,
+            level: 4,
+        },
+        Some(&rules)
+    ));
+    assert!(sim.apply_command("Americans", &go(4), Some(&rules)));
+    let hit = BridgeDamageEvent {
+        rx: 16,
+        ry: 18,
+        damage: 301,
+        warhead_ref: sim.interner.intern("SA"),
+        is_ion_cannon: true,
+        impact_z_leptons: 832,
+    };
+    assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+    assert!(!sim.apply_command("Americans", &go(8), Some(&rules)));
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().navigation.nav_com(),
+        Some(NavTargetRef::Deck {
+            rx: 16,
+            ry: 18,
+            level: 4
+        })
+    );
+}
+
+fn tank_aiming_at(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    (x, y): (u16, u16),
+    (rx, ry): (u16, u16),
+) -> u64 {
+    let tank = sim
+        .spawn_object("MTNK", "Americans", x, y, 0, rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(tank)
+        .unwrap()
+        .set_for_test(Some(crate::sim::combat::TargetKind::Cell(rx, ry)));
+    tank
+}
+
+#[test]
+fn elevated_bridge_force_fire_detaches_only_when_the_targeted_deck_breaks() {
+    use super::bridge_orchestrator::apply_bridge_damage_events;
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::combat::TargetKind;
+    let (mut sim, rules, _) = crossing_fixture();
+    let tank = tank_aiming_at(&mut sim, &rules, (16, 13), (16, 18));
+    let nearby = tank_aiming_at(&mut sim, &rules, (12, 18), (15, 18));
+    let mut hit = BridgeDamageEvent {
+        rx: 16,
+        ry: 18,
+        damage: 301,
+        warhead_ref: sim.interner.intern("SA"),
+        is_ion_cannon: false,
+        impact_z_leptons: 0,
+    };
+    for height in [0, 832] {
+        hit.impact_z_leptons = height;
+        assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+        assert_eq!(
+            sim.substrate.entities.attack_target(tank).unwrap().target(),
+            Some(TargetKind::Cell(16, 18))
+        );
+    }
+    assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+    assert_eq!(sim.substrate.entities.attack_target_of(tank), None);
+    assert_eq!(sim.substrate.entities.attack_target_of(nearby), None);
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    assert_eq!(terrain.deck_at_level((16, 18), 8), None);
+    assert_eq!(terrain.deck_at_level((16, 18), 4), Some(4));
+}
+
+#[test]
+fn elevated_bridge_lower_collapse_keeps_force_fire_on_the_standing_upper_deck() {
+    use super::bridge_orchestrator::{
+        apply_bridge_damage_events, dispatch_bridge_collapse_from_hut,
+    };
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::combat::TargetKind;
+    for sabotage in [false, true] {
+        let (mut sim, rules, _) = crossing_fixture();
+        let upper = tank_aiming_at(&mut sim, &rules, (16, 13), (16, 18));
+        let lower = tank_aiming_at(&mut sim, &rules, (12, 18), (13, 18));
+        if sabotage {
+            assert!(dispatch_bridge_collapse_from_hut(
+                &mut sim,
+                &rules,
+                (12, 15)
+            ));
+        } else {
+            let hit = BridgeDamageEvent {
+                rx: 16,
+                ry: 18,
+                damage: 301,
+                warhead_ref: sim.interner.intern("SA"),
+                is_ion_cannon: true,
+                impact_z_leptons: 416,
+            };
+            assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+        }
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        assert_eq!(terrain.deck_at_level((16, 18), 4), None);
+        assert_eq!(
+            crate::sim::projectile::cell_target_coord(Some(terrain), 16, 18).z,
+            832
+        );
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(upper),
+            Some(TargetKind::Cell(16, 18))
+        );
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(lower),
+            (!sabotage).then_some(TargetKind::Cell(13, 18))
+        );
+    }
+}
+
+fn start_lower_crossing(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    registry: &crate::rules::overlay_types::OverlayTypeRegistry,
+) -> (u64, u64) {
+    use super::bridge_orchestrator::repair_frame;
+    // Park a tank on the upper row first. The lower mover must be able
+    // to enter that very same cell, including its reservation.
+    let upper = sim
+        .spawn_object("MTNK", "Americans", 16, 13, 0, rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: upper,
+            target_rx: 16,
+            target_ry: 18
+        },
+        Some(rules)
+    ));
+    for _ in 0..250 {
+        repair_frame(sim, rules, registry);
+    }
+    let parked = sim.substrate.entities.get(upper).unwrap().position;
+    assert_eq!((parked.rx(), parked.ry(), parked.z()), (16, 18, 8));
+    assert!(sim.substrate.entities.on_bridge(upper));
+    let id = sim
+        .spawn_object("MTNK", "Americans", 12, 18, 0, rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: id,
+            target_rx: 20,
+            target_ry: 18
+        },
+        Some(rules)
+    ));
+    (upper, id)
+}
+
+#[test]
+fn elevated_bridge_collapse_catches_incoming_tank_on_the_reserved_deck() {
+    use super::bridge_orchestrator::{apply_bridge_damage_events, repair_frame};
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::{at_coord::AtCoordQuery, locomotor::MovementLayer};
+    use crate::sim::occupancy::RawCellKey;
+    let (mut sim, rules, registry) = crossing_fixture();
+    let (upper, lower) = start_lower_crossing(&mut sim, &rules, &registry);
+    let reserved = |sim: &Simulation, level| {
+        sim.substrate
+            .raw_cell_occupation
+            .bits_at(RawCellKey::Deck(16, 18, level), MovementLayer::Bridge)
+    };
+    for _ in 0..500 {
+        repair_frame(&mut sim, &rules, &registry);
+        let actor = sim.substrate.entities.get(lower).unwrap();
+        if actor.position.rx() >= 16
+            || reserved(&sim, 4) == 0
+            || !AtCoordQuery::from_entity(actor)
+                .is_some_and(|q| q.matches(DriveCoord::cell(16, 18, 416)))
+        {
+            continue;
+        }
+        let upper_bits = reserved(&sim, 8);
+        assert_ne!(upper_bits, 0, "the parked tank still owns the upper cell");
+        let hit = BridgeDamageEvent {
+            rx: 16,
+            ry: 18,
+            damage: 301,
+            warhead_ref: sim.interner.intern("SA"),
+            is_ion_cannon: true,
+            impact_z_leptons: 416,
+        };
+        assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+        assert!(
+            sim.substrate
+                .entities
+                .get_with_hot(lower)
+                .is_none_or(|(_, h)| !h.status().is_object_alive() || h.health().current() <= 0),
+            "incoming tank survived the loss of its reserved deck"
+        );
+        assert_eq!(reserved(&sim, 4), 0);
+        assert_eq!(reserved(&sim, 8), upper_bits);
+        let parked = sim.substrate.entities.get(upper).unwrap();
+        assert!(sim.substrate.entities.on_bridge(upper));
+        assert!(!parked.is_falling_down());
+        assert_eq!(parked.position.z(), 8);
+        return;
+    }
+    panic!("lower tank never reserved the crossing from the previous cell");
+}
+
+#[test]
+fn elevated_bridge_falling_tank_releases_its_next_deck_cell() {
+    use super::bridge_orchestrator::{apply_bridge_damage_events, repair_frame};
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::movement::locomotor::MovementLayer;
+    use crate::sim::occupancy::RawCellKey;
+    let (mut sim, rules, registry) = crossing_fixture();
+    let (upper, lower) = start_lower_crossing(&mut sim, &rules, &registry);
+    let reserved = |sim: &Simulation, x, z| {
+        sim.substrate
+            .raw_cell_occupation
+            .bits_at(RawCellKey::Deck(x, 18, z), MovementLayer::Bridge)
+    };
+    for _ in 0..500 {
+        repair_frame(&mut sim, &rules, &registry);
+        let p = sim.substrate.entities.get(lower).unwrap().position;
+        if (p.rx(), p.ry()) != (16, 18) || reserved(&sim, 17, 4) == 0 {
+            continue;
+        }
+        let hit = BridgeDamageEvent {
+            rx: 16,
+            ry: 18,
+            damage: 301,
+            warhead_ref: sim.interner.intern("SA"),
+            is_ion_cannon: true,
+            impact_z_leptons: 416,
+        };
+        assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+        assert!(sim.substrate.entities.get(lower).unwrap().is_falling_down());
+        assert!(sim.substrate.entities.on_bridge(upper));
+        assert_ne!(reserved(&sim, 16, 8), 0);
+        assert_eq!(reserved(&sim, 16, 4), 0);
+        assert_eq!(reserved(&sim, 17, 4), 0);
+        return;
+    }
+    panic!("lower tank never reserved the row beyond the crossing");
+}
+
+#[test]
+fn elevated_bridge_driving_and_collapse_preserve_the_other_level() {
+    use super::bridge_orchestrator::{apply_bridge_damage_events, repair_frame};
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    let (mut sim, rules, registry) = crossing_fixture();
+    let (upper, id) = start_lower_crossing(&mut sim, &rules, &registry);
+    let parked = sim.substrate.entities.get(upper).unwrap().position;
+    let mut crossed = false;
+    for _ in 0..500 {
+        repair_frame(&mut sim, &rules, &registry);
+        let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
+        let p = entity.position;
+        if (13..=19).contains(&p.rx()) {
+            assert!(status.on_bridge(), "{p:?}");
+            assert_eq!(p.z(), 4, "{p:?}");
+        }
+        if p.rx() == 16 && !crossed {
+            assert_eq!(p.ry(), parked.ry());
+            let hit = BridgeDamageEvent {
+                rx: 16,
+                ry: p.ry(),
+                damage: 301,
+                warhead_ref: sim.interner.intern("SA"),
+                is_ion_cannon: true,
+                impact_z_leptons: 832,
+            };
+            assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+            assert!(sim.substrate.entities.get(upper).unwrap().is_falling_down());
+            assert!(!sim.substrate.entities.on_bridge(upper));
+            assert!(!sim.substrate.entities.get(id).unwrap().is_falling_down());
+            assert!(sim.substrate.entities.on_bridge(id));
+            crossed = true;
+        }
+        if (p.rx(), p.ry()) == (20, 18) {
+            assert!(!sim.substrate.entities.on_bridge(id));
+            assert!(crossed);
+            return;
+        }
+    }
+    panic!(
+        "tank did not finish crossing: {:?}",
+        sim.substrate.entities.get(id).unwrap().position
+    );
+}
+
 fn build_ordinary_c4_sim(
     overlay: crate::rules::overlay_types::OverlayId,
 ) -> (

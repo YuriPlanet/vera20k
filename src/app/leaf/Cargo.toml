@@ -37,6 +37,7 @@ wasm = [
     "dep:web-sys",
     "getrandom/wasm_js",
 ]
+wasm-net = ["wasm"]
 wasm-threads = ["wasm", "vera20k-sim/wasm-threads", "vera20k-render/wasm-threads", "dep:rayon"]
 ui-fonts = ["vera20k-render/ui-fonts"]
 dev-overlays = ["vera20k-sim/dev-overlays"]

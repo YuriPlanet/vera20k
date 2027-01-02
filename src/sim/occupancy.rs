@@ -172,10 +172,25 @@ impl RawCellOccupation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RawCellKey {
     Real(u16, u16),
+    Deck(u16, u16, i16),
     Dummy,
 }
 
 impl RawCellKey {
+    pub fn elevated(
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        p: (u16, u16),
+        z: i32,
+        put: bool,
+    ) -> Option<Self> {
+        let spans = terrain?.bridge_spans()?;
+        let deck = spans.column(p).iter().find(|d| {
+            i32::from(d.level) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS == z
+                && (!put || spans.standing(d.section))
+        })?;
+        Some(Self::Deck(p.0, p.1, deck.level))
+    }
+
     pub fn from_native(
         terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
         cell: crate::map::cell_index::NativeCellIdentity,
@@ -270,6 +285,7 @@ impl EntryCellTouchLog {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RawCellOccupationGrid {
     cells: CellMap<RawCellOccupation>,
+    elevated: std::collections::BTreeMap<(u16, u16, i16), RawCellOccupation>,
     // The process-global fallback Cell is not Scenario save payload. Map
     // Resize reconstructs it: Cell47BC2D/30 owners=-1,47BD95/9B raw bytes=0.
     #[serde(skip)]
@@ -302,11 +318,22 @@ impl std::fmt::Debug for RawCellOccupationGrid {
 /// Equal cells and fallback cell: what the grid reads.
 impl PartialEq for RawCellOccupationGrid {
     fn eq(&self, other: &Self) -> bool {
-        self.cells == other.cells && self.dummy == other.dummy
+        self.cells == other.cells && self.dummy == other.dummy && self.elevated == other.elevated
     }
 }
 
 impl Eq for RawCellOccupationGrid {}
+impl RawCellOccupationGrid {
+    pub fn hash_elevated(&self, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        if !self.elevated.is_empty() {
+            b"elevated-occupation-v1".hash(h);
+            for (key, cell) in &self.elevated {
+                (key, cell.deck, cell.deck_infantry_owner).hash(h);
+            }
+        }
+    }
+}
 
 impl RawCellOccupationGrid {
     #[cfg(any(test, feature = "test-support"))]
@@ -371,6 +398,7 @@ impl RawCellOccupationGrid {
     pub fn occupant_at(&self, key: RawCellKey, layer: MovementLayer) -> (u8, Option<InternedId>) {
         let cell = match key {
             RawCellKey::Real(x, y) => self.cells.get(&(x, y)),
+            RawCellKey::Deck(x, y, z) => self.elevated.get(&(x, y, z)),
             RawCellKey::Dummy => Some(&self.dummy),
         };
         cell.map_or((0, None), |cell| match layer {
@@ -398,6 +426,21 @@ impl RawCellOccupationGrid {
         let infantry = owner.is_some();
         let reset = self.counts_infantry;
         match key {
+            RawCellKey::Deck(x, y, z) => {
+                self.writes = self.writes.wrapping_add(1);
+                self.entry_dirty.note(x, y);
+                let entry = self.elevated.entry((x, y, z)).or_default();
+                if infantry {
+                    entry.write(MovementLayer::Bridge, mask, owner, put, true, false);
+                } else if put {
+                    entry.deck |= mask;
+                } else {
+                    entry.deck &= !mask;
+                }
+                if entry.deck == 0 {
+                    self.elevated.remove(&(x, y, z));
+                }
+            }
             RawCellKey::Real(x, y) if put => {
                 if mask != 0 && matches!(layer, MovementLayer::Ground | MovementLayer::Bridge) {
                     self.writes = self.writes.wrapping_add(1);
@@ -446,6 +489,7 @@ impl RawCellOccupationGrid {
             let cell = match key {
                 RawCellKey::Real(x, y) => self.cells.get_mut(&(x, y)),
                 RawCellKey::Dummy => Some(&mut self.dummy),
+                RawCellKey::Deck(..) => None,
             };
             if let Some(cell) = cell {
                 cell.ground_infantry_count = cell.ground_infantry_count.wrapping_add(1);
@@ -553,7 +597,7 @@ impl RawCellOccupationGrid {
             return;
         }
         match key {
-            RawCellKey::Real(rx, ry) => {
+            RawCellKey::Real(rx, ry) | RawCellKey::Deck(rx, ry, _) => {
                 self.writes = self.writes.wrapping_add(1);
                 self.entry_dirty.note(rx, ry);
                 self.cells
@@ -573,7 +617,7 @@ impl RawCellOccupationGrid {
     /// the Infantry owner untouched, even on the shared Dummy.
     pub fn clear_ground_at(&mut self, key: RawCellKey, mask: u8) {
         match key {
-            RawCellKey::Real(rx, ry) => {
+            RawCellKey::Real(rx, ry) | RawCellKey::Deck(rx, ry, _) => {
                 self.writes = self.writes.wrapping_add(1);
                 self.entry_dirty.note(rx, ry);
                 self.update_and_prune(rx, ry, |cell| cell.ground &= !mask);
@@ -1822,12 +1866,14 @@ impl RawCellOccupationGrid {
     pub fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             cells,
+            elevated,
             dummy,
             writes: _,
             entry_dirty: _,
             counts_infantry,
         } = self;
         cells.sync_into(&mut mirror.cells);
+        mirror.elevated.clone_from(elevated);
         mirror.dummy = dummy.clone();
         mirror.entry_dirty.mark_all();
         mirror.counts_infantry = *counts_infantry;

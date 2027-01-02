@@ -115,6 +115,7 @@ impl Mode {
             .iter()
             .map(|&(gift, effect, unit, count, player)| Preset {
                 gift: gift.into(),
+                likes: None,
                 effect,
                 unit: unit.into(),
                 count,
@@ -313,7 +314,7 @@ impl CheatPanelData {
                 public
             };
             lines.push(GuideLine {
-                gift: p.gift.clone(),
+                gift: stream.trigger_label(p),
                 result: if stream.cooling(p.effect, now) {
                     tr("VERA:StreamRecharging")
                 } else {

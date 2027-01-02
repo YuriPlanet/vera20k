@@ -1636,6 +1636,149 @@ pub(crate) fn notify_cell_change(
     }
 }
 
+/// Phobos warhead `Reveal > 0`: `MapClass::RevealArea2` around `cell`
+/// with `radius`, for the firing house (including its ally reveal), when
+/// the current house controls or allies it and is not defeated.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reveal_warhead_around(
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    house_alliances: &HouseAlliances,
+    reveal_viewers: &RevealViewers,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    owner: InternedId,
+    cell: (u16, u16),
+    radius: u16,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(current) = session.current_house() else {
+        return;
+    };
+    if houses
+        .get(&current)
+        .is_some_and(crate::sim::house_state::HouseState::is_defeated)
+    {
+        return;
+    }
+    if current != owner && !house_alliances.is_allied(interner, owner, current) {
+        return;
+    }
+    let ground = crate::sim::projectile::cell_ground_coord(terrain, cell.0, cell.1);
+    let config = sight_reveal_config(playfield_bounds, playfield_size_height, houses, rules);
+    let viewers = vision::direct_reveal_viewers(
+        house_alliances.as_map(),
+        owner,
+        &config,
+        interner,
+        &fog_viewers(session, houses, reveal_viewers),
+    );
+    for final_pass in [false, true] {
+        let _ = reveal_area(
+            object_placement_scope_depth,
+            occupancy,
+            entities,
+            discovery_follow_ups,
+            interner,
+            session,
+            fog,
+            houses,
+            terrain,
+            dirty_cells,
+            power_states,
+            triggers,
+            &viewers,
+            cell,
+            ground.z,
+            radius,
+            None,
+            final_pass,
+            &config,
+            UninitContext::new(rules).with_effects(effects),
+            vision::MapRevealProjection::Transient,
+            Some(current),
+        );
+    }
+}
+
+/// What Phobos `Detonate`'s `CreateGap` arm asks the world holder to do.
+pub(crate) enum WarheadCreateGapAction {
+    None,
+    Clear {
+        current: InternedId,
+        center: (i32, i32),
+        radius: f64,
+    },
+    Reshroud(Vec<InternedId>),
+}
+
+/// Phobos `Detonate`'s `CreateGap` arm (`Detonate.cpp:51..80`):
+/// - positive: when the current player is not the firing house or its
+///   ally, is not defeated and has no SpySat active, clear that player's
+///   mapped/ground cells within `CreateGap + 0.5` cells of the impact
+///   and set their shroud counters to one;
+/// - negative: `MapClass::Reshroud` every non-allied, non-defeated house
+///   without SpySat active.
+pub(crate) fn plan_warhead_create_gap(
+    session: &ScenarioSession,
+    houses: &Houses,
+    house_alliances: &HouseAlliances,
+    interner: &StringInterner,
+    firing_house: InternedId,
+    impact: crate::sim::projectile::ProjectileCoord,
+    create_gap: i32,
+) -> WarheadCreateGapAction {
+    if create_gap > 0 {
+        let Some(current) = session.current_house() else {
+            return WarheadCreateGapAction::None;
+        };
+        let Some(local_house) = houses.get(&current) else {
+            return WarheadCreateGapAction::None;
+        };
+        if local_house.is_defeated() || local_house.spy_sat_active() {
+            return WarheadCreateGapAction::None;
+        }
+        if current == firing_house || house_alliances.is_allied(interner, firing_house, current) {
+            return WarheadCreateGapAction::None;
+        }
+        return WarheadCreateGapAction::Clear {
+            current,
+            center: (
+                crate::util::lepton::lepton_to_cell(impact.x),
+                crate::util::lepton::lepton_to_cell(impact.y),
+            ),
+            radius: f64::from(create_gap) + 0.5,
+        };
+    }
+    if create_gap < 0 {
+        let targets = houses
+            .order()
+            .iter()
+            .copied()
+            .filter(|&other| {
+                other != firing_house
+                    && !house_alliances.is_allied(interner, firing_house, other)
+                    && houses
+                        .get(&other)
+                        .is_some_and(|house| !house.is_defeated() && !house.spy_sat_active())
+            })
+            .collect();
+        return WarheadCreateGapAction::Reshroud(targets);
+    }
+    WarheadCreateGapAction::None
+}
+
 impl Simulation {
     /// `MapClass::RevealEntireMap @ 0x00577F30` for `house`. `None` is the
     /// native NULL that `Read_Scenario` passes for `Shroud=no`
@@ -2674,8 +2817,7 @@ pub(crate) fn fog_viewers(
         return read_fog_viewers(session, houses).into();
     };
     debug_assert!(
-        !crate::sim::live_read_check_enabled()
-            || *clients == *read_fog_viewers(session, houses),
+        !crate::sim::live_read_check_enabled() || *clients == *read_fog_viewers(session, houses),
         "the client maps changed during the object pass"
     );
     clients

@@ -981,6 +981,73 @@ fn gsi_04_12_generated_prefix_uses_accepted_staging_once() {
 }
 
 #[test]
+fn gsi_04_12_team_game_random_map_admitted_with_mod_staging() {
+    use crate::map::map_file::MapCell;
+
+    let selected = "RandMap.Sed";
+    let staged = [(0, 70, 70)];
+    let preview_waypoints = [(0, 110, 110), (1, 130, 110)];
+    let mut launch = test_launch_session(LaunchCountry::America);
+    launch.mode = SkirmishLaunchMode {
+        class: crate::skirmish_modes::MpModeClass::Battle,
+        id: 9,
+        ui_name_key: "GUI:TeamGame".to_string(),
+        tooltip_key: "STT:ModeTeamGame".to_string(),
+        override_file: "MPTeamMD.ini".to_string(),
+        map_filter: "teamgame".to_string(),
+        random_maps_allowed: true,
+        allies_allowed: true,
+        must_ally: false,
+    };
+    launch.selected_map_file = Some(selected.to_string());
+    let accepted = accepted_random_map_with_starts(selected, &preview_waypoints, &staged);
+    let mut regenerated_map =
+        crate::map::rmg::emit::empty_map_file(&crate::map::rmg::RmgOptions::default(), 100, 100);
+    regenerated_map
+        .waypoints
+        .extend(preview_waypoints.iter().map(|&(slot, rx, ry)| {
+            (
+                u32::from(slot),
+                crate::map::waypoints::Waypoint {
+                    index: u32::from(slot),
+                    rx,
+                    ry,
+                },
+            )
+        }));
+    regenerated_map.cells = [(60, 60), (60, 140), (140, 60), (140, 140)]
+        .into_iter()
+        .map(|(rx, ry)| MapCell {
+            legacy_ice_byte: 0,
+            rx,
+            ry,
+            tile_index: 0,
+            sub_tile: 0,
+            z: 0,
+        })
+        .collect();
+    let initial = crate::app::loading::init::MapLoadInitial::from_test_map_source(
+        regenerated_map,
+        crate::map::source::LoadedMapSource::Generated {
+            seed_name: selected.to_ascii_lowercase(),
+            seed_source: None,
+        },
+    );
+    let request = LoadingRequest::unverified_legacy_skirmish(launch, unverified_seed(0x1212))
+        .with_accepted_random_map(Some(accepted));
+
+    let prepared = request
+        .prepare_initial(initial)
+        .expect("a mod TeamGame mode admits its accepted random-map staging");
+    let session = prepared.context.stock_offline_launch().session();
+    assert_eq!(session.mode.id, 9);
+    assert_eq!(
+        session.mode.class,
+        crate::skirmish_modes::MpModeClass::Battle
+    );
+}
+
+#[test]
 fn gsi_04_12_stock_ffa_preview_can_only_supply_loading_fallback_pixels() {
     use crate::map::map_file::MapCell;
     use crate::map::waypoints::Waypoint;

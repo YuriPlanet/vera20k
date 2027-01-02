@@ -17,6 +17,7 @@ pub(in crate::app::cheat_panel) struct Input {
     pub open: bool,
     pub extra_rows: usize,
     pub menu: Option<Menu>,
+    pub picker: Option<super::picker::Picker>,
     pub browse_page: usize,
     // A gift delivery may replace the connection line at any time. Keep
     // responses to the streamer's own actions visible in the status bar.
@@ -30,6 +31,7 @@ pub(in crate::app::cheat_panel) struct Input {
 impl Input {
     pub(super) fn dismiss(&mut self) {
         self.menu = None;
+        self.picker = None;
         self.pressed = None;
         self.hovered = None;
         self.field = None;
@@ -194,7 +196,7 @@ impl CheatPanelState {
 
     pub fn dashboard_cursor(&self) -> CursorIcon {
         match self.data.streamer.dashboard.hovered {
-            Some(Target::Field(_)) => CursorIcon::Text,
+            Some(Target::Field(_) | Target::Search) => CursorIcon::Text,
             Some(Target::Button(_)) => CursorIcon::Pointer,
             None => CursorIcon::Default,
         }
@@ -244,10 +246,14 @@ impl CheatPanelState {
             return;
         }
         let direction = if delta > 0. { -1 } else { 1 };
-        match stream.page {
-            _ if stream.visible(Button::GuidePage(direction)) => stream.page_guide(direction),
-            Page::Editor if !stream.live => stream.scroll(direction),
-            _ => return,
+        if let Some(picker) = &mut stream.dashboard.picker {
+            picker.turn(direction);
+        } else {
+            match stream.page {
+                _ if stream.visible(Button::GuidePage(direction)) => stream.page_guide(direction),
+                Page::Editor if !stream.live => stream.scroll(direction),
+                _ => return,
+            }
         }
         stream.dashboard.pressed = None;
         self.data.touch();
@@ -255,6 +261,9 @@ impl CheatPanelState {
 
     pub fn dashboard_ime_rect(&self, size: (u32, u32)) -> Option<super::super::PanelRect> {
         let stream = &self.data.streamer;
+        if stream.dashboard.picker.is_some() && stream.dashboard.menu.is_none() {
+            return Some(Layout::new(size, stream).search());
+        }
         let field = stream.dashboard.field?;
         (stream.editing() && stream.edit.visible(field))
             .then(|| Layout::new(size, stream).field(field))
@@ -301,7 +310,11 @@ impl CheatPanelState {
                 .iter()
                 .position(|&b| hover == Some(Target::Button(b)));
             match key {
-                Key::Named(NamedKey::Escape | NamedKey::Tab) => stream.dashboard.dismiss(),
+                Key::Named(NamedKey::Escape | NamedKey::Tab) => {
+                    stream.dashboard.menu = None;
+                    stream.dashboard.pressed = None;
+                    stream.dashboard.hovered = None;
+                }
                 Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
                     let selected = active
                         .or_else(|| choices.iter().position(|&b| b == Button::Mode(stream.mode)));
@@ -323,6 +336,67 @@ impl CheatPanelState {
                     }
                 }
                 _ => return false,
+            }
+            self.data.touch();
+            return false;
+        }
+        if let Some(picker) = &mut stream.dashboard.picker {
+            stream.dashboard.pressed = None;
+            match key {
+                Key::Named(NamedKey::Escape) => stream.dashboard.dismiss(),
+                Key::Named(NamedKey::Backspace) => {
+                    picker.query.pop();
+                    picker.filter();
+                    stream.dashboard.hovered = None;
+                }
+                Key::Named(
+                    NamedKey::PageUp
+                    | NamedKey::ArrowLeft
+                    | NamedKey::PageDown
+                    | NamedKey::ArrowRight,
+                ) => {
+                    let back = matches!(key, Key::Named(NamedKey::PageUp | NamedKey::ArrowLeft));
+                    picker.turn(if back { -1 } else { 1 });
+                    stream.dashboard.hovered = None;
+                }
+                Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
+                    let backwards = *key == Key::Named(NamedKey::ArrowUp);
+                    let current = match stream.dashboard.hovered {
+                        Some(Target::Button(Button::Pick(i))) => Some(i),
+                        _ => None,
+                    };
+                    let count = picker.visible().len();
+                    if count > 0 {
+                        let index = match current {
+                            Some(0) if backwards => {
+                                picker.turn(-1);
+                                picker.visible().len() - 1
+                            }
+                            Some(i) if backwards => i - 1,
+                            Some(i) if i + 1 >= count => {
+                                picker.turn(1);
+                                0
+                            }
+                            Some(i) => i + 1,
+                            None if backwards => count - 1,
+                            None => 0,
+                        };
+                        stream.dashboard.hovered = Some(Target::Button(Button::Pick(index)));
+                    }
+                }
+                Key::Named(NamedKey::Enter) => {
+                    let row = match stream.dashboard.hovered {
+                        Some(Target::Button(Button::Pick(i))) => i,
+                        _ => 0,
+                    };
+                    stream.pick_gift(row);
+                }
+                _ => {
+                    if let Some(text) = text {
+                        self.dashboard_text(text);
+                    }
+                    return false;
+                }
             }
             self.data.touch();
             return false;
@@ -361,20 +435,35 @@ impl CheatPanelState {
 
     pub fn dashboard_text(&mut self, text: &str) {
         let stream = &mut self.data.streamer;
+        if let Some(picker) = &mut stream.dashboard.picker {
+            if stream.dashboard.menu.is_none() {
+                let room = 64usize.saturating_sub(picker.query.chars().count());
+                picker
+                    .query
+                    .extend(text.chars().filter(|ch| !ch.is_control()).take(room));
+                picker.filter();
+                stream.dashboard.pressed = None;
+                stream.dashboard.hovered = None;
+                self.data.touch();
+            }
+            return;
+        }
         let Some(field) = stream.dashboard.field else {
             return;
         };
         if !stream.editing() || !stream.edit.visible(field) {
             return;
         }
-        let digits: usize = if stream.edit.effect == super::Effect::Credits {
-            4
-        } else {
-            2
+        let limit: usize = match field {
+            Field::Threshold => 6,
+            Field::Cooldown => 3,
+            Field::Count if stream.edit.effect == super::Effect::Credits => 4,
+            Field::Count => 2,
+            _ => 64,
         };
         let value = stream.edit.field(field);
-        let count = field == Field::Count;
-        let room = (if count { digits } else { 64 }).saturating_sub(value.chars().count());
+        let count = matches!(field, Field::Count | Field::Threshold | Field::Cooldown);
+        let room = limit.saturating_sub(value.chars().count());
         value.extend(
             text.chars()
                 .filter(|ch| !ch.is_control() && (!count || ch.is_ascii_digit()))

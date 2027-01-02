@@ -57,12 +57,13 @@ pub(super) struct PureWalkStep {
     pub(super) same_cell: bool,
 }
 
-/// The leptons a Walk covers in a frame at `fraction` of its speed.
+/// `FootClass::GetCurrentSpeed` as Walk reads it at `fraction` of the owner's
+/// speed: the prone multiplier is part of that getter, while group pace is
+/// applied only to the paid step, not to the completion threshold.
 pub(super) fn walk_speed(
     entity: &GameEntity,
     fraction: crate::util::native_x87::NativeF64Bits,
     adjusted_speed: SimFixed,
-    speed_limit: i32,
     prone_crawls: Option<bool>,
     prone_multiplier: Option<f64>,
 ) -> i32 {
@@ -71,16 +72,10 @@ pub(super) fn walk_speed(
         fraction,
         entity.effect_speed_multiplier(),
     );
-    prone_crawls
-        .map_or(speed, |crawls| {
-            crate::sim::infantry::apply_prone_speed(
-                SimFixed::from_num(speed),
-                crawls,
-                prone_multiplier,
-            )
+    prone_crawls.map_or(speed, |crawls| {
+        crate::sim::infantry::apply_prone_speed(SimFixed::from_num(speed), crawls, prone_multiplier)
             .to_num::<i32>()
-        })
-        .min(speed_limit)
+    })
 }
 
 /// Pure read-only evaluation of one paid Walk step for parallel movement.
@@ -107,10 +102,10 @@ pub(super) fn advance_pure(
         entity,
         foot_speed.native_applied_fraction(),
         adjusted_speed,
-        speed_limit,
         prone_crawls,
         prone_multiplier,
-    );
+    )
+    .min(speed_limit);
     let current = super::ground_pose::position_world_xy(&entity.position);
     let desired = crate::util::direction_tables::facing16_from_delta(
         head.x.wrapping_sub(current[0]),

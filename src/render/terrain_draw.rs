@@ -409,6 +409,7 @@ pub struct TerrainDrawRenderer {
     smooth_lighting: bool,
     body_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
+    projected_bridge_pipeline: wgpu::RenderPipeline,
     /// The browser WebGL2 fallback's read-only reduction.
     read_only: Option<ReadOnlyReduction>,
     #[cfg(test)]
@@ -1022,6 +1023,7 @@ impl TerrainDrawRenderer {
             smooth_lighting: false,
             body_pipeline: pipeline("fs_body", true),
             shadow_pipeline: pipeline("fs_shadow", true),
+            projected_bridge_pipeline: pipeline("fs_projected_bridge_shadow", false),
             read_only,
             // Original per-piece transactions remain only as test references.
             #[cfg(test)]
@@ -2008,34 +2010,67 @@ impl TerrainDrawRenderer {
         }
     }
 
-    /// Snapshot one wave of `commands` and leave their edits as the tail:
-    /// every rectangle is freshly snapped before any member edits the live
-    /// attachments, and an earlier tail lands before the snapshot. Members
-    /// that overlap replay their earlier overlaps from `record`'s window
-    /// records ([`TerrainCommand::earlier`]); the rest are disjoint.
-    /// Snapshot and edit use the identical cached absolute scissor; clipping
-    /// never resets the SHP row/gradient origin. Returns the passes closed.
+    /// Project all explicit decks onto one immutable view of the receivers.
+    /// Overlapping stencils therefore write the same halved word, even when
+    /// several levels cover a pixel. Leave depth intact for the unit pass.
     #[allow(clippy::too_many_arguments)]
-    fn draw_wave<'texture>(
+    pub fn draw_projected_bridge_shadows(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
         depth: &wgpu::TextureView,
         batch: &BatchRenderer,
-        atlas: &impl Fn(usize) -> Option<&'texture BatchTexture>,
+        texture: &BatchTexture,
         buffer: &wgpu::Buffer,
-        commands: Vec<TerrainCommand>,
+        instances: &[SpriteInstance],
+        range: std::ops::Range<u32>,
         tactical: [u32; 4],
-        record: impl Fn(&TerrainCommand) -> EditRecord,
-        tail: &mut Option<LiveTail>,
-    ) -> usize {
-        let mut passes = 0;
-        if let Some(previous) = tail.take() {
-            passes += self.flush_tail(encoder, color, depth, previous, batch, atlas, buffer);
-        }
+    ) -> TerrainBatchStats {
+        let camera = self.camera;
         let size = self.target_size();
-        let (rect_chunk, rect_range) =
-            self.push_ndc_rects(size, commands.iter().map(|command| command.rect));
+        let clip = tactical_clip(tactical, size);
+        let mut rects = instances[range.start as usize..range.end as usize]
+            .iter()
+            .filter_map(|instance| piece_scissor(instance, camera, clip))
+            .peekable();
+        if rects.peek().is_none() {
+            return TerrainBatchStats::default();
+        }
+        self.snapshot_rects(encoder, size, rects);
+        let pieces = range.len();
+        let passes = self.live_pass(
+            encoder,
+            color,
+            depth,
+            "Projected bridge shadows",
+            |renderer, pass| {
+                let targets = renderer.targets.as_ref().expect("terrain prepared");
+                let (records, offset) = renderer.edit_records.zeros();
+                pass.set_pipeline(&renderer.projected_bridge_pipeline);
+                pass.set_bind_group(0, batch.camera_bind_group(), &[]);
+                pass.set_bind_group(1, &texture.bind_group, &[]);
+                pass.set_bind_group(2, &targets.snapshot, &[]);
+                pass.set_bind_group(3, &records, &[offset]);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.set_scissor_rect(clip[0], clip[1], clip[2], clip[3]);
+                pass.draw(0..6, range);
+            },
+        );
+        TerrainBatchStats {
+            pieces,
+            waves: 1,
+            passes: 1 + passes,
+            ..Default::default()
+        }
+    }
+
+    fn snapshot_rects(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        size: [u32; 2],
+        rects: impl IntoIterator<Item = [u32; 4]>,
+    ) {
+        let (rect_chunk, rect_range) = self.push_ndc_rects(size, rects);
         let targets = self
             .targets
             .as_ref()
@@ -2066,6 +2101,35 @@ impl TerrainDrawRenderer {
             pass.draw(0..6, rect_range);
         }
         self.submission.note_closed_passes(encoder, 1);
+    }
+
+    /// Snapshot one wave of `commands` and leave their edits as the tail:
+    /// every rectangle is freshly snapped before any member edits the live
+    /// attachments, and an earlier tail lands before the snapshot. Members
+    /// that overlap replay their earlier overlaps from `record`'s window
+    /// records ([`TerrainCommand::earlier`]); the rest are disjoint.
+    /// Snapshot and edit use the identical cached absolute scissor; clipping
+    /// never resets the SHP row/gradient origin. Returns the passes closed.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_wave<'texture>(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        color: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        batch: &BatchRenderer,
+        atlas: &impl Fn(usize) -> Option<&'texture BatchTexture>,
+        buffer: &wgpu::Buffer,
+        commands: Vec<TerrainCommand>,
+        tactical: [u32; 4],
+        record: impl Fn(&TerrainCommand) -> EditRecord,
+        tail: &mut Option<LiveTail>,
+    ) -> usize {
+        let mut passes = 0;
+        if let Some(previous) = tail.take() {
+            passes += self.flush_tail(encoder, color, depth, previous, batch, atlas, buffer);
+        }
+        let size = self.target_size();
+        self.snapshot_rects(encoder, size, commands.iter().map(|command| command.rect));
         let windows = commands
             .chunks(WINDOW)
             .map(|window| {
@@ -2077,12 +2141,7 @@ impl TerrainDrawRenderer {
                 self.edit_records.write(bytemuck::cast_slice(&records))
             })
             .collect();
-        let clip = [
-            tactical[0].min(size[0]),
-            tactical[1].min(size[1]),
-            tactical[2].min(size[0].saturating_sub(tactical[0].min(size[0]))),
-            tactical[3].min(size[1].saturating_sub(tactical[1].min(size[1]))),
-        ];
+        let clip = tactical_clip(tactical, size);
         *tail = Some(LiveTail(Tail::Edits(commands, windows, clip)));
         passes + 1
     }
@@ -2431,6 +2490,15 @@ fn candidate_range(instance: &SpriteInstance, camera: CameraUniform) -> [i32; 2]
     let [first, last] =
         [0, height - 1].map(|row| sprite_row_z(gradient, screen_top, height, z_adjust, row));
     [first.min(last), first.max(last)]
+}
+
+fn tactical_clip([x, y, w, h]: [u32; 4], [width, height]: [u32; 2]) -> [u32; 4] {
+    [
+        x.min(width),
+        y.min(height),
+        w.min(width.saturating_sub(x)),
+        h.min(height.saturating_sub(y)),
+    ]
 }
 
 fn piece_scissor(

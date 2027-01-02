@@ -315,7 +315,7 @@ impl Shape {
 enum Container {
     Struct(Shape),
     Enum {
-        variants: &'static [&'static str],
+        variants: std::borrow::Cow<'static, [&'static str]>,
         shapes: BTreeMap<u32, Shape>,
     },
 }
@@ -507,12 +507,26 @@ impl Tracer {
                 }
                 Container::Struct(_) => {}
                 Container::Enum { variants, shapes } => {
-                    let all: &'static [&'static str] = variants;
-                    let absent =
-                        |variant: &&str| previous.absent_variants.contains(&(node.name, *variant));
-                    let kept = all.iter().position(absent).unwrap_or(all.len());
-                    *variants = &all[..kept];
-                    shapes.retain(|&index, _| (index as usize) < kept);
+                    // A branch may have added its own variant after a
+                    // gap. Keep its shape at the old contiguous tag.
+                    if previous
+                        .absent_variants
+                        .iter()
+                        .any(|&(owner, _)| owner == node.name)
+                    {
+                        let mut kept = Vec::new();
+                        let mut old_shapes = BTreeMap::new();
+                        for (index, &name) in variants.iter().enumerate() {
+                            if !previous.absent_variants.contains(&(node.name, name)) {
+                                if let Some(shape) = shapes.remove(&(index as u32)) {
+                                    old_shapes.insert(kept.len() as u32, shape);
+                                }
+                                kept.push(name);
+                            }
+                        }
+                        *variants = kept.into();
+                        *shapes = old_shapes;
+                    }
                 }
             }
         }
@@ -765,7 +779,13 @@ impl<'de> de::Deserializer<'de> for Describer<'_> {
                 })
                 .map_err(|error| error.within(variants[index as usize]))?;
             let shapes = BTreeMap::from([(index, shape)]);
-            Ok((value, Container::Enum { variants, shapes }))
+            Ok((
+                value,
+                Container::Enum {
+                    variants: variants.into(),
+                    shapes,
+                },
+            ))
         })
     }
 

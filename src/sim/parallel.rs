@@ -337,9 +337,14 @@ pub fn pool_threads() -> usize {
 /// names the worker.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn worker_pool() -> rayon::ThreadPoolBuilder {
-    rayon::ThreadPoolBuilder::new()
+    let builder = rayon::ThreadPoolBuilder::new()
         .stack_size(crate::util::GAME_STACK_BYTES)
-        .thread_name(|index| format!("worker {index}"))
+        .thread_name(|index| format!("worker {index}"));
+    // Horizon (Switch) exposes 3 application cores; cap Rayon workers at 2 so
+    // the render, audio, and GPU handoff threads keep scheduling headroom.
+    #[cfg(target_os = "horizon")]
+    let builder = builder.num_threads(2);
+    builder
 }
 
 /// Start the global pool from [`worker_pool`], before anything uses it. A

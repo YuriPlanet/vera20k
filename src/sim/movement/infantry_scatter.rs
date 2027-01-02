@@ -737,17 +737,19 @@ pub(crate) fn infantry_destination_inputs_available(
     // owner validates active Tube/Jumpjet payloads; Building's owner
     // validates its type and, for a Bunker, the requester. Cell+4C cannot
     // return an error and is left to the actual call's lookup order.
-    if !matches!(requested, NavTargetRef::Cell { .. })
-        && super::navcom::nav_target_coordinate(
-            requested,
-            Some(id),
-            entities,
-            voxel_anims,
-            terrain_objects,
-            resolved_terrain,
-            Some((rules, interner)),
-        )
-        .is_err()
+    if !matches!(
+        requested,
+        NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. }
+    ) && super::navcom::nav_target_coordinate(
+        requested,
+        Some(id),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        resolved_terrain,
+        Some((rules, interner)),
+    )
+    .is_err()
     {
         return false;
     }
@@ -984,7 +986,7 @@ impl Simulation {
             NavTargetRef::Object { id: target } => {
                 crate::sim::radio::as_techno(&self.substrate.entities, target)
             }
-            NavTargetRef::Cell { .. } => None,
+            NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. } => None,
         };
         if let Some(target) = techno_target.filter(|_| enter_radio_arm) {
             match self.infantry_enter_radio_arm(id, target, rules, frame_effects) {

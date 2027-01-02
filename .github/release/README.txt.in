@@ -28,16 +28,17 @@ settings, logs, saves and replays in ~/.local/share/VERA20k. To use another
 game folder, change [Paths] GameDir in that VERA.INI.
 
 VERA20k EXTENDED (OPTIONAL MOD)
-In Options > Mods, choose VERA20k Extended and press Play. Select a unit to
-open its command panel. Play an Allied skirmish to build a Treasury after an
-Airforce Command HQ and a Skywarden at your War Factory after a Battle Lab.
-Choose No mod to return to the original rules.
-The first launch installs Mods/VERA20kExtended once. It keeps any earlier
-Trade Center installation and leaves your current mod selection alone.
-To restore a deleted copy or replace an older one, choose Open Mods Folder,
-quit the game and show hidden files. Rename or delete VERA20kExtended if it
-is still there, delete .VERA20kExtended.installed and start the game again.
-A renamed copy still opens the saves made with it.
+Open Options > Mods > Get Mods, select VERA20k Extended and press Download.
+Choose Restart to play it now. If you already have Extended, select it under
+Options > Mods and press Play.
+
+Select a unit to open its command panel. Play an Allied skirmish to build a
+Treasury after an Airforce Command HQ and a Skywarden at your War Factory
+after a Battle Lab. Choose No mod to return to the original rules.
+
+Updates keep existing copies. To remove one, switch to No mod, then select
+that copy under Options > Mods and press Delete. It stays removed until you
+download it again.
 
 SNOW MAPS
 Map makers can copy vera_ice.mix and vera_ice_tiles.ini from the Terrain

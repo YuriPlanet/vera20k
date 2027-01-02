@@ -36,6 +36,14 @@ use crate::ui::skirmish_shell::ChooseMapPromptKind;
 use crate::ui::skirmish_shell::online_map_folders::OnlineMapFolders;
 use crate::util::time::{Duration, Instant};
 
+/// Network-enabled browsers have a same-origin fetch transport. Other browser
+/// builds stay offline. Native clients use the usual HTTPS workers.
+pub const AVAILABLE: bool = crate::app::worker::THREADS || cfg!(feature = "wasm-net");
+
+#[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
+#[path = "map_library/browser.rs"]
+mod transport;
+
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// One map the library offers.
@@ -155,21 +163,12 @@ impl MapLibrary {
         assets: Option<&AssetManager>,
         online: bool,
     ) -> LibraryNews {
-        let fetched = self.phase.poll(online, || start_catalog(config));
-        let categories = self.categories.poll(online, || {
-            crate::app::worker::spawn(
-                "vera-map-categories",
-                Arc::new(AtomicBool::new(false)),
-                |_| fetch::categories(),
-            )
-        });
+        let wanted = online && AVAILABLE;
+        let fetched = self.phase.poll(wanted, || transport::catalog(config));
+        let categories = self.categories.poll(wanted, transport::categories);
         // The small public index carries battlefield sizes. Never block the
         // catalog on it, or infer map size from a scaled preview.
-        let dimensions = self.dimensions.poll(online, || {
-            crate::app::worker::spawn("vera-map-sizes", Arc::new(AtomicBool::new(false)), |_| {
-                fetch::dimensions()
-            })
-        });
+        let dimensions = self.dimensions.poll(wanted, transport::dimensions);
         let mut news = LibraryNews {
             refresh: fetched.is_some() || categories.is_some() || dimensions.is_some(),
             stars_moved: false,
@@ -245,11 +244,7 @@ impl MapLibrary {
         let received = Arc::new(AtomicUsize::new(0));
         let sha256 = map.sha256.clone();
         let length = map.byte_length;
-        let counter = Arc::clone(&received);
-        let Some(result) =
-            crate::app::worker::spawn("vera-map-download", Arc::clone(&cancel), move |cancel| {
-                fetch::map(&map.sha256, map.byte_length, cancel, &counter)
-            })
+        let Some(result) = transport::download(map, Arc::clone(&cancel), Arc::clone(&received))
         else {
             return ChooseMapPromptKind::DownloadFailed;
         };
@@ -561,22 +556,6 @@ fn list_kept_file(
     Ok((index, None))
 }
 
-/// Reads the catalog in the background.
-fn start_catalog(config: &crate::app::config::Config) -> Option<Receiver<Result<Vec<OnlineMap>>>> {
-    let cache = config
-        .game_config()
-        .map(|config| config.paths.settings_dir().to_path_buf())?;
-    crate::app::worker::spawn(
-        "vera-map-library",
-        Arc::new(AtomicBool::new(false)),
-        move |_| {
-            let body = fetch::CATALOG.read(&cache)?;
-            // A damaged cached copy is read again in full next time.
-            read_catalog(&body).inspect_err(|_| fetch::CATALOG.forget(&cache))
-        },
-    )
-}
-
 #[derive(serde::Deserialize)]
 struct CatalogBody {
     maps: Vec<CatalogEntry>,
@@ -634,31 +613,92 @@ fn read_catalog(body: &[u8]) -> Result<Vec<OnlineMap>> {
         .collect())
 }
 
-mod fetch {
-    //! The library's HTTPS reads, on worker threads only.
-
-    use std::sync::atomic::{AtomicBool, AtomicUsize};
-
-    use anyhow::{Context, Result, ensure};
-
+#[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+mod transport {
+    use super::*;
     use crate::app::lobby_http::{Catalog, gallery_categories_get, lobby_get, read_limited};
+    use anyhow::ensure;
 
-    pub(super) const CATALOG: Catalog = Catalog {
+    const CATALOG: Catalog = Catalog {
         path: "/v1/library/catalog",
         file: "MapLibrary.json",
         tag_file: "MapLibrary.etag",
-        // A curated library of a few hundred maps is a few MB.
-        max_bytes: 32 * 1024 * 1024,
+        max_bytes: CATALOG_LIMIT,
     };
 
-    pub(super) fn dimensions() -> Result<std::collections::HashMap<String, [u16; 2]>> {
-        let answer = lobby_get("/v1/library/index", None)?;
-        ensure!(answer.status == 200, "map index unavailable");
-        let bytes = read_limited(answer.body, 2 * 1024 * 1024, None)?;
-        parse_dimensions(&bytes)
+    /// Reads the catalog in the background.
+    pub(super) fn catalog(
+        config: &crate::app::config::Config,
+    ) -> Option<Receiver<Result<Vec<OnlineMap>>>> {
+        let cache = config
+            .game_config()
+            .map(|config| config.paths.settings_dir().to_path_buf())?;
+        crate::app::worker::spawn(
+            "vera-map-library",
+            Arc::new(AtomicBool::new(false)),
+            move |_| {
+                let body = CATALOG.read(&cache)?;
+                // A damaged cached copy is read again in full next time.
+                read_catalog(&body).inspect_err(|_| CATALOG.forget(&cache))
+            },
+        )
     }
 
-    fn parse_dimensions(bytes: &[u8]) -> Result<std::collections::HashMap<String, [u16; 2]>> {
+    pub(super) fn dimensions() -> Option<Receiver<Result<HashMap<String, [u16; 2]>>>> {
+        crate::app::worker::spawn("vera-map-sizes", Arc::new(AtomicBool::new(false)), |_| {
+            let answer = lobby_get("/v1/library/index", None)?;
+            ensure!(answer.status == 200, "map index unavailable");
+            fetch::parse_dimensions(&read_limited(answer.body, INDEX_LIMIT, None)?)
+        })
+    }
+
+    pub(super) fn categories() -> Option<Receiver<Result<HashMap<String, Vec<String>>>>> {
+        crate::app::worker::spawn(
+            "vera-map-categories",
+            Arc::new(AtomicBool::new(false)),
+            |_| {
+                let Some(answer) = gallery_categories_get()? else {
+                    return Ok(Default::default());
+                };
+                ensure!(
+                    answer.status == 200,
+                    "the map category feed answered {}",
+                    answer.status
+                );
+                fetch::parse_categories(&read_limited(answer.body, CATEGORY_LIMIT, None)?)
+            },
+        )
+    }
+
+    pub(super) fn download(
+        map: OnlineMap,
+        cancel: Arc<AtomicBool>,
+        received: Arc<AtomicUsize>,
+    ) -> Option<Receiver<Result<Vec<u8>>>> {
+        crate::app::worker::spawn("vera-map-download", cancel, move |cancel| {
+            let path = format!("/v1/library/maps/{}", map.sha256);
+            let answer = lobby_get(&path, None)?;
+            ensure!(answer.status == 200, "{path} answered {}", answer.status);
+            let bytes = read_limited(
+                answer.body,
+                map.byte_length as u64,
+                Some((cancel, &received)),
+            )?;
+            fetch::verify_map(bytes, &map.sha256, map.byte_length)
+        })
+    }
+}
+
+const CATALOG_LIMIT: u64 = 32 * 1024 * 1024;
+const INDEX_LIMIT: u64 = 2 * 1024 * 1024;
+const CATEGORY_LIMIT: u64 = 1024 * 1024;
+
+mod fetch {
+    use anyhow::{Context, Result, ensure};
+
+    pub(super) fn parse_dimensions(
+        bytes: &[u8],
+    ) -> Result<std::collections::HashMap<String, [u16; 2]>> {
         let index: serde_json::Value = serde_json::from_slice(bytes)?;
         let maps = index["maps"].as_array().context("missing map index")?;
         Ok(maps
@@ -674,37 +714,18 @@ mod fetch {
             .collect())
     }
 
-    /// Optional presentation metadata from the owner of the website gallery.
-    pub(super) fn categories() -> Result<std::collections::HashMap<String, Vec<String>>> {
+    pub(super) fn parse_categories(
+        bytes: &[u8],
+    ) -> Result<std::collections::HashMap<String, Vec<String>>> {
         #[derive(serde::Deserialize)]
         struct Feed {
             categories: std::collections::HashMap<String, Vec<String>>,
         }
-        let Some(answer) = gallery_categories_get()? else {
-            return Ok(Default::default());
-        };
-        ensure!(
-            answer.status == 200,
-            "the map category feed answered {}",
-            answer.status
-        );
-        let bytes = read_limited(answer.body, 1024 * 1024, None)?;
-        let feed: Feed = serde_json::from_slice(&bytes).context("unreadable map categories")?;
+        let feed: Feed = serde_json::from_slice(bytes).context("unreadable map categories")?;
         Ok(feed.categories)
     }
 
-    /// `GET /v1/library/maps/<sha256>`: the whole map, checked against its
-    /// catalog length and SHA-256.
-    pub(super) fn map(
-        sha256: &str,
-        length: usize,
-        cancel: &AtomicBool,
-        received: &AtomicUsize,
-    ) -> Result<Vec<u8>> {
-        let path = format!("/v1/library/maps/{sha256}");
-        let answer = lobby_get(&path, None)?;
-        ensure!(answer.status == 200, "{path} answered {}", answer.status);
-        let bytes = read_limited(answer.body, length as u64, Some((cancel, received)))?;
+    pub(super) fn verify_map(bytes: Vec<u8>, sha256: &str, length: usize) -> Result<Vec<u8>> {
         ensure!(
             bytes.len() == length && crate::util::sha256::sha256_hex(&bytes) == sha256,
             "the downloaded map differs from the library's"
@@ -715,6 +736,15 @@ mod fetch {
     #[cfg(all(test, tests_app_leaf))]
     mod tests {
         use super::*;
+
+        #[test]
+        fn only_keep_a_complete_map_with_the_catalog_digest() {
+            let map = b"map".to_vec();
+            let digest = crate::util::sha256::sha256_hex(&map);
+            assert!(verify_map(map.clone(), &digest, 4).is_err());
+            assert!(verify_map(b"bad".to_vec(), &digest, 3).is_err());
+            assert_eq!(verify_map(map.clone(), &digest, 3).unwrap(), map);
+        }
 
         #[test]
         fn index_dimensions_require_both_positive_sizes() {
