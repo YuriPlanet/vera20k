@@ -404,3 +404,54 @@ fn reactor_recruits_and_idle_infantry_must_fit_the_same_seat() {
         assert_eq!(fill(&a, &rules, &mut state, demand), (None, vec![a.infantry[2]]));
     }
 }
+
+#[test]
+fn a_held_recruit_provides_no_power_and_a_real_trip_keeps_its_owner() {
+    use super::super::jobs::Job;
+    let rules = rules();
+    let a = arena(&rules, AiProfile::Adaptive);
+    let profiles = Profiles::new(a.sim.interner(), &rules);
+    let mut view = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+    let tuning = rules
+        .ai_rules(AiProfile::Adaptive)
+        .vera_brain_tuning()
+        .unwrap()
+        .clone();
+    let [held, assigned, free, ..] = a.infantry;
+    let mut state = ArmyState::default();
+    state.rally = (12, 12);
+    let mut orders = Orders::new(a.owner, 1, view.frame);
+    orders.hold(held);
+    assert!(orders.jobs.claim(assigned, Job::Conversion));
+    let wanted = need(150, 300, 0);
+    let left = fill_bio_reactors(
+        &a.sim,
+        &rules,
+        &view,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        Some(wanted),
+        &mut Vec::new(),
+    );
+    assert_eq!(left, Some(wanted));
+    assert_eq!(sent_into(orders, a.reactor), vec![free]);
+    let mut next = Orders::new(a.owner, 2, view.frame + 1);
+    let seats = reactors(&a.sim, &rules, &view);
+    super::reserve_crew(&mut view, &state, &mut next, &seats);
+    assert!(next.held(free));
+    assert!(!next.jobs.claim(free, Job::Conversion));
+    assert!(!view.army().any(|u| u.id == free));
+    assert!(!next.held(held));
+}
+
+#[test]
+fn clone_preparation_stops_at_the_rules_based_reserve() {
+    assert_eq!(super::advance_margin(650, 150, 150, 100), None);
+    assert_eq!(
+        super::advance_margin(649, 150, 150, 100),
+        Some(need(649, 150, 500))
+    );
+    assert_eq!(super::advance_margin(600, 150, 100, 50), None);
+}

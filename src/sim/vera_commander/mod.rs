@@ -1154,6 +1154,13 @@ fn think_with_cache(
     if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {
         orders.begin_jobs(&state.army, &view);
     }
+    let advance_power = if controls_forces && tuning.next_gen && tuning.fill_bio_reactors
+        && tuning.power_margin && !module_claims(sim.houses(), sim.ext_modules(), owner,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES)
+    {
+        army::prepare_power(sim, rules, &mut view, profiles, tuning, &mut state.army,
+            &mut orders, &roster, &mut log)
+    } else { None };
     // Reserve conversion recruits before routine recycling and guard
     // selection. A wounded recruit has the same conversion value.
     let batch = if plans_strategy && tuning.multi_tactics {
@@ -2092,7 +2099,7 @@ fn think_with_cache(
             )
         };
         let mut covered = false;
-        if let Some(need) = power
+        if let Some(need) = power.or(advance_power)
             && tuning.next_gen && factories.barracks > 0
             && !situation.wants_engineer && !situation.repair_engineer && !situation.wants_spy
             && situation.detector.is_none()

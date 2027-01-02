@@ -139,6 +139,64 @@ fn coming(view: &View, state: &ArmyState, reactors: &[Reactor]) -> Vec<(u64, usi
         .collect()
 }
 
+/// Keep a reactor trip out of guard, transport and conversion selection
+/// from the start of a decision, including trips issued in the last pass.
+fn reserve_crew(
+    view: &mut View, state: &ArmyState, orders: &mut Orders<'_>, seats: &[Reactor],
+) {
+    let riders = coming(view, state, seats);
+    for u in &mut view.own {
+        if riders.iter().any(|&(id, _)| id == u.id) {
+            orders.dedicate(u, super::jobs::Job::Power);
+        }
+    }
+}
+
+fn advance_margin(output: i32, drain: i32, base: i32, extra: i32) -> Option<Need> {
+    // Provide the usual two-plant late-game margin and one more cloned
+    // batch. Only an actual shortage can request a new building.
+    let reserve = base.saturating_add(extra).saturating_mul(2);
+    (i64::from(output) - i64::from(drain) < i64::from(reserve))
+        .then_some(Need { low: output < drain, output, drain, reserve })
+}
+
+/// A working cloning source can produce two eligible crew for a single
+/// purchase. Seat idle infantry before a new guard or conversion assignment.
+/// Keep existing assignments and let normal emergency production come first.
+#[allow(clippy::too_many_arguments, reason = "the commander's decision inputs")]
+pub(crate) fn prepare_power(
+    sim: &Simulation, rules: &RuleSet, view: &mut View, profiles: &Profiles,
+    tuning: &BrainTuning, state: &mut ArmyState, orders: &mut Orders<'_>,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>, log: &mut Vec<String>,
+) -> Option<Need> {
+    let seats = reactors(sim, rules, view);
+    if seats.is_empty() { return None; }
+    reserve_crew(view, state, orders, &seats);
+    let grid = sim.power_states().get(&view.owner)?;
+    if grid.blackout_remaining(sim.session().binary_frame()) > 0 || grid.has_drained_power_source() {
+        return None;
+    }
+    let (output, drain) = grid.effective_totals();
+    let base = seats.iter().filter_map(|s| sim.interner().object_type(s.type_id, rules))
+        .map(|t| t.power.max(0)).max()?;
+    let per = seats.iter().filter(|s| s.free > 0).map(|s| s.per_seat).max()?;
+    let demand = advance_margin(output, drain, base, per)?;
+    let cloneable = profiles.production_candidates(crate::sim::ai_unit_choice::UnitChoiceKind::Infantry)
+        .iter().any(|&(_,id,idx)| {
+            if !reactor_crew(profiles.profile_at(idx)) { return false; }
+            let Some(ty) = sim.interner().object_type(id, rules) else { return false };
+            let fits = |t: &ObjectType| seats.iter().any(|s| s.free > 0
+                && sim.cost_of(view.owner, t, rules) <= s.worth && s.accepts(sim.interner(), rules, t));
+            fits(ty) && roster.can_build(sim, rules, ty)
+                && crate::sim::production::expected_infantry_clone(sim, rules, view.owner, ty)
+                .is_some_and(|copy| copy.id == ty.id || (reactor_crew(&Profile::of(copy, rules)) && fits(copy)))
+        });
+    if !cloneable { return None; }
+    let need = fill_bio_reactors(sim, rules, view, profiles, tuning, state, orders, Some(demand), log);
+    reserve_crew(view, state, orders, &seats);
+    need
+}
+
 /// Its infantry on its way into its reactors (`FillBioReactors=`), which
 /// the army leaves alone.
 pub(crate) fn on_the_way(
@@ -259,7 +317,9 @@ pub(crate) fn fill_bio_reactors(
     let mut idle: Vec<_> = view
         .army()
         .filter(|unit| unit.kind == Kind::Infantry)
-        .filter(|unit| idle_at_home(view, state, unit, home_radius))
+        .filter(|unit| !orders.held(unit.id) && orders.jobs.owner(unit.id).is_none()
+            && !super::out_with_attack(state, unit.id)
+            && idle_at_home(view, state, unit, home_radius))
         .filter_map(|unit| {
             let profile = profiles.get(unit.type_id)?;
             reactor_crew(profile).then_some(())?;
@@ -286,10 +346,15 @@ pub(crate) fn fill_bio_reactors(
             continue;
         };
         let reactor = &mut reactors[index];
-        reactor.free -= 1;
-        short -= i64::from(reactor.per_seat);
         orders.enter(state, &[unit], reactor.id);
-        sent.push((unit.id, reactor.cell));
+        // A competing duty can reject Enter. Never promise its output.
+        if state.orders.get(&unit.id).is_some_and(|o| {
+            o.kind == ENTER && o.target == reactor.id && o.frame == view.frame
+        }) {
+            reactor.free -= 1;
+            short -= i64::from(reactor.per_seat);
+            sent.push((unit.id, reactor.cell));
+        }
     }
     if !sent.is_empty() {
         log.push(format!(
