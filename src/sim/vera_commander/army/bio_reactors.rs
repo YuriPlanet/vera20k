@@ -132,7 +132,6 @@ pub(crate) fn reactors(sim: &Simulation, rules: &RuleSet, view: &View) -> Vec<Re
 /// than [`FILL_FRAMES`] ago. Each with the reactor's index.
 fn coming(
     sim: &Simulation,
-    rules: &RuleSet,
     view: &View,
     state: &ArmyState,
     reactors: &[Reactor],
@@ -148,29 +147,29 @@ fn coming(
             let index = reactors
                 .iter()
                 .position(|reactor| reactor.id == order.target)?;
-            if free[index] <= 0 { return None; }
+            if free[index] <= 0 {
+                return None;
+            }
             // Allow dispatch to take effect before requiring a live entry.
             if view.frame.saturating_sub(order.frame) > 30 {
                 let (actor, _, mission) = sim.entities().get_with_core_and_mission(unit.id)?;
-                use crate::sim::components::NavTargetRef;
-                let entering = match actor.navigation.nav_com()? {
-                    NavTargetRef::Object { id } => id == order.target
-                        && (mission.current().known() == Some(MissionType::Enter)
-                            || mission.queued().known() == Some(MissionType::Enter)),
-                    // A second entrant can wait on an adjacent cell while
-                    // the first one holds the building's radio link.
-                    NavTargetRef::Cell { rx, ry } if mission.effective().known() == Some(MissionType::Move) => {
-                        let plant = sim.entities().get(order.target)?;
-                        let ty = sim.interner().object_type(plant.type_ref(), rules)?;
-                        let dx = i32::from(rx) - i32::from(plant.position.rx());
-                        let dy = i32::from(ry) - i32::from(plant.position.ry());
-                        ty.foundation.cell_offsets().any(|(x,y)| {
-                            (dx - i32::from(x)).abs() <= 1 && (dy - i32::from(y)).abs() <= 1
-                        })
-                    }
-                    _ => false,
-                };
-                if !entering { return None; }
+                let entering_mission = matches!(
+                    mission.current().known(),
+                    Some(MissionType::Enter | MissionType::Eaten)
+                ) || matches!(
+                    mission.queued().known(),
+                    Some(MissionType::Enter | MissionType::Eaten)
+                );
+                let entering = actor.pending_entry() == Some(order.target)
+                    || (entering_mission
+                        && (actor.seldom.radio_contacts.slot(0) == Some(order.target)
+                            || actor.navigation.nav_com()
+                                == Some(crate::sim::components::NavTargetRef::object(
+                                    order.target,
+                                ))));
+                if !entering {
+                    return None;
+                }
             }
             free[index] -= 1;
             Some((unit.id, index))
@@ -182,13 +181,12 @@ fn coming(
 /// from the start of a decision, including trips issued in the last pass.
 fn reserve_crew(
     sim: &Simulation,
-    rules: &RuleSet,
     view: &mut View,
     state: &ArmyState,
     orders: &mut Orders<'_>,
     seats: &[Reactor],
 ) {
-    let riders = coming(sim, rules, view, state, seats);
+    let riders = coming(sim, view, state, seats);
     for u in &mut view.own {
         if riders.iter().any(|&(id, _)| id == u.id) {
             orders.dedicate(u, super::jobs::Job::Power);
@@ -227,7 +225,7 @@ pub(crate) fn prepare_power(
     if seats.is_empty() {
         return None;
     }
-    reserve_crew(sim, rules, view, state, orders, &seats);
+    reserve_crew(sim, view, state, orders, &seats);
     if matches!(
         state.strategy.approach,
         super::Approach::Defend | super::Approach::LastStand
@@ -273,7 +271,7 @@ pub(crate) fn prepare_power(
         Some(demand),
         log,
     );
-    reserve_crew(sim, rules, view, state, orders, &seats);
+    reserve_crew(sim, view, state, orders, &seats);
     need
 }
 
@@ -289,7 +287,7 @@ pub(crate) fn on_the_way(
         return Vec::new();
     }
     let reactors = reactors(sim, rules, view);
-    coming(sim, rules, view, state, &reactors)
+    coming(sim, view, state, &reactors)
         .into_iter()
         .map(|(unit, _)| unit)
         .collect()
@@ -382,7 +380,7 @@ pub(crate) fn fill_bio_reactors(
         return power;
     }
     let mut short = shortfall(need);
-    for (_, index) in coming(sim, rules, view, state, &reactors) {
+    for (_, index) in coming(sim, view, state, &reactors) {
         let reactor = &mut reactors[index];
         short -= i64::from(reactor.per_seat);
         reactor.free -= 1;
@@ -433,28 +431,38 @@ pub(crate) fn fill_bio_reactors(
             break;
         }
         let reach = reach_of(sim, profiles, unit);
-        let Some(index) = reactors
+        let Some((index, action)) = reactors
             .iter()
             .enumerate()
             .filter(|(_, reactor)| reactor.free > 0 && cost <= reactor.worth)
             .filter(|(_, reactor)| reactor.accepts(sim.interner(), rules, ty))
             .filter(|(_, reactor)| reach.is_none_or(|reach| reaches(sim, reach, reactor.cell, 2)))
-            .filter(|(_, reactor)| {
-                sim.module_seat_entry_action(
+            .filter_map(|(index, reactor)| {
+                let action = sim.module_seat_entry_action(
                     view.owner,
                     unit.id,
                     reactor.id,
                     crate::sim::world::EntryBaseAction::Select,
                     rules,
-                ) == Some(crate::sim::world::EntryClickAction::Enter)
+                )?;
+                matches!(
+                    action,
+                    crate::sim::world::EntryClickAction::Enter
+                        | crate::sim::world::EntryClickAction::Grind
+                )
+                .then_some((index, reactor, action))
             })
-            .min_by_key(|(_, reactor)| (distance_sq(reactor.cell, unit.cell), reactor.id))
-            .map(|(index, _)| index)
+            .min_by_key(|(_, reactor, _)| (distance_sq(reactor.cell, unit.cell), reactor.id))
+            .map(|(index, _, action)| (index, action))
         else {
             continue;
         };
         let reactor = &mut reactors[index];
-        orders.enter(state, &[unit], reactor.id);
+        match action {
+            crate::sim::world::EntryClickAction::Enter => orders.enter(state, &[unit], reactor.id),
+            crate::sim::world::EntryClickAction::Grind => orders.recycle(state, unit, reactor.id),
+            _ => unreachable!(),
+        }
         // A competing duty can reject Enter. Never promise its output.
         if state
             .orders
@@ -492,7 +500,7 @@ pub(crate) fn train_for_power<'r>(
 ) -> Option<(usize, &'r ObjectType, bool)> {
     let mut seats = reactors(sim, rules, view);
     let mut short = shortfall(need);
-    for (_, i) in coming(sim, rules, view, state, &seats) {
+    for (_, i) in coming(sim, view, state, &seats) {
         short -= i64::from(seats[i].per_seat);
         seats[i].free -= 1;
     }
