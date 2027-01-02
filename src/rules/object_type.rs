@@ -1549,6 +1549,19 @@ pub struct ObjectType {
     /// this TechnoType from House base-centre calculations and the opening
     /// view's starting-techno scan (`Ext/House/Hooks.cpp:94-120`).
     pub phobos_ignore_for_base_center: bool,
+    /// Phobos `LowDeployPriority=` (`Ext/TechnoType/Body.cpp:767`, default
+    /// `no`): the deploy key skips this type among a mixed-priority
+    /// multi-object selection when `[Phobos] PriorityDeployFiltering=yes`.
+    pub phobos_low_deploy_priority: bool,
+    /// Phobos `VeteranReload=` (`Ext/TechnoType/Body.cpp:1062`,
+    /// `Nullable<double>`): reload duration multiplier for a promoted object
+    /// holding the `RELOAD` ability; `None` inherits `[General] VeteranReload=`.
+    pub phobos_veteran_reload: Option<f64>,
+    /// Phobos `VeteranEmptyReload=` (`Ext/TechnoType/Body.cpp:1063`,
+    /// `Nullable<double>`): the same multiplier for an empty clip holding
+    /// `EMPTY_RELOAD`; `None` inherits `[General] VeteranEmptyReload=`. Both
+    /// global and type unset fall back to `VeteranReload`.
+    pub phobos_veteran_empty_reload: Option<f64>,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):

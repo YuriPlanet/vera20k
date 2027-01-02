@@ -71,6 +71,7 @@ fn fixture() -> Fixture {
         software_cursor: None,
         ra2_shell_cursor: None,
         hide_laser_trail_effects: false,
+        priority_deploy_filtering: false,
     });
     let widths: Vec<_> = (32u16..128).map(|c| (c, 6)).collect();
     Fixture {

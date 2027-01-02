@@ -4344,6 +4344,26 @@ fn admit_candidate<'a>(
         candidate_cell_real_present,
     )?;
     let building = candidate.category().is_structure();
+    // Phobos `TechnoClass_CanAutoTarget_AttackNoThreatBuildings`
+    // (`0x6F85CF`, `Ext/Techno/Hooks.cpp:1848-1858`): the weapon's nullable
+    // `AttackNoThreatBuildings=` (else the human/AI `[General]` pair) jumps
+    // past G24's whole reject, straight to the accept tail; it also admits a
+    // building with no current weapon at all. Off unless Phobos plays.
+    let attack_no_threat_buildings = ctx.rules.phobos()
+        && weapon.selected().map_or_else(
+            || {
+                if ctx.standing.human {
+                    ctx.rules.phobos_globals.auto_target_no_threat_buildings
+                } else {
+                    ctx.rules.phobos_globals.auto_target_ai_no_threat_buildings
+                }
+            },
+            |selected| {
+                selected
+                    .weapon
+                    .phobos_attack_no_threat_buildings(ctx.rules, ctx.standing.human)
+            },
+        );
     if !admit_target_policy_and_layer_gates(
         ctx,
         state,
@@ -4356,6 +4376,7 @@ fn admit_candidate<'a>(
         candidate_xy,
         candidate_cell_real_present,
         building,
+        attack_no_threat_buildings,
     ) {
         return None;
     }
@@ -5025,6 +5046,7 @@ fn admit_target_policy_and_layer_gates(
     candidate_xy: [i32; 2],
     candidate_cell_real_present: bool,
     building: bool,
+    attack_no_threat_buildings: bool,
 ) -> bool {
     // `0x006F81BE..0x006F81F4`: in the campaign (`[0x00A8B238] == 0`), a
     // scanner whose owner is a human player (`IsHumanPlayer @ 0x0050B6F0`,
@@ -5223,6 +5245,7 @@ fn admit_target_policy_and_layer_gates(
     // building gate below, including from the human reject (6F85F0..85F6).
     if ctx.standing.team.is_none()
         && ctx.standing.human
+        && !attack_no_threat_buildings
         && !vehicle_like(ctx, candidate, candidate_status, candidate_obj)
         && building
         && !ctx.engineer
@@ -5660,6 +5683,10 @@ mod coefficient_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "greatest_threat_avoidance_tests.rs"]
 mod avoidance_tests;
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "greatest_threat_attack_no_threat_tests.rs"]
+mod no_threat_buildings_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "greatest_threat_zone_tests.rs"]

@@ -882,6 +882,15 @@ impl ObjectType {
             phobos_ignore_for_base_center: phobos_read(|| {
                 section.read_phobos_bool("IgnoreForBaseCenter", false)
             }),
+            phobos_low_deploy_priority: phobos_read(|| {
+                section.read_phobos_bool("LowDeployPriority", false)
+            }),
+            phobos_veteran_reload: phobos_read(|| {
+                section.read_phobos_nullable_double("VeteranReload", None)
+            }),
+            phobos_veteran_empty_reload: phobos_read(|| {
+                section.read_phobos_nullable_double("VeteranEmptyReload", None)
+            }),
             phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),

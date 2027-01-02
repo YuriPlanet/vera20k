@@ -383,6 +383,42 @@ mod tests {
         assert_eq!(duration("WRAP", -7), 19);
     }
 
+    /// Phobos `ScaleReloadDurationForVeterancy` (`Ext/Techno/Hooks.Firing.cpp:1180-1218`):
+    /// the `RELOAD`/`EMPTY_RELOAD` rank abilities scale both `StartReloading`
+    /// durations by the type key, falling back to the `[General]` pair and
+    /// finally `VeteranReload`; rookies and the Phobos-off path are unchanged.
+    #[test]
+    fn veteran_reload_scales_start_reloading_for_promoted_abilities() {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[General]\nPhobos=yes\nVeteranReload=0.5\nVeteranEmptyReload=2\n\
+                 [VehicleTypes]\n0=TANK\n1=OVERRIDE\n\
+                 [TANK]\nAmmo=2\nReload=20\nEmptyReload=40\n\
+                 VeteranAbilities=RELOAD\nEliteAbilities=EMPTY_RELOAD\n\
+                 [OVERRIDE]\nAmmo=2\nReload=20\nVeteranAbilities=RELOAD\n\
+                 VeteranReload=0.25\n",
+            ),
+        )
+        .unwrap();
+        let duration = |name: &str, rank: u16, current: i32| {
+            let mut entity = GameEntity::test_default(1, name, "Americans", 10, 20);
+            let mut ammo = TechnoAmmo::new(2);
+            ammo.set_current_for_test(current);
+            entity.install_ammo_for_test(Some(ammo));
+            entity.veterancy.set_rank_for_test(rank);
+            entity.start_reloading_ammo_with_rules(rules.object(name).unwrap(), &rules, 0);
+            entity.ammo_reload_timer().remaining(0)
+        };
+        // Rookie: no ability.
+        assert_eq!(duration("TANK", 0, 1), 20);
+        // Veteran: RELOAD applies the global 0.5 to the normal clock.
+        assert_eq!(duration("TANK", 100, 1), 10);
+        // Elite: EMPTY_RELOAD uses the empty arm and the global 2.0.
+        assert_eq!(duration("TANK", 200, 0), 80);
+        // A type key overrides the global.
+        assert_eq!(duration("OVERRIDE", 100, 1), 5);
+    }
+
     fn native_cloak_fixture() -> &'static serde_json::Value {
         crate::test_fixture::json("tools/procedural_drawing_oracle/translucent_blitter_a.json")
     }

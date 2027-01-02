@@ -1477,6 +1477,8 @@ impl App {
                                         .type_select_use_ifv_mode,
                                     hide_laser_trail_effects: phobos_client
                                         .hide_laser_trail_effects,
+                                    priority_deploy_filtering: phobos_client
+                                        .priority_deploy_filtering,
                                     superweapon_sidebar_required_significance: phobos_client
                                         .superweapon_sidebar_required_significance,
                                     software_cursor,

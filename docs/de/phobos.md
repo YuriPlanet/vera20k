@@ -236,6 +236,9 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Ein Ivan im Transporter behält seine Bomben](ares-ivan-bomb-abductor.md) (wer einsteigt, bekommt die Abschüsse weiter gutgeschrieben; kein Schlüssel)
 - [Berzerk-Zielauswahl](phobos-berzerk-targeting.md) (`[CombatDamage] BerzerkTargeting`)
 - [IgnoreForBaseCenter](phobos-ignore-for-base-center.md) (`[TechnoType] IgnoreForBaseCenter`)
+- [Bedrohungslose Gebäude automatisch angreifen](phobos-no-threat-buildings.md) (`[General] AutoTarget(.AI).NoThreatBuildings`, `[Weapon] AttackNoThreatBuildings`)
+- [Nachladegeschwindigkeit nach Beförderung](phobos-veteran-reload.md) (`[General]`/`[TechnoType]` `VeteranReload`, `VeteranEmptyReload`)
+- [Niedrige Einsatzpriorität](phobos-low-deploy-priority.md) (`[Phobos] PriorityDeployFiltering`, `[TechnoType] LowDeployPriority`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

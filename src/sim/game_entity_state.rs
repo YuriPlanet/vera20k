@@ -1535,6 +1535,26 @@ impl GameEntity {
         object: &crate::rules::object_type::ObjectType,
         now: i32,
     ) {
+        self.start_reloading_ammo_inner(object, None, now);
+    }
+
+    /// `StartReloading6FB080` with the Phobos `ScaleReloadDurationForVeterancy`
+    /// hook (`Ext/Techno/Hooks.Firing.cpp:1180-1218`) on both duration arms.
+    pub fn start_reloading_ammo_with_rules(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        rules: &crate::rules::ruleset::RuleSet,
+        now: i32,
+    ) {
+        self.start_reloading_ammo_inner(object, Some(rules), now);
+    }
+
+    fn start_reloading_ammo_inner(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        now: i32,
+    ) {
         let Some(ammo) = self.ammo() else {
             return;
         };
@@ -1542,7 +1562,8 @@ impl GameEntity {
         if current >= object.ammo {
             return;
         }
-        let duration = if current == 0 && object.empty_reload != -1 {
+        let empty = current == 0 && object.empty_reload != -1;
+        let duration = if empty {
             object.empty_reload
         } else {
             let quotient = if object.pip_wrap() == 0 {
@@ -1560,6 +1581,12 @@ impl GameEntity {
                     .wrapping_mul(quotient)
                     .wrapping_mul(quotient),
             )
+        };
+        let duration = match rules {
+            Some(rules) if rules.phobos() => {
+                scale_reload_for_veterancy(self, object, rules, duration, empty)
+            }
+            _ => duration,
         };
         self.seldom.ammo_reload_timer.start(now, duration);
     }
@@ -3138,3 +3165,61 @@ mod tesla_charging_entity;
 mod world_gap_generator_entity;
 #[path = "world/world_spawn/construction_entity.rs"]
 mod world_world_spawn_construction_entity;
+
+/// Phobos `ScaleReloadDurationForVeterancy`
+/// (`Ext/Techno/Hooks.Firing.cpp:1180-1193`): a non-positive duration and a
+/// rank without the matching additional ability leave it untouched; an
+/// accepted scale is `max(1, SafeMultiply(duration, multiplier))` with the
+/// product clamped into `i32` before truncating. The empty-clip arm falls back
+/// from `VeteranEmptyReload=` to `VeteranReload=` (`:1188-1191`).
+fn scale_reload_for_veterancy(
+    entity: &GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &crate::rules::ruleset::RuleSet,
+    duration: i32,
+    empty: bool,
+) -> i32 {
+    use crate::rules::phobos_crit::PhobosAbilityFlags;
+    use crate::sim::combat::veterancy_state::VeterancyRank;
+
+    if duration <= 0 || !rules.phobos() {
+        return duration;
+    }
+    let rank = entity.veterancy.rank_kind();
+    if matches!(rank, VeterancyRank::Rookie) {
+        return duration;
+    }
+    let elite = matches!(rank, VeterancyRank::Elite);
+    let slot = if empty {
+        PhobosAbilityFlags::EMPTY_RELOAD
+    } else {
+        PhobosAbilityFlags::RELOAD
+    };
+    if !object.phobos_abilities().has(slot, elite) {
+        return duration;
+    }
+    let globals = &rules.phobos_globals;
+    let multiplier = if empty {
+        object
+            .phobos_veteran_empty_reload
+            .or_else(|| {
+                globals
+                    .veteran_empty_reload
+                    .map(|value| f64::from_bits(value.bits()))
+            })
+            .unwrap_or(f64::from_bits(globals.veteran_reload.bits()))
+    } else {
+        object
+            .phobos_veteran_reload
+            .unwrap_or(f64::from_bits(globals.veteran_reload.bits()))
+    };
+    let product = f64::from(duration) * multiplier;
+    let clamped = if product > f64::from(i32::MAX) {
+        i32::MAX
+    } else if product < f64::from(i32::MIN) {
+        i32::MIN
+    } else {
+        product as i32
+    };
+    clamped.max(1)
+}

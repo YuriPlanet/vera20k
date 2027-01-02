@@ -1608,6 +1608,7 @@ pub struct MatchDisplayToggles {
     show_weeds_counter: bool,
     type_select_use_ifv_mode: bool,
     hide_laser_trail_effects: bool,
+    priority_deploy_filtering: bool,
     weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
     in_game_options: InGameOptionsState,
 }
@@ -1622,6 +1623,7 @@ impl MatchDisplayToggles {
         show_weeds_counter: bool,
         type_select_use_ifv_mode: bool,
         hide_laser_trail_effects: bool,
+        priority_deploy_filtering: bool,
     ) -> Self {
         Self {
             superweapon_building_timers: false,
@@ -1635,6 +1637,7 @@ impl MatchDisplayToggles {
             show_weeds_counter,
             type_select_use_ifv_mode,
             hide_laser_trail_effects,
+            priority_deploy_filtering,
             weeds_counter_ui: Default::default(),
             in_game_options,
         }
@@ -1683,6 +1686,10 @@ impl MatchDisplayToggles {
     /// held for the match, like the native client-global option.
     pub fn hide_laser_trail_effects(&self) -> bool {
         self.hide_laser_trail_effects
+    }
+
+    pub fn priority_deploy_filtering(&self) -> bool {
+        self.priority_deploy_filtering
     }
 
     pub fn weeds_counter_ui(&self) -> crate::rules::phobos_weeds_counter::WeedsCounterUi {

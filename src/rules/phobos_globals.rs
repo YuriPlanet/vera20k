@@ -145,6 +145,22 @@ pub struct PhobosGlobals {
     pub passengers_sync_owner: bool,
     /// `[General] Passengers.SyncOwner.RevertOnExit=`, default **yes**.
     pub passengers_sync_owner_revert_on_exit: bool,
+    /// `[General] AutoTarget.NoThreatBuildings=`, default **no**: a human
+    /// scanner may auto-target an enemy building that is unarmed or poses no
+    /// threat (`Ext/Rules/Body.cpp:517`, `Ext/Techno/Hooks.cpp:1850-1852`).
+    /// A weapon's `AttackNoThreatBuildings=` overrides it.
+    pub auto_target_no_threat_buildings: bool,
+    /// `[General] AutoTargetAI.NoThreatBuildings=`, default **yes**: the
+    /// computer half of the same gate (`Ext/Rules/Body.cpp:518`).
+    pub auto_target_ai_no_threat_buildings: bool,
+    /// `[General] VeteranReload=`, default **1.0**
+    /// (`Ext/Rules/Body.cpp:388`, `Ext/Rules/Body.h:808`): reload duration
+    /// multiplier for a promoted object holding the `RELOAD` ability.
+    pub veteran_reload: NativeF64Bits,
+    /// `[General] VeteranEmptyReload=`, default unset
+    /// (`Ext/Rules/Body.cpp:389`, `Ext/Rules/Body.h:809`): the empty-clip
+    /// multiplier, falling back to `VeteranReload` when unset.
+    pub veteran_empty_reload: Option<NativeF64Bits>,
 }
 
 impl Default for PhobosGlobals {
@@ -182,6 +198,10 @@ impl Default for PhobosGlobals {
             open_topped_decloak_to_fire: false,
             passengers_sync_owner: false,
             passengers_sync_owner_revert_on_exit: true,
+            auto_target_no_threat_buildings: false,
+            auto_target_ai_no_threat_buildings: true,
+            veteran_reload: NativeF64Bits::ONE,
+            veteran_empty_reload: None,
         }
     }
 }
@@ -435,6 +455,42 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            auto_target_no_threat_buildings: general.map_or(
+                defaults.auto_target_no_threat_buildings,
+                |section| {
+                    section.read_bool(
+                        "AutoTarget.NoThreatBuildings",
+                        defaults.auto_target_no_threat_buildings,
+                    )
+                },
+            ),
+            auto_target_ai_no_threat_buildings: general.map_or(
+                defaults.auto_target_ai_no_threat_buildings,
+                |section| {
+                    section.read_bool(
+                        "AutoTargetAI.NoThreatBuildings",
+                        defaults.auto_target_ai_no_threat_buildings,
+                    )
+                },
+            ),
+            veteran_reload: general.map_or(defaults.veteran_reload, |section| {
+                NativeF64Bits::from_bits(
+                    section
+                        .read_phobos_double(
+                            "VeteranReload",
+                            f64::from_bits(defaults.veteran_reload.bits()),
+                        )
+                        .to_bits(),
+                )
+            }),
+            veteran_empty_reload: general.map_or(defaults.veteran_empty_reload, |section| {
+                section
+                    .read_phobos_nullable_double(
+                        "VeteranEmptyReload",
+                        defaults.veteran_empty_reload.map(|bits| f64::from_bits(bits.bits())),
+                    )
+                    .map(|value| NativeF64Bits::from_bits(value.to_bits()))
+            }),
         }
     }
 
@@ -487,6 +543,10 @@ impl PhobosGlobals {
         gameplay.open_topped_decloak_to_fire = false;
         gameplay.passengers_sync_owner = false;
         gameplay.passengers_sync_owner_revert_on_exit = true;
+        gameplay.auto_target_no_threat_buildings = false;
+        gameplay.auto_target_ai_no_threat_buildings = true;
+        gameplay.veteran_reload = NativeF64Bits::ONE;
+        gameplay.veteran_empty_reload = None;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;

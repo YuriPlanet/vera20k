@@ -330,7 +330,105 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         keys: &["IgnoreForBaseCenter"],
         fold: fold_phobos_ignore_for_base_center,
     },
+    DigestPart {
+        tag: "phobos-no-threat-buildings-v1",
+        under: 0x89A5_B05D,
+        keys: &[
+            "AutoTarget.NoThreatBuildings",
+            "AutoTargetAI.NoThreatBuildings",
+            "AttackNoThreatBuildings",
+        ],
+        fold: fold_phobos_no_threat_buildings,
+    },
+    DigestPart {
+        tag: "phobos-veteran-reload-v1",
+        under: 0x89A5_B05D,
+        keys: &["VeteranReload", "VeteranEmptyReload"],
+        fold: fold_phobos_veteran_reload,
+    },
+    DigestPart {
+        tag: "phobos-low-deploy-priority-v1",
+        under: 0x89A5_B05D,
+        keys: &["LowDeployPriority"],
+        fold: fold_phobos_low_deploy_priority,
+    },
 ];
+
+/// Phobos `LowDeployPriority`: types marked low priority, folded when Phobos
+/// plays and at least one type sets it.
+fn fold_phobos_low_deploy_priority(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<String> = rules
+        .object_list
+        .iter()
+        .filter(|object| object.phobos_low_deploy_priority)
+        .map(|object| object.id.to_ascii_uppercase())
+        .collect();
+    types.sort();
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
+
+/// Phobos `VeteranReload`/`VeteranEmptyReload`: global pair and per-type
+/// overrides, folded when Phobos plays and a value differs from its default.
+fn fold_phobos_veteran_reload(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = (
+        rules.phobos_globals.veteran_reload.bits(),
+        rules
+            .phobos_globals
+            .veteran_empty_reload
+            .map(crate::util::native_x87::NativeF64Bits::bits),
+    );
+    let default_globals = (crate::util::native_x87::NativeF64Bits::ONE.bits(), None);
+    let mut types: Vec<(String, Option<u64>, Option<u64>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let value = (
+                object.phobos_veteran_reload.map(f64::to_bits),
+                object.phobos_veteran_empty_reload.map(f64::to_bits),
+            );
+            (value != (None, None)).then(|| (object.id.to_ascii_uppercase(), value.0, value.1))
+        })
+        .collect();
+    types.sort();
+    if globals != default_globals || !types.is_empty() {
+        (globals, types).hash(hasher);
+    }
+}
+
+/// Phobos `AutoTarget(.AI).NoThreatBuildings` and the weapon
+/// `AttackNoThreatBuildings` override: folded only when Phobos plays and a
+/// value differs from the constructor defaults (`no` human, `yes` AI, unset
+/// per weapon).
+fn fold_phobos_no_threat_buildings(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = (
+        rules.phobos_globals.auto_target_no_threat_buildings,
+        rules.phobos_globals.auto_target_ai_no_threat_buildings,
+    );
+    let defaults = (false, true);
+    let mut weapons: Vec<(String, bool)> = rules
+        .weapons_iter()
+        .filter_map(|weapon| {
+            weapon
+                .phobos_attack_no_threat_buildings
+                .map(|value| (weapon.id.to_ascii_uppercase(), value))
+        })
+        .collect();
+    weapons.sort();
+    if globals != defaults || !weapons.is_empty() {
+        (globals, weapons).hash(hasher);
+    }
+}
 
 /// Phobos `[CombatDamage] BerzerkTargeting=`: folds only when Phobos plays and
 /// the list differs from the constructor default `all`.

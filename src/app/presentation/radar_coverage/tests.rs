@@ -1666,6 +1666,7 @@ fn saved_world_reset_drops_previous_contacts_identity_and_orders_even_at_a_later
         software_cursor: None,
         ra2_shell_cursor: None,
         hide_laser_trail_effects: false,
+        priority_deploy_filtering: false,
     });
     let (mut old, _) = Match::with_radar();
     let id = old.spawn("ARRAY", "Americans", [32, 32]);

@@ -393,6 +393,7 @@ pub fn queue_deploy_undeploy_for_selected(
     match_audio: &mut MatchAudioState,
     strings: &Strings,
     sounds: &mut UiSounds,
+    priority_deploy_filtering: bool,
 ) {
     input.cancel_unit_target();
     let selected_ids = selected_stable_ids_in_order(
@@ -416,7 +417,13 @@ pub fn queue_deploy_undeploy_for_selected(
             return;
         };
         let local_owner = sim.interner().get(&owner);
-        deploy_key_commands(sim, bus.rules(), &selected_ids, local_owner)
+        deploy_key_commands_filtered(
+            sim,
+            bus.rules(),
+            &selected_ids,
+            local_owner,
+            priority_deploy_filtering,
+        )
     };
     // Selection730AF0 sends DEPLOY9 through Techno6FFE00. During
     // Planning Mode that reaches639FD0 and the NoDeploy refusal at638238,
@@ -481,6 +488,22 @@ pub(super) fn deploy_key_commands(
     selection: &[u64],
     local_owner: Option<crate::sim::intern::InternedId>,
 ) -> Vec<Command> {
+    deploy_key_commands_filtered(sim, rules, selection, local_owner, false)
+}
+
+/// [`deploy_key_commands`] with the client switch for the Phobos
+/// `LowDeployPriority` hook at `0x730D0F`
+/// (`Ext/Techno/Hooks.Misc.cpp:931-956`): a low-priority object is dropped
+/// from a multi-object deploy when the selection also holds one that is not
+/// low priority. A selection of low-priority objects alone, or of one object,
+/// is never filtered.
+pub(super) fn deploy_key_commands_filtered(
+    sim: &crate::sim::world::Simulation,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    selection: &[u64],
+    local_owner: Option<crate::sim::intern::InternedId>,
+    priority_deploy_filtering: bool,
+) -> Vec<Command> {
     let control = sim.control_projection();
     let selected = selection.iter().copied().filter(|id| {
         !sim.session().has_custom_control_grants()
@@ -515,6 +538,13 @@ pub(super) fn deploy_key_commands(
         }
     }
     let mixed = found_deployed && found_undeployed;
+    // Phobos `LowDeployPriority`: only a multi-object selection is filtered,
+    // and only when some selected object is not low priority.
+    let mixed_priority = priority_deploy_filtering
+        && selection.len() > 1
+        && selection
+            .iter()
+            .any(|&id| low_deploy_priority(sim, rules, id) == Some(false));
     selected
         .filter(|&id| {
             rules.is_none_or(|rules| {
@@ -524,9 +554,23 @@ pub(super) fn deploy_key_commands(
             }) && sim.entities().get(id).is_some()
                 && !sim.entities().berserk_is_active(id)
                 && !(mixed && deployed(id) == Some(true))
+                && !(mixed_priority && low_deploy_priority(sim, rules, id) == Some(true))
         })
         .filter_map(|id| deploy_key_command_with(sim, &control, rules, id, local_owner))
         .collect()
+}
+
+/// Phobos `LowDeployPriority=` (`Ext/TechnoType/Body.cpp:767`): whether the
+/// type asks the deploy key to skip it among higher-priority objects. Unknown
+/// types do not participate.
+fn low_deploy_priority(
+    sim: &crate::sim::world::Simulation,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    id: u64,
+) -> Option<bool> {
+    let entity = sim.entities().get(id)?;
+    let object = sim.interner().object_type(entity.type_ref(), rules?)?;
+    Some(object.phobos_low_deploy_priority)
 }
 
 /// The deploy walk's deployer state: a `Deployer=` infantryman

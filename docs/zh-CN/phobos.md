@@ -226,6 +226,9 @@ lang: zh-CN
 - [上了运输工具的伊文仍保有炸弹](ares-ivan-bomb-abductor.md)（安放者登车后仍记击杀；没有对应的键）
 - [混乱状态单位索敌](phobos-berzerk-targeting.md)（`[CombatDamage] BerzerkTargeting`）
 - [禁止参与基地中心计算](phobos-ignore-for-base-center.md)（`[TechnoType] IgnoreForBaseCenter`）
+- [主动攻击无威胁建筑](phobos-no-threat-buildings.md)（`[General] AutoTarget(.AI).NoThreatBuildings`、`[Weapon] AttackNoThreatBuildings`）
+- [晋升后的装填速度](phobos-veteran-reload.md)（`[General]`/`[TechnoType]` `VeteranReload`、`VeteranEmptyReload`）
+- [低部署优先级](phobos-low-deploy-priority.md)（`[Phobos] PriorityDeployFiltering`、`[TechnoType] LowDeployPriority`）
 
 <a id="reference-only"></a>
 ## 仅供参考

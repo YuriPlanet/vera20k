@@ -232,6 +232,9 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [An Ivan in a transport keeps his bombs](ares-ivan-bomb-abductor.md) (a planter who boards one still gets the credit; no key)
 - [Berzerk targeting](phobos-berzerk-targeting.md) (`[CombatDamage] BerzerkTargeting`)
 - [IgnoreForBaseCenter](phobos-ignore-for-base-center.md) (`[TechnoType] IgnoreForBaseCenter`)
+- [Auto-targeting non-threatening buildings](phobos-no-threat-buildings.md) (`[General] AutoTarget(.AI).NoThreatBuildings`, `[Weapon] AttackNoThreatBuildings`)
+- [Reload speed on promotion](phobos-veteran-reload.md) (`[General]`/`[TechnoType]` `VeteranReload`, `VeteranEmptyReload`)
+- [Low deploy priority](phobos-low-deploy-priority.md) (`[Phobos] PriorityDeployFiltering`, `[TechnoType] LowDeployPriority`)
 
 ## Reference only
 

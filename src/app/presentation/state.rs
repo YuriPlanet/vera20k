@@ -40,6 +40,8 @@ pub struct MatchPresentationInit {
     /// Phobos `[Phobos] HideLaserTrailEffects`: client-global switch that
     /// suppresses LaserTrails whose type has `IsHideable=yes`, default `false`.
     pub hide_laser_trail_effects: bool,
+    /// Phobos `[Phobos] PriorityDeployFiltering=`, default `yes`.
+    pub priority_deploy_filtering: bool,
     pub superweapon_sidebar_required_significance: i32,
     pub software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     pub ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
@@ -142,6 +144,7 @@ impl MatchPresentationState {
                 init.show_weeds_counter,
                 init.type_select_use_ifv_mode,
                 init.hide_laser_trail_effects,
+                init.priority_deploy_filtering,
             ),
             huds: MatchHudTrees::new(),
             tooltips: init.tooltips,
@@ -886,6 +889,12 @@ impl MatchPresentationState {
         self.toggles.show_weeds_counter()
     }
 
+    /// Phobos `[Phobos] PriorityDeployFiltering=`: the deploy key's
+    /// `LowDeployPriority` client switch.
+    pub fn priority_deploy_filtering(&self) -> bool {
+        self.toggles.priority_deploy_filtering()
+    }
+
     /// Phobos `uimd.ini [Sidebar] WeedsCounter.*` for this match.
     pub fn weeds_counter_ui(&self) -> crate::rules::phobos_weeds_counter::WeedsCounterUi {
         self.toggles.weeds_counter_ui()
@@ -1394,6 +1403,7 @@ mod replaced_world_tests {
             show_weeds_counter: false,
             type_select_use_ifv_mode: false,
             hide_laser_trail_effects: false,
+            priority_deploy_filtering: false,
             superweapon_sidebar_required_significance: 0,
             software_cursor: None,
             ra2_shell_cursor: None,
