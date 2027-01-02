@@ -541,7 +541,8 @@ pub(super) fn act(
             (fire, armor)
         });
         let armored = |cell| armor.covers(fire, cell);
-        // No step below ends more than 26 cells from here, so only guns
+        // Local steps end within 26 cells. A jump over the defensive
+        // line checks the full map separately. Only nearby guns
         // that reach that far matter. (a + b)^2 <= 2 * (a^2 + b^2).
         let mut near: Vec<_> = fire
             .iter()
@@ -949,6 +950,39 @@ pub(super) fn act(
                     range
                 },
             );
+            // Teleport over a guarded approach when a quiet firing tile
+            // exists on the other side. The local threat list ends at the
+            // short hop horizon and cannot validate a distant landing.
+            if erase && e.kind.building() && !recovering && here.incoming == 0
+                && blast == 0 && distance_sq(u.cell,goal) > (range+short).pow(2)
+                && fire.iter().any(|g|distance_to_way_sq(g.at,u.cell,stand)<=(g.reach+1).pow(2))
+            {
+                let radius=(range-1).clamp(1,10);
+                let rear=disk(goal,radius).filter(|&c| valid(c) && quiet(fire,c))
+                    .filter_map(|c|{
+                        let travel=isqrt(distance_sq(u.cell,c))+1;
+                        let delay=warp_frames(ty,rules,travel).saturating_add(ESCAPE_FRAMES);
+                        // Count defenders near the destination, including a
+                        // gunner in a moving carrier. Do not cap travel at
+                        // the radius of the nearby threat list.
+                        for gun in fire.iter().filter(|g|!g.fixed) {
+                            let hull=profiles.get(view.contact(gun.source)?.type_id)?;
+                            let speed=vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(hull.speed.max(0));
+                            let reach=i64::from(gun.reach)+1+
+                                (i64::from(speed)*i64::from(delay)+255)/256;
+                            if i64::from(distance_sq(c,gun.at))<=reach.saturating_mul(reach) {
+                                return None;
+                            }
+                        }
+                        Some((delay,travel,distance_sq(c,stand),c))
+                    }).min();
+                if let Some((_,_,_,cell))=rear {
+                    step_to(orders,state,u,cell,true);
+                    orders.hold(u.id);
+                    reserved.insert(u.id);
+                    continue;
+                }
+            }
             let aim = toward(u.cell, stand, step);
             let next = std::iter::once(aim)
                 .chain(ring(aim, 1))

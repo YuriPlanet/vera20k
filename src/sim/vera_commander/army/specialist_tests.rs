@@ -634,6 +634,23 @@ fn temporal_infantry_stages_outside_a_defended_base_and_finishes_one_building() 
     h.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
     sim.run_commanders_idle_for_test();
     let mut state = ArmyState::default();
+    // The same exposed utility behind a guarded approach can be
+    // reached directly. A defender at the far end changes that decision.
+    for guarded_landing in [false,true] {
+        let mut branch=sim.clone();
+        branch.spawn_object("GAPILL","Americans",44,48,0,rules).unwrap();
+        if guarded_landing {
+            branch.spawn_object("MTNK","Americans",68,55,0,rules).unwrap();
+        }
+        let p=Profiles::new(branch.interner(),rules);
+        let v=View::read(&branch,rules,&p,owner,true,true).unwrap();
+        let mut commands=Orders::new(owner,0,0);
+        act(&branch,rules,&v,&p,&mut ArmyState::default(),&mut commands,&mut BTreeSet::new());
+        let direct=commands.groups().iter().flatten().any(|x|matches!(x.payload,
+            Command::Move{entity_id,target_rx,target_ry} if entity_id==unit
+                && distance_sq((target_rx,target_ry),(68,48))<=6*6));
+        assert_eq!(direct,!guarded_landing,"{:?}",commands.groups());
+    }
     let mut hops = Vec::new();
     let mut linked = false;
     for f in 0..1200 {
