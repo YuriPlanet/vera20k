@@ -806,13 +806,7 @@ pub(super) fn suppress(
         .copied()
         .filter_map(|u| {
             let p = profiles.get(u.type_id)?;
-            let ty = sim.interner().object_type(u.type_id, rules)?;
-            (u.airborne
-                && !u.docked
-                && air_screen::sustained(p, ty.ammo <= 0)
-                && p.hits_ships
-                && !ty.spawned
-                && !ty.missile_spawn)
+            sub_support::available(sim, rules, profiles, u)
                 .then_some((u, p))
         })
         .collect();

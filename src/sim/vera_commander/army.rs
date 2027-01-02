@@ -49,6 +49,7 @@ mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 pub(crate) mod counterbattery;
 pub(crate) mod air_screen;
+pub(crate) mod sub_support;
 mod contacts;
 pub(crate) mod flotilla;
 pub(crate) mod air_alarm;
@@ -1492,6 +1493,9 @@ pub(crate) fn think_keeping(
     };
     if tuning.next_gen {
         air_screen::relieve(sim, rules, view, profiles, state, orders);
+        if !tuning.turtle {
+            sub_support::rescue(sim, rules, view, profiles, state, orders);
+        }
         air_screen::evade(sim, view, profiles, state, orders);
     }
     if tuning.next_gen && !tuning.turtle {
@@ -1628,6 +1632,7 @@ pub(crate) fn think_keeping(
         }
         escorts::screen(sim, rules, view, profiles, state, orders, &naval);
         air_screen::cover(sim, rules, view, profiles, state, orders, &fliers);
+        sub_support::stage(sim, rules, view, profiles, state, orders, &fliers);
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval, false);
         contacts::engage(sim, rules, view, profiles, state, orders, &naval);
         counterbattery::coastal_support(sim, rules, view, profiles, state, orders, &naval, &walkers);

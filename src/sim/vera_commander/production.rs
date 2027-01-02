@@ -1251,6 +1251,7 @@ pub(crate) fn plan_with_roster(
         && (launchers == 0 || (!situation.income_inactive && screen >= 3 * launchers))
         && !super::supply::pending(sim, view).any(|id| profiles.get(id).is_some_and(bombardment));
     let mut priority_ship = None;
+    let mut sea_escort = None;
     // On a shared land and sea front, a transport or an AA-only hull
     // cannot hold the water. Count committed ships before requesting more.
     // A remote engineer can take the second launch. Do not let a
@@ -1859,7 +1860,29 @@ pub(crate) fn plan_with_roster(
             let at = scored.iter().position(|entry| entry.1 == index)?;
             Some(scored.remove(at).1)
         });
-        let raiding_air = (kind == UnitChoiceKind::Unit && air_expansion && interceptor.is_none() && !prep && transport.is_none())
+        // A mixed map can have a real sea battle even with a land route.
+        // Pick from legal purchases only. Preserve construction savings,
+        // emergency interceptors and the cost of the next front-line hull.
+        if kind == UnitChoiceKind::Unit && tuning.next_gen && !tuning.turtle
+            && situation.naval_reach && !situation.wants_mcv && !situation.save_for_mcv
+            && !situation.income_inactive && situation.approach != Approach::LastStand
+            && !situation.incoming_siege && !urgent_air && !land_raid(view, profiles)
+            && interceptor.is_none() && transport.is_none() && !prep && !saving_for_mcv
+            && super::army::sub_support::needs_wing(sim, rules, view, profiles)
+        {
+            let hull_cost = view.army().filter_map(|s| profiles.get(s.type_id))
+                .filter(|p| super::army::sub_support::line(p)).map(|p| p.cost).max().unwrap_or(0);
+            if let Some(at) = scored.iter().position(|e| {
+                profiles.get(e.2).is_some_and(|p| super::army::sub_support::escort(sim, rules, p, e.2))
+                    && rules.type_array_at(category, e.1).is_some_and(|ty| {
+                        cost_of(sim.interner(), sim.houses(), owner, ty, rules)
+                            <= reserve.saturating_sub(hull_cost.max(0))
+                    })
+            }) {
+                sea_escort = Some(scored.remove(at).1);
+            }
+        }
+        let raiding_air = (kind == UnitChoiceKind::Unit && sea_escort.is_none() && air_expansion && interceptor.is_none() && !prep && transport.is_none())
             .then(||scored.iter().position(|entry| profiles.get(entry.2).is_some_and(|p| mobile_drain(p)
                 && p.cost > 0 && (drain_count < 6 || reserve >= 20000 || drain_count < (reserve / p.cost) as usize))))
             .flatten().map(|at| scored.remove(at).1);
@@ -1944,6 +1967,7 @@ pub(crate) fn plan_with_roster(
             .chain(interceptor)
             .chain(transport)
             .chain(shore_guard)
+            .chain(sea_escort.filter(|_| kind == UnitChoiceKind::Unit))
             .chain(raiding_air)
             .chain(priority_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
@@ -2474,6 +2498,11 @@ pub(crate) fn plan_with_roster(
         } else {
             plan.unit.push(index);
         }
+    }
+    if sea_escort.is_some() && plan.unit.first().copied() == sea_escort
+        && !under_raid && naval_target.is_none() && priority_ship.is_none() && screen >= 3
+    {
+        plan.naval_first = false;
     }
     // A preferred war-factory order can otherwise sit behind the naval
     // share forever on an island. Preserve rescue and local defense.

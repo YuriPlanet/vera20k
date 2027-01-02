@@ -322,7 +322,7 @@ pub(super) fn cover(
                 && s.kind == Kind::Naval
                 && profiles
                     .get(s.type_id)
-                    .is_some_and(|p| p.underwater && !p.organic && p.hits_ships)
+                    .is_some_and(sub_support::line)
         })
         .collect();
     if !line.is_empty() {
@@ -333,14 +333,7 @@ pub(super) fn cover(
             let Some(p) = profiles.get(u.type_id) else {
                 continue;
             };
-            if !p.hits_ships
-                || !sim
-                    .interner()
-                    .object_type(u.type_id, rules)
-                    .is_some_and(|ty| {
-                        sustained(p, ty.ammo <= 0 && !ty.spawned && !ty.missile_spawn)
-                    })
-            {
+            if !sub_support::escort(sim, rules, p, u.type_id) {
                 continue;
             }
             let guns = arcs(view, profiles, p);
@@ -384,16 +377,13 @@ pub(super) fn cover(
                         return None;
                     }
                     let at = if ready {
+                        if guns.iter().any(|&(c, range)| distance_sq(c, u.cell) <= range * range) {
+                            return None;
+                        }
                         u.cell
                     } else {
-                        strikes::approach_cell(u.cell, e.cell, r)
+                        sub_support::angle(sim, u.cell, e.cell, r, &guns)?
                     };
-                    if guns
-                        .iter()
-                        .any(|&(c, range)| distance_to_way_sq(c, u.cell, at) <= range * range)
-                    {
-                        return None;
-                    }
                     Some((
                         (
                             !(q.flies || q.hits_air()),
