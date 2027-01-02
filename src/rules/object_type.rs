@@ -1589,6 +1589,10 @@ pub struct ObjectType {
     /// (`Ext/TechnoType/Body.cpp:969-970`), consumed by the driver-change
     /// passenger pass.
     pub phobos_driver_killed: crate::rules::phobos_driver_killed::PhobosDriverKilled,
+    /// Phobos `Convert.Health*` and `Ammo.AutoConvert*`
+    /// (`Ext/TechnoType/Body.cpp:1155,1193-1197`): a Foot converts when its
+    /// health ratio or instance ammo enters the configured band.
+    pub phobos_convert: crate::rules::phobos_convert::PhobosConvert,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):

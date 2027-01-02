@@ -394,7 +394,67 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_driver_killed,
     },
+    DigestPart {
+        tag: "phobos-convert-auto-v1",
+        under: 0x89A5_B05D,
+        keys: &[
+            "Convert.Health",
+            "Convert.Health.AbovePercent",
+            "Convert.Health.BelowPercent",
+            "Ammo.AutoConvertType",
+            "Ammo.AutoConvertMinimumAmount",
+            "Ammo.AutoConvertMaximumAmount",
+        ],
+        fold: fold_phobos_convert_auto,
+    },
 ];
+
+/// Phobos `Convert.Health*` and `Ammo.AutoConvert*`: per-type conversion
+/// targets and bands, folded when Phobos plays and any value differs from its
+/// default.
+fn fold_phobos_convert_auto(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let default_value = (
+        None::<String>,
+        (-1.0_f64).to_bits(),
+        (-1.0_f64).to_bits(),
+        None::<String>,
+        -1,
+        -1,
+    );
+    let mut types: Vec<(String, Option<String>, u64, u64, Option<String>, i32, i32)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let convert = &object.phobos_convert;
+            let value = (
+                convert.health.clone(),
+                convert.above_percent.to_bits(),
+                convert.below_percent.to_bits(),
+                convert.ammo_target.clone(),
+                convert.ammo_min,
+                convert.ammo_max,
+            );
+            (value != default_value).then(|| {
+                (
+                    object.id.to_ascii_uppercase(),
+                    value.0,
+                    value.1,
+                    value.2,
+                    value.3,
+                    value.4,
+                    value.5,
+                )
+            })
+        })
+        .collect();
+    types.sort();
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
 
 /// Phobos `DriverKilled.*` passenger handling, global and per type, folded
 /// when Phobos plays and a value differs from its false/unset default.

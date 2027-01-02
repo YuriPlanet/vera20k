@@ -918,6 +918,9 @@ impl ObjectType {
             phobos_driver_killed: phobos_read(|| {
                 crate::rules::phobos_driver_killed::PhobosDriverKilled::from_section(section)
             }),
+            phobos_convert: phobos_read(|| {
+                crate::rules::phobos_convert::PhobosConvert::from_section(section)
+            }),
             phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),

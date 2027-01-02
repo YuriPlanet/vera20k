@@ -1,0 +1,89 @@
+//! Phobos `Convert.Health*` and `Ammo.AutoConvert*` TechnoType keys: a Foot
+//! converts to another type when its health ratio or its instance ammo enters
+//! a configured band.
+//!
+//! Readers: `Ext/TechnoType/Body.cpp:1193-1197` (`Convert.Health`,
+//! `Convert.Health.AbovePercent`, `Convert.Health.BelowPercent`, with the
+//! `Above > Below` swap at `:1197`) and `:1155` with `Body.h:794-795`
+//! (`Ammo.AutoConvertType`, `Ammo.AutoConvertMinimumAmount`,
+//! `Ammo.AutoConvertMaximumAmount`). Consumers:
+//! `FootExt::AmmoAutoConvertActions` (`Ext/Foot/Body.cpp:888-909`) and
+//! `FootExt::HealthAutoConvertActions` (`Ext/Foot/Body.cpp:909-927`), from the
+//! `FootClass_AI` tail (`Ext/Techno/Hooks.cpp:42-47`), through
+//! `TechnoExt::IsHealthInThreshold` (`Ext/Techno/Body.cpp:752-759`).
+//!
+//! - `Convert.Health=` is `Nullable<TechnoTypeClass*>`: absent or `none`
+//!   disables the health arm. The bounds default to `-1.0`; both negative
+//!   disables the arm, and a reversed pair is swapped at read time.
+//! - `Ammo.AutoConvertType=` is `Nullable<TechnoTypeClass*>`: absent or `none`
+//!   disables the ammo arm. Both amounts default to `-1` (unbounded); both
+//!   negative disables the arm, and a reversed pair is an empty band.
+//!
+//! ## Dependency rules
+//! - Part of rules/ — no dependency on sim/, render/, ui/, etc.
+
+use crate::rules::ini_parser::IniSection;
+
+/// The `Convert.Health*` and `Ammo.AutoConvert*` values of one TechnoType.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PhobosConvert {
+    /// `Convert.Health=`: the type to convert to; absent or `none` disables.
+    pub health: Option<String>,
+    /// `Convert.Health.AbovePercent=`: the exclusive lower bound of the
+    /// health ratio; `-1.0` disables when the other bound is also negative.
+    pub above_percent: f64,
+    /// `Convert.Health.BelowPercent=`: the inclusive upper bound.
+    pub below_percent: f64,
+    /// `Ammo.AutoConvertType=`: the type a Foot converts to when its instance
+    /// ammo enters the band; absent or `none` disables.
+    pub ammo_target: Option<String>,
+    /// `Ammo.AutoConvertMinimumAmount=`, default -1 (unbounded).
+    pub ammo_min: i32,
+    /// `Ammo.AutoConvertMaximumAmount=`, default -1 (unbounded).
+    pub ammo_max: i32,
+}
+
+impl Default for PhobosConvert {
+    fn default() -> Self {
+        Self {
+            health: None,
+            above_percent: -1.0,
+            below_percent: -1.0,
+            ammo_target: None,
+            ammo_min: -1,
+            ammo_max: -1,
+        }
+    }
+}
+
+impl PhobosConvert {
+    pub fn from_section(section: &IniSection) -> Self {
+        let mut above_percent = section.read_phobos_double("Convert.Health.AbovePercent", -1.0);
+        let mut below_percent = section.read_phobos_double("Convert.Health.BelowPercent", -1.0);
+        // `Body.cpp:1197`: a reversed pair is swapped so the band stays valid.
+        if above_percent > below_percent {
+            std::mem::swap(&mut above_percent, &mut below_percent);
+        }
+        Self {
+            // `Nullable<TechnoTypeClass*>`: a plain Find read, `none` clears.
+            health: section
+                .read_type_name("Convert.Health", 0x800)
+                .filter(|name| !name.eq_ignore_ascii_case("none"))
+                .map(str::to_owned),
+            above_percent,
+            below_percent,
+            ammo_target: section
+                .read_type_name("Ammo.AutoConvertType", 0x800)
+                .filter(|name| !name.eq_ignore_ascii_case("none"))
+                .map(str::to_owned),
+            ammo_min: section.read_phobos_int("Ammo.AutoConvertMinimumAmount", -1),
+            ammo_max: section.read_phobos_int("Ammo.AutoConvertMaximumAmount", -1),
+        }
+    }
+
+    /// Whether the health arm is configured at all: both bounds negative
+    /// disables it (`Ext/Foot/Body.cpp:918-921`).
+    pub fn health_enabled(&self) -> bool {
+        self.health.is_some() && !(self.above_percent < 0.0 && self.below_percent < 0.0)
+    }
+}

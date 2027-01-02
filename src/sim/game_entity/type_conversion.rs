@@ -577,4 +577,127 @@ impl Simulation {
             }
         }
     }
+
+    /// Phobos `FootExt::AmmoAutoConvertActions` (`Ext/Foot/Body.cpp:888-909`),
+    /// called from the `FootClass_AI` tail before the health-band arm: with
+    /// `Ammo.AutoConvertType` set and a non-empty band, a Foot whose type has
+    /// `Ammo=` above zero and whose instance ammo is inside the band converts.
+    /// Both bounds default to -1 (unbounded); a reversed pair is an empty band.
+    pub(crate) fn phobos_ammo_auto_convert(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some((target_name, min, max, type_ammo, ammo)) =
+            self.substrate.entities.get(id).and_then(|actor| {
+                let object = entity_object_type(&self.interner, actor, rules)?;
+                let convert = &object.phobos_convert;
+                let target = convert.ammo_target.clone()?;
+                Some((
+                    target,
+                    convert.ammo_min,
+                    convert.ammo_max,
+                    object.ammo,
+                    actor.ammo().map_or(0, |ammo| ammo.current()),
+                ))
+            })
+        else {
+            return;
+        };
+        if min < 0 && max < 0 {
+            return;
+        }
+        // `pTypeExt->OwnerObject()->Ammo <= 0`: the TYPE's ammo capacity.
+        if type_ammo <= 0 {
+            return;
+        }
+        if !((min < 0 || ammo >= min) && (max < 0 || ammo <= max)) {
+            return;
+        }
+        let Some(target) = rules.object(&target_name) else {
+            return;
+        };
+        let target = DeliveryType {
+            category: target.category,
+            id: target.id.clone(),
+        };
+        self.convert_techno_type(id, &target, rules, effects);
+    }
+
+    /// Phobos `FootExt::HealthAutoConvertActions` (`Ext/Foot/Body.cpp:909-927`),
+    /// called from the `FootClass_AI` tail after the ammo arm: with
+    /// `Convert.Health` set and the band enabled, convert when
+    /// `IsHealthInThreshold` holds.
+    pub(crate) fn phobos_health_auto_convert(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(health) = self.substrate.entities.health(id) else {
+            return;
+        };
+        let Some((target_name, above, below, strength)) =
+            self.substrate.entities.get(id).and_then(|actor| {
+                let object = entity_object_type(&self.interner, actor, rules)?;
+                let settings = &object.phobos_convert;
+                if !settings.health_enabled() {
+                    return None;
+                }
+                Some((
+                    settings.health.clone()?,
+                    settings.above_percent,
+                    settings.below_percent,
+                    object.strength,
+                ))
+            })
+        else {
+            return;
+        };
+        if !health_in_threshold(health, strength, above, below) {
+            return;
+        }
+        let Some(target) = rules.object(&target_name) else {
+            return;
+        };
+        let target = DeliveryType {
+            category: target.category,
+            id: target.id.clone(),
+        };
+        self.convert_techno_type(id, &target, rules, effects);
+    }
 }
+
+/// `TechnoExt::IsHealthInThreshold` (`Ext/Techno/Body.cpp:752-759`):
+/// `(hp > 0 ? hp > min : hp >= min) && hp <= max`, with a zero/zero health
+/// always inside. The ratio and its comparisons keep the native masked-x87
+/// semantics through [`crate::sim::combat::Health::compare_ratio`].
+fn health_in_threshold(
+    health: crate::sim::combat::Health,
+    strength: i32,
+    min: f64,
+    max: f64,
+) -> bool {
+    use crate::util::native_x87::MaskedX87Ordering;
+    if health.current() == 0 && strength == 0 {
+        return true;
+    }
+    let above_ok = if health.compare_ratio(strength, 0.0) == MaskedX87Ordering::Greater {
+        health.compare_ratio(strength, min) == MaskedX87Ordering::Greater
+    } else {
+        matches!(
+            health.compare_ratio(strength, min),
+            MaskedX87Ordering::Greater | MaskedX87Ordering::Equal
+        )
+    };
+    above_ok
+        && matches!(
+            health.compare_ratio(strength, max),
+            MaskedX87Ordering::Less | MaskedX87Ordering::Equal
+        )
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "type_conversion_auto_tests.rs"]
+mod auto_tests;

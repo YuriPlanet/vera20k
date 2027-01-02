@@ -244,6 +244,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Kein Nachladen und kein Munitionsnachladen](phobos-no-rearm.md) (`[General]`/`[TechnoType]` `NoRearm.*`, `NoReload.*`)
 - [Beförderungsanimationen und beförderte Spawns](phobos-promote.md) (`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`)
 - [Passagierbehandlung beim Fahrertod](phobos-driver-killed.md) (`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`)
+- [Automatische Gesundheits- und Munitionsumwandlung](phobos-convert-auto.md) (`[TechnoType]` `Convert.Health.*`, `Ammo.AutoConvert*`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

@@ -1362,6 +1362,14 @@ impl Simulation {
 
         let category = entity.category();
         techno_ai_shell(self, id, category, quiet, rules, ctx, &mut outcome);
+        // Phobos `FootClass_AI`'s tail (`Ext/Techno/Hooks.cpp:42-47`, hook
+        // `0x4DA54E`): `AmmoAutoConvertActions` then
+        // `HealthAutoConvertActions`, before the follower count ages
+        // (`UpdateTiberiumEater` and `UpdateWarpInDelay` are not ported).
+        if rules.phobos() && category != EntityCategory::Structure {
+            self.phobos_ammo_auto_convert(id, rules, &mut ctx.effects);
+            self.phobos_health_auto_convert(id, rules, &mut ctx.effects);
+        }
         outcome
     }
 

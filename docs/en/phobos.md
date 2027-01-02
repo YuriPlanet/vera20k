@@ -240,6 +240,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [No rearm and no reload holds](phobos-no-rearm.md) (`[General]`/`[TechnoType]` `NoRearm.*`, `NoReload.*`)
 - [Promotion animations and promoted spawns](phobos-promote.md) (`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`)
 - [Driver-killed passenger handling](phobos-driver-killed.md) (`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`)
+- [Health and ammo auto-conversion](phobos-convert-auto.md) (`[TechnoType]` `Convert.Health.*`, `Ammo.AutoConvert*`)
 
 ## Reference only
 
